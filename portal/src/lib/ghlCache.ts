@@ -312,6 +312,19 @@ async function syncForms(t: GhlCacheTarget, token: string, lastSynced: string | 
     [t.locationId]);
 }
 
+// The location's name when GHL reports it as a recycled "available to use"
+// placeholder, else null (including when the lookup fails).
+async function recycledLocationName(locationId: string, token: string): Promise<string | null> {
+  try {
+    const json = await ghl(`/locations/${encodeURIComponent(locationId)}`, token);
+    const loc = isObj(json.location) ? json.location : json;
+    const name = str(loc.name).trim();
+    return /^available to use\b/i.test(name) ? name : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function syncGhlLocation(t: GhlCacheTarget, opts: { token?: string } = {}): Promise<GhlCacheResult> {
   const t0 = Date.now();
   const r: GhlCacheResult = { locationId: t.locationId, clientName: t.clientName, status: 'ok', errors: {}, ms: 0 };
@@ -336,6 +349,18 @@ export async function syncGhlLocation(t: GhlCacheTarget, opts: { token?: string 
   const step = async (name: string, fn: () => Promise<unknown>) => {
     try { await fn(); } catch (err) { r.errors[name] = err instanceof Error ? err.message : String(err); }
   };
+  // GHL empties a sub-account and renames it "available to use NN" when an
+  // agency frees it up; it can later be handed to a different business. Pulling
+  // it would file that business's contacts under our old client (audit
+  // 2026-12-01: 8 clients pointed at such placeholders). If the name lookup
+  // itself fails (token without the locations scope), sync as before.
+  if (token) {
+    const placeholder = await recycledLocationName(t.locationId, token);
+    if (placeholder) {
+      r.errors.location = `GHL sub-account is a recycled placeholder ("${placeholder}"); skipped — clear or replace this client's GHL token/location`;
+      token = '';
+    }
+  }
   if (token) {
     await step('contacts', () => syncContacts(t, token, runStart, r));
     const cal: { ids: string[] | null } = { ids: null };
