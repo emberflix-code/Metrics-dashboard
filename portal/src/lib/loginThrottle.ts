@@ -1,35 +1,40 @@
 // Brute-force protection for the credentials sign-in. Every attempt is
 // recorded in login_attempts (created in lib/db.ts, see migration 043); a
 // sign-in is refused — even with the right password — once there have been
-// too many recent failures for that email or from that IP.
+// too many recent failures for that email.
+//
+// Per-IP limiting is OFF for now: on Railway the last x-forwarded-for hop
+// turned out to be Railway's own proxy (verified 2026-12-01: a request from
+// 180.195.74.205 was recorded as 152.233.15.120), so counting by it would
+// lump every visitor together and let ~30 bad logins lock everyone out.
+// The full forwarding chain is stored in `ip` until the right hop is known.
 import { query } from './db';
 
 const WINDOW_MINUTES = 15;
 const MAX_FAILS_PER_EMAIL = 10;
-const MAX_FAILS_PER_IP = 30;
 const RETENTION_DAYS = 30;
 
 /**
- * Client IP as seen by Railway's edge: the LAST x-forwarded-for hop. Earlier
- * hops are whatever the client sent and can be forged to dodge the per-IP limit.
+ * Forwarding info as received, for the login log only (never used for
+ * limiting): "xff=<x-forwarded-for> real=<x-real-ip>".
  */
 export function clientIp(headers: Record<string, unknown> | undefined): string {
-  const raw = headers?.['x-forwarded-for'] ?? headers?.['x-real-ip'] ?? '';
-  const hops = String(Array.isArray(raw) ? raw.join(',') : raw).split(',').map(s => s.trim()).filter(Boolean);
-  return (hops[hops.length - 1] || '').slice(0, 64);
+  const pick = (k: string) => {
+    const v = headers?.[k];
+    return String(Array.isArray(v) ? v.join(',') : v ?? '').trim();
+  };
+  return `xff=${pick('x-forwarded-for')} real=${pick('x-real-ip')}`.slice(0, 200);
 }
 
 /** Fails open on a DB error (e.g. table not created yet on first boot). */
-export async function isLoginThrottled(email: string, ip: string): Promise<boolean> {
-  const [row] = await query<{ by_email: string; by_ip: string }>(
-    `SELECT count(*) FILTER (WHERE email = $1) AS by_email,
-            count(*) FILTER (WHERE ip = $2 AND $2 <> '') AS by_ip
+export async function isLoginThrottled(email: string): Promise<boolean> {
+  const [row] = await query<{ by_email: string }>(
+    `SELECT count(*) AS by_email
      FROM login_attempts
-     WHERE success = false AND at > now() - make_interval(mins => $3)
-       AND (email = $1 OR (ip = $2 AND $2 <> ''))`,
-    [email, ip, WINDOW_MINUTES]
-  ).catch(() => [] as { by_email: string; by_ip: string }[]);
-  return Number(row?.by_email ?? 0) >= MAX_FAILS_PER_EMAIL || Number(row?.by_ip ?? 0) >= MAX_FAILS_PER_IP;
+     WHERE success = false AND email = $1 AND at > now() - make_interval(mins => $2)`,
+    [email, WINDOW_MINUTES]
+  ).catch(() => [] as { by_email: string }[]);
+  return Number(row?.by_email ?? 0) >= MAX_FAILS_PER_EMAIL;
 }
 
 export async function recordLoginAttempt(email: string, ip: string, success: boolean): Promise<void> {

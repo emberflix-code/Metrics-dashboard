@@ -30,7 +30,7 @@ export const authOptions: NextAuthOptions = {
         const ip = clientIp(req?.headers as Record<string, unknown> | undefined);
         // Refused even with the right password once throttled — otherwise
         // guessing would simply continue. The login page shows a wait message.
-        if (await isLoginThrottled(email, ip)) {
+        if (await isLoginThrottled(email)) {
           console.warn('[SECURITY] login throttled', JSON.stringify({ email, ip }));
           throw new Error('TooManyAttempts');
         }
