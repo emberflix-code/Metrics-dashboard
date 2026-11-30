@@ -28,6 +28,8 @@ interface RawLead {
   id: string;
   created_time: string;
   field_data?: { name?: string; values?: string[] }[];
+  campaign_id?: string;
+  campaign_name?: string;
 }
 
 /**
@@ -59,15 +61,23 @@ export function dayInTimezone(iso: string, timezone: string): string {
   }
 }
 
-/** Pulls every lead_gen_form_id reachable from the client's campaigns in range. */
+/**
+ * Pulls every lead_gen_form_id reachable from the client's campaigns in range,
+ * the ids of those campaigns, and the ad account each form was found on. A
+ * form can be shared by campaigns of several clients (cloned campaigns on a
+ * shared account), so the caller filters leads by campaign — see
+ * fetchMetaLeads for what happens when Meta withholds the campaign.
+ */
 async function discoverFormIds(
   adToken: string,
   accountIds: string[],
   campaignFilter: string,
   since: string,
   until: string
-): Promise<Map<string, string>> {
+): Promise<{ formToCampaign: Map<string, string>; formToAccount: Map<string, string>; campaignIds: Set<string> }> {
   const formToCampaign = new Map<string, string>();
+  const formToAccount = new Map<string, string>();
+  const campaignIds = new Set<string>();
 
   for (const accountId of accountIds) {
     const insUrl = new URL(`${GRAPH}/act_${accountId}/insights`);
@@ -87,6 +97,7 @@ async function discoverFormIds(
 
     for (const row of insJson.data || []) {
       if (!matchesCampaignFilter(row.campaign_name || '', campaignFilter)) continue;
+      if (row.campaign_id) campaignIds.add(String(row.campaign_id));
 
       const adsUrl = new URL(`${GRAPH}/${row.campaign_id}/ads`);
       adsUrl.searchParams.set('access_token', adToken);
@@ -114,12 +125,13 @@ async function discoverFormIds(
           // several ads, and we only need a label for the modal row.
           if (formId && !formToCampaign.has(String(formId))) {
             formToCampaign.set(String(formId), row.campaign_name || '');
+            formToAccount.set(String(formId), accountId);
           }
         }
       }
     }
   }
-  return formToCampaign;
+  return { formToCampaign, formToAccount, campaignIds };
 }
 
 /** Flattens Meta's field_data name/values pairs into the fields we display. */
@@ -139,7 +151,7 @@ function readFieldData(fieldData: { name?: string; values?: string[] }[] | undef
 
 export type LeadFetchResult =
   | { ok: true; leads: MetaLead[] }
-  | { ok: false; reason: 'no_page_token' | 'no_ad_token' | 'no_forms' | 'no_access'; message: string };
+  | { ok: false; reason: 'no_page_token' | 'no_ad_token' | 'no_forms' | 'no_access' | 'shared_form'; message: string };
 
 /**
  * Returns the leads behind a client's Meta Leads count for [since, until].
@@ -176,10 +188,22 @@ export async function fetchMetaLeads(opts: {
   }
   const adToken = decrypt(bmRow.token_enc);
 
-  const formToCampaign = await discoverFormIds(adToken, accountIds, campaignFilter, since, until);
+  const { formToCampaign, formToAccount, campaignIds } = await discoverFormIds(adToken, accountIds, campaignFilter, since, until);
   if (formToCampaign.size === 0) {
     return { ok: false, reason: 'no_forms', message: 'No Meta instant forms found on campaigns in this date range.' };
   }
+
+  // Ad accounts another active client also uses. Meta does not return a
+  // lead's campaign to the Page token, so on these accounts a lead can't be
+  // proven to be this client's — such leads are left out (fail closed)
+  // rather than showing another club's contacts.
+  const sharedRows = await query<{ acc: string }>(
+    `SELECT a.acc FROM clients c, unnest(c.ad_account_ids) AS a(acc)
+     WHERE c.active AND a.acc = ANY($1) GROUP BY a.acc HAVING count(*) > 1`,
+    [accountIds]
+  );
+  const sharedAccounts = new Set(sharedRows.map(r => r.acc));
+  let droppedUnattributed = 0;
 
   const leads: MetaLead[] = [];
   const seen = new Set<string>();
@@ -191,7 +215,9 @@ export async function fetchMetaLeads(opts: {
     // newest-first, so we can stop once we are older than `since`.
     const first = new URL(`${GRAPH}/${formId}/leads`);
     first.searchParams.set('access_token', pageToken);
-    first.searchParams.set('fields', 'id,created_time,field_data');
+    // campaign_id lets us drop leads that came through this form from
+    // another client's campaign (shared forms on cloned campaigns).
+    first.searchParams.set('fields', 'id,created_time,field_data,campaign_id,campaign_name');
     first.searchParams.set('limit', '100');
     let next: string | null = first.toString();
 
@@ -218,13 +244,30 @@ export async function fetchMetaLeads(opts: {
         if (day > until) continue;      // newer than the window — keep paging
         if (day < since) { reachedOlder = true; continue; }
         if (seen.has(raw.id)) continue;
+        // Only leads from this client's own campaigns. When Meta includes
+        // the campaign, check it; when it doesn't, keep the lead only if the
+        // form sits on an account no other client uses.
+        if (raw.campaign_id) {
+          if (!campaignIds.has(String(raw.campaign_id))) continue;
+        } else if (sharedAccounts.has(formToAccount.get(formId) || '')) {
+          droppedUnattributed++;
+          continue;
+        }
         seen.add(raw.id);
         const { name, email, phone } = readFieldData(raw.field_data);
-        leads.push({ id: raw.id, createdTime: raw.created_time, name, email, phone, campaignName });
+        leads.push({ id: raw.id, createdTime: raw.created_time, name, email, phone, campaignName: raw.campaign_name || campaignName });
       }
       if (reachedOlder) break;
       next = json.paging?.next || null;
     }
+  }
+
+  if (leads.length === 0 && droppedUnattributed > 0) {
+    return {
+      ok: false,
+      reason: 'shared_form',
+      message: 'These leads come from a form on an ad account shared with other clients, and Meta does not say which campaign each lead came from, so they cannot be listed safely.',
+    };
   }
 
   if (leads.length === 0 && sawAccessError) {

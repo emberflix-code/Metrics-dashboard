@@ -616,6 +616,19 @@ pool.query(`CREATE TABLE IF NOT EXISTS impersonation_audit (
   pool.query(`CREATE INDEX IF NOT EXISTS impersonation_audit_client_idx ON impersonation_audit (client_id, started_at DESC)`),
 ])).catch(() => {});
 
+// Every credentials sign-in attempt (see lib/loginThrottle.ts, migration
+// 043): drives the brute-force throttle and is kept 30 days as a login log.
+pool.query(`CREATE TABLE IF NOT EXISTS login_attempts (
+  id       BIGSERIAL PRIMARY KEY,
+  email    TEXT NOT NULL,
+  ip       TEXT NOT NULL DEFAULT '',
+  success  BOOLEAN NOT NULL,
+  at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).then(() => Promise.all([
+  pool.query(`CREATE INDEX IF NOT EXISTS login_attempts_email_idx ON login_attempts (email, at DESC)`),
+  pool.query(`CREATE INDEX IF NOT EXISTS login_attempts_ip_idx ON login_attempts (ip, at DESC)`),
+])).catch(() => {});
+
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no
 // street address. The marketer location layer (map pins, scorecard rows)

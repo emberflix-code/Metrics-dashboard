@@ -66,8 +66,9 @@ export async function getClientConnection(): Promise<ClientConnection> {
     }
   }
 
-  // Optional per-client scope: clients.ad_account_ids restricts which accounts
-  // this client can see. If empty/null, the client sees every agency account.
+  // Per-client scope: clients.ad_account_ids is the full list of accounts
+  // this client can see. Empty means NONE (default-deny) — a brand-new client
+  // must not see the whole agency before an admin assigns its accounts.
   const [client] = await query<{ campaign_filter: string; ad_account_ids: string[] | null; google_data_source: string }>(
     `SELECT c.campaign_filter, c.ad_account_ids, c.google_data_source
      FROM clients c
@@ -77,12 +78,12 @@ export async function getClientConnection(): Promise<ClientConnection> {
     [session.user.id]
   );
 
-  let scopedAccounts = allAccounts;
-  if (isGoogleOnlyClient(client)) {
-    scopedAccounts = [];
-  } else if (client?.ad_account_ids && client.ad_account_ids.length > 0) {
-    const allowed = new Set(client.ad_account_ids);
+  let scopedAccounts: AgencyAccount[];
+  if (client) {
+    const allowed = new Set(client.ad_account_ids || []);
     scopedAccounts = allAccounts.filter(a => allowed.has(a.id));
+  } else {
+    scopedAccounts = staffSeesAllAccounts(session.user.role) ? allAccounts : [];
   }
 
   const tokenForAccount = (accountId: string): string => {
@@ -107,10 +108,10 @@ export async function getClientConnection(): Promise<ClientConnection> {
 
 /**
  * A client with no ad accounts whose Google dashboard reads from the Google
- * Ads API is Google-only (e.g. a club group running only Google Ads). For
- * everyone else an empty ad_account_ids still means "every agency account"
- * (the Gym-Members-Now rollup relies on that), so this check is what keeps a
- * Google-only login from seeing the whole agency's Meta data.
+ * Ads API is Google-only (e.g. a club group running only Google Ads). Client
+ * scope no longer treats an empty list as "every account" (default-deny since
+ * Dec 2026); this is still used to hide Meta UI for these clients and by
+ * staff-side rollup code (admin overview, sync) that keeps the old meaning.
  */
 export function isGoogleOnlyClient(client: { ad_account_ids: string[] | null; google_data_source?: string | null } | undefined): boolean {
   return !!client && (client.ad_account_ids?.length ?? 0) === 0 && client.google_data_source === 'api';
@@ -145,8 +146,11 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
     [session.user.id]
   );
 
+  // Empty ad_account_ids = no accounts (default-deny, same as
+  // getClientConnection). Only admin/marketer sessions with no client row
+  // (the /marketer asset library) get every agency account.
   let accountIds = client?.ad_account_ids ?? [];
-  if (accountIds.length === 0 && !isGoogleOnlyClient(client)) {
+  if (!client && staffSeesAllAccounts(session.user.role)) {
     const rows = await query<{ account_ids: string[] }>(`SELECT account_ids FROM agency_bm_connections`);
     accountIds = Array.from(new Set(rows.flatMap(r => r.account_ids || [])));
   }
@@ -155,6 +159,15 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
     accountIds,
     campaignFilter: client?.campaign_filter ?? '',
   };
+}
+
+/**
+ * Sessions with no client_users row: admin and marketer are agency staff with
+ * agency-wide read access. Coaches are scoped to their own clients through
+ * their own routes (lib/coach/scope.ts), so they get nothing here.
+ */
+function staffSeesAllAccounts(role: string | undefined): boolean {
+  return role === 'admin' || role === 'marketer';
 }
 
 /**

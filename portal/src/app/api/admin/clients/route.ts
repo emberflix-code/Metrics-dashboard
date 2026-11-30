@@ -14,6 +14,9 @@ export async function POST(req: NextRequest) {
   if (!name || !email || !password) {
     return NextResponse.json({ error: 'name, email, and password are required' }, { status: 400 });
   }
+  if (typeof password !== 'string' || password.length < 12) {
+    return NextResponse.json({ error: 'Password must be at least 12 characters.' }, { status: 400 });
+  }
 
   const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
   if (existing.length > 0) {

@@ -63,7 +63,9 @@ function CalendarPill({ row }: { row: ScorecardRow }) {
       {cal.name.length > 22 ? `${cal.name.slice(0, 21)}…` : cal.name}{cal.platform && cal.platform.toUpperCase() !== 'GHL' ? ` · ${cal.platform}` : ''}
     </span>
   );
-  return cal.link ? <a href={cal.link} target="_blank" rel="noreferrer" className="hover:opacity-80">{inner}</a> : inner;
+  // Only http(s) links: the value comes from a shared Google Sheet, and a
+  // javascript: URL here would run in the marketer's/admin's session.
+  return cal.link && /^https?:\/\//i.test(cal.link) ? <a href={cal.link} target="_blank" rel="noreferrer" className="hover:opacity-80">{inner}</a> : inner;
 }
 
 function MapMark({ row }: { row: ScorecardRow }) {

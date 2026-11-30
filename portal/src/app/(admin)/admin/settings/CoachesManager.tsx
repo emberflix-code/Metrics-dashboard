@@ -36,7 +36,7 @@ export default function CoachesManager() {
   async function add(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    if (password.length < 12) { setError('Password must be at least 12 characters.'); return; }
     setStatus('saving');
     try {
       const res = await fetch('/api/admin/coaches', {
@@ -55,7 +55,7 @@ export default function CoachesManager() {
   async function saveEdit(id: string) {
     if (!editFor) return;
     setError('');
-    if (editFor.field === 'password' && editValue.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    if (editFor.field === 'password' && editValue.length < 12) { setError('Password must be at least 12 characters.'); return; }
     const res = await fetch(`/api/admin/coaches/${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(editFor.field === 'password' ? { password: editValue } : { coachName: editValue }),
@@ -109,7 +109,7 @@ export default function CoachesManager() {
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-1.5">Password</label>
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 8 characters" minLength={8} required className={inputCls} />
+          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 12 characters" minLength={12} required className={inputCls} />
         </div>
         <button type="submit" disabled={status === 'saving'}
           className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors">

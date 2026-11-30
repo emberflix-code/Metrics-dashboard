@@ -68,6 +68,8 @@ function allowedHosts(req: NextRequest): Set<string> {
 function csrfReject(req: NextRequest): NextResponse | null {
   if (SAFE_METHODS.has(req.method)) return null;
   if (req.nextUrl.pathname.startsWith('/api/auth/')) return null;
+  // Browser-sent CSP violation reports; the route only logs.
+  if (req.nextUrl.pathname === '/api/csp-report') return null;
   const origin = req.headers.get('origin');
   if (origin === null) return null;
   let originHost = '';

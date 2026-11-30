@@ -115,11 +115,24 @@ const nextConfig = {
         headers: [
           // Remove X-Frame-Options so GHL can embed this app
           { key: 'X-Frame-Options', value: '' },
-          // Open to all for diagnosis — will restrict once working domain is confirmed
+          // Still open to all while we learn which (white-label) GHL domains
+          // embed the app — see the Report-Only policy below. Once the
+          // [CSP-FRAME] log lines show the full list, move it here.
           {
             key: 'Content-Security-Policy',
             value: "frame-ancestors *",
           },
+          // Report-only: blocks nothing, but every page framed by a site not
+          // on this list is reported to /api/csp-report (logged once per
+          // embedding origin as [CSP-FRAME]).
+          {
+            key: 'Content-Security-Policy-Report-Only',
+            value: "frame-ancestors 'self' https://*.gohighlevel.com https://*.leadconnectorhq.com https://*.msgsndr.com; report-uri /api/csp-report",
+          },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
         ],
       },
     ];

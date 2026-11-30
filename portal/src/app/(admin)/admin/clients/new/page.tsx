@@ -105,8 +105,8 @@ export default function NewClientPage() {
                   type="password"
                   value={form.password}
                   onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-                  placeholder="Minimum 8 characters"
-                  minLength={8}
+                  placeholder="Minimum 12 characters"
+                  minLength={12}
                   required
                   className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                 />

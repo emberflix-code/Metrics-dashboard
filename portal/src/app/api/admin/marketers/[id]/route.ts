@@ -15,7 +15,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const password = String(body?.password || '');
-  if (password.length < 6) return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 });
+  if (password.length < 12) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });
   const hash = await bcrypt.hash(password, 12);
   const rows = await query<{ id: string }>(
     `UPDATE users SET password_hash = $1 WHERE id = $2 AND role = 'marketer' RETURNING id`,

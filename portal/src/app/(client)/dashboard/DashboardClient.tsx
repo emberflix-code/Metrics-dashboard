@@ -5290,6 +5290,7 @@ if (typeof window !== 'undefined') {
           no_ad_token: 'Lead names are not available for this ad account.',
           no_forms: 'No Meta instant forms ran in this date range.',
           no_access: 'Lead names are not available — the Page token cannot read this form.',
+          shared_form: 'Lead names are not available — this form is on an ad account shared with other clubs, and Meta does not say which campaign each lead came from.',
           not_enabled: 'Lead names are not enabled for this dashboard.',
           not_meta_attribution: 'Lead names are only available when leads come from Meta.',
         };

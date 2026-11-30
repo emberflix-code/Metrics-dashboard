@@ -2,6 +2,10 @@ import { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { query } from './db';
+import { clientIp, isLoginThrottled, recordLoginAttempt } from './loginThrottle';
+
+// bcrypt (cost 12) of a random throwaway string; never matches any password.
+const DUMMY_HASH = '$2b$12$0GYlunYgeXYpn/664lx39uaM4d4g77/YkcBXGe.N.DnQlWugUJJo.';
 
 interface UserRow {
   id: string;
@@ -19,8 +23,17 @@ export const authOptions: NextAuthOptions = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!credentials?.email || !credentials?.password) return null;
+
+        const email = credentials.email.toLowerCase().trim();
+        const ip = clientIp(req?.headers as Record<string, unknown> | undefined);
+        // Refused even with the right password once throttled — otherwise
+        // guessing would simply continue. The login page shows a wait message.
+        if (await isLoginThrottled(email, ip)) {
+          console.warn('[SECURITY] login throttled', JSON.stringify({ email, ip }));
+          throw new Error('TooManyAttempts');
+        }
 
         const [user] = await query<UserRow>(
           `SELECT u.id, u.email, u.password_hash, u.role, cu.client_id
@@ -28,13 +41,14 @@ export const authOptions: NextAuthOptions = {
            LEFT JOIN client_users cu ON cu.user_id = u.id
            WHERE u.email = $1
            LIMIT 1`,
-          [credentials.email.toLowerCase().trim()]
+          [email]
         );
 
-        if (!user) return null;
-
-        const valid = await bcrypt.compare(credentials.password, user.password_hash);
-        if (!valid) return null;
+        // Unknown emails still pay for a bcrypt compare, so response timing
+        // doesn't reveal which emails have an account.
+        const valid = await bcrypt.compare(credentials.password, user?.password_hash ?? DUMMY_HASH) && !!user;
+        await recordLoginAttempt(email, ip, valid).catch(() => {});
+        if (!user || !valid) return null;
 
         return {
           id: user.id,

@@ -124,12 +124,9 @@ export default async function DashboardPage({
     requestedSource === 'ghl' && client?.sheet_tab ? 'sheet' :
     'meta';
 
-  // Union all accounts across BM connections; client scope (if any) intersects.
-  const allAgencyAccountIds = Array.from(new Set(connections.flatMap(c => c.account_ids || [])));
-  const accountIds =
-    client?.ad_account_ids?.length > 0
-      ? client.ad_account_ids
-      : allAgencyAccountIds;
+  // The client's own accounts. Empty = none (default-deny): a new client
+  // sees nothing until an admin assigns its accounts — never the whole agency.
+  const accountIds: string[] = client?.ad_account_ids || [];
 
   // Resolve data_source PER ACCOUNT, not as one client-wide flag: a client
   // scoped to multiple ad accounts can have some accounts synced and others

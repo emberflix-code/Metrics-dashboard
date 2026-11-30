@@ -5,6 +5,7 @@ import { getClientDbScope } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { computePhash } from '@/lib/phash';
+import { adVisibleToClient, assetBelongsToAd } from '@/lib/assetScope';
 
 interface AdCreativeResp {
   creative?: { effective_object_story_id?: string };
@@ -26,14 +27,23 @@ interface PostResp {
 // gate the toggle in admin controls.
 export async function POST(req: NextRequest) {
   try {
-    const { accountIds } = await getClientDbScope();
+    const { accountIds, campaignFilter } = await getClientDbScope();
     const { account_id, asset_key, ad_id } = await req.json();
 
-    if (!account_id || !asset_key || !ad_id) {
+    if (typeof account_id !== 'string' || typeof asset_key !== 'string' || typeof ad_id !== 'string' || !account_id || !asset_key || !ad_id) {
       return NextResponse.json({ error: 'account_id, asset_key, and ad_id are required' }, { status: 400 });
+    }
+    if (!/^\d+$/.test(ad_id)) {
+      return NextResponse.json({ error: 'Invalid ad_id' }, { status: 400 });
     }
     if (!accountIds.includes(account_id)) {
       return NextResponse.json({ error: 'Account not authorized' }, { status: 403 });
+    }
+    // The ad must be one of this client's own (accounts are shared), and the
+    // asset being overwritten must be that ad's — otherwise a client could
+    // pull another club's images or overwrite another club's thumbnail.
+    if (!(await adVisibleToClient(account_id, ad_id, campaignFilter)) || !(await assetBelongsToAd(account_id, asset_key, ad_id))) {
+      return NextResponse.json({ error: 'Ad not authorized' }, { status: 403 });
     }
 
     // Scoped to the REQUESTING session's own client row, not just any client

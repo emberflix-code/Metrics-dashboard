@@ -15,7 +15,7 @@ export default function ResetPasswordForm({ clientId, clientEmail }: Props) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    if (password.length < 12) { setError('Password must be at least 12 characters.'); return; }
     setStatus('saving');
     try {
       const res = await fetch(`/api/admin/clients/${clientId}`, {
@@ -44,8 +44,8 @@ export default function ResetPasswordForm({ clientId, clientEmail }: Props) {
           type="password"
           value={password}
           onChange={e => setPassword(e.target.value)}
-          placeholder="At least 6 characters"
-          minLength={6}
+          placeholder="At least 12 characters"
+          minLength={12}
           required
           className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
         />

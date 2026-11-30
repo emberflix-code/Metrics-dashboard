@@ -33,7 +33,7 @@ export default function MarketersManager() {
   async function add(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (password.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    if (password.length < 12) { setError('Password must be at least 12 characters.'); return; }
     setStatus('saving');
     try {
       const res = await fetch('/api/admin/marketers', {
@@ -51,7 +51,7 @@ export default function MarketersManager() {
 
   async function reset(id: string) {
     setError('');
-    if (resetPassword.length < 6) { setError('Password must be at least 6 characters.'); return; }
+    if (resetPassword.length < 12) { setError('Password must be at least 12 characters.'); return; }
     const res = await fetch(`/api/admin/marketers/${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: resetPassword }),
@@ -79,7 +79,7 @@ export default function MarketersManager() {
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-400 mb-1.5">Password</label>
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 6 characters" minLength={6} required className={inputCls} />
+          <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="At least 12 characters" minLength={12} required className={inputCls} />
         </div>
         <button type="submit" disabled={status === 'saving'}
           className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors">
@@ -110,7 +110,7 @@ export default function MarketersManager() {
                   {resetFor === m.id ? (
                     <div className="flex items-center gap-2 justify-end">
                       <input type="password" autoFocus value={resetPassword} onChange={e => setResetPassword(e.target.value)}
-                        placeholder="New password" minLength={6} className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white w-40 focus:outline-none focus:border-blue-500" />
+                        placeholder="New password" minLength={12} className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white w-40 focus:outline-none focus:border-blue-500" />
                       <button type="button" onClick={() => reset(m.id)} className="text-xs px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg">Save</button>
                       <button type="button" onClick={() => { setResetFor(null); setResetPassword(''); }} className="text-xs px-2 py-1 text-slate-400 hover:text-white">Cancel</button>
                     </div>

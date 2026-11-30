@@ -16,8 +16,8 @@ export async function PATCH(req: NextRequest) {
   if (typeof current_password !== 'string' || typeof new_password !== 'string') {
     return NextResponse.json({ error: 'current_password and new_password are required' }, { status: 400 });
   }
-  if (new_password.length < 6) {
-    return NextResponse.json({ error: 'New password must be at least 6 characters.' }, { status: 400 });
+  if (new_password.length < 12) {
+    return NextResponse.json({ error: 'New password must be at least 12 characters.' }, { status: 400 });
   }
 
   const [user] = await query<UserRow>('SELECT password_hash FROM users WHERE id = $1', [session.user.id]);

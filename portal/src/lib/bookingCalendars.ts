@@ -50,7 +50,7 @@ export async function fetchBookingCalendarSheet(sheetId = BOOKING_CALENDAR_SHEET
   const iLoc = idx('location'), iCal = idx('calendar name'), iPlat = idx('platform'), iLink = idx('calendar link');
   if (iLoc < 0 || iCal < 0) throw new Error(`Booking calendar sheet: expected "Location" and "Calendar Name" columns, got: ${rows[0].filter(Boolean).join(' | ')}`);
   return rows.slice(1)
-    .map(r => ({ location: (r[iLoc] || '').trim(), calendarName: (r[iCal] || '').trim(), platform: iPlat >= 0 ? (r[iPlat] || '').trim() : '', link: iLink >= 0 ? (r[iLink] || '').trim() : '' }))
+    .map(r => ({ location: (r[iLoc] || '').trim(), calendarName: (r[iCal] || '').trim(), platform: iPlat >= 0 ? (r[iPlat] || '').trim() : '', link: iLink >= 0 && /^https?:\/\//i.test((r[iLink] || '').trim()) ? (r[iLink] || '').trim() : '' }))
     .filter(r => r.location && r.calendarName);
 }
 

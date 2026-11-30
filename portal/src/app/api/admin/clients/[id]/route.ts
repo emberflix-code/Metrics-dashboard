@@ -120,7 +120,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   // clients that aren't on that sheet.
   for (const col of ['booking_calendar_name', 'booking_platform', 'booking_calendar_link'] as const) {
     if (body[col] !== undefined) {
-      await query(`UPDATE clients SET ${col} = $1, booking_calendar_synced_at = now() WHERE id = $2`, [String(body[col]).trim(), params.id]);
+      const value = String(body[col]).trim();
+      if (col === 'booking_calendar_link' && value && !/^https?:\/\//i.test(value)) {
+        return NextResponse.json({ error: 'Calendar link must start with http:// or https://' }, { status: 400 });
+      }
+      await query(`UPDATE clients SET ${col} = $1, booking_calendar_synced_at = now() WHERE id = $2`, [value, params.id]);
     }
   }
 
@@ -340,8 +344,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   if (body.password !== undefined) {
     const pw = String(body.password);
-    if (pw.length < 6) {
-      return NextResponse.json({ error: 'Password must be at least 6 characters.' }, { status: 400 });
+    if (pw.length < 12) {
+      return NextResponse.json({ error: 'Password must be at least 12 characters.' }, { status: 400 });
     }
     const hash = await bcrypt.hash(pw, 12);
     await query(

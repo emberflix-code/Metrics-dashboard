@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
   const password = String(body?.password || '');
   const coachName = String(body?.coachName || '').trim();
   if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
-  if (password.length < 8) return NextResponse.json({ error: 'Password must be at least 8 characters' }, { status: 400 });
+  if (password.length < 12) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });
   if (!coachName) return NextResponse.json({ error: 'Coach name is required (as it appears in the GMN Coach column)' }, { status: 400 });
 
   // Never silently convert an existing client/admin/marketer login into a coach.

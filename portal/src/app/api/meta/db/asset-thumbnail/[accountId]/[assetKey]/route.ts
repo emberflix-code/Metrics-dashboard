@@ -5,6 +5,7 @@ import { getClientDbScope } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { getCoachSession } from '@/lib/coachAuth';
 import { loadCoachClients } from '@/lib/coach/scope';
+import { assetVisibleToClient } from '@/lib/assetScope';
 
 // Serves the actual thumbnail image bytes stored on meta_creative_assets
 // (see 027_creative_asset_bytes.sql) — the Creatives v3 tab's <img src>/
@@ -20,21 +21,24 @@ import { loadCoachClients } from '@/lib/coach/scope';
 //
 // Admin / marketer sessions (the /marketer asset library) have no
 // client_users row, so their scope is every agency account instead.
-async function allowedAccountIds(): Promise<string[]> {
+// Client sessions also get their campaign filter back: an account can be
+// shared by many clients, so the asset itself must sit in one of the client's
+// own campaigns (staff scopes are account-level, so null = no filter).
+async function allowedScope(): Promise<{ accountIds: string[]; campaignFilter: string | null }> {
   const session = await getServerSession(authOptions);
   if (!session) throw new Error('Unauthorized');
   if (session.user.role === 'admin' || session.user.role === 'marketer') {
     const rows = await query<{ account_ids: string[] | null }>(`SELECT account_ids FROM agency_bm_connections`);
-    return Array.from(new Set(rows.flatMap(r => r.account_ids || [])));
+    return { accountIds: Array.from(new Set(rows.flatMap(r => r.account_ids || []))), campaignFilter: null };
   }
   // Coach (not impersonating): the ad accounts of their own clients only.
   if (session.user.role === 'coach') {
     const ctx = await getCoachSession();
     if (!ctx) throw new Error('Unauthorized');
     const clients = await loadCoachClients(ctx);
-    return Array.from(new Set(clients.flatMap(c => c.adAccountIds.map(a => a.replace(/^act_/i, '')))));
+    return { accountIds: Array.from(new Set(clients.flatMap(c => c.adAccountIds.map(a => a.replace(/^act_/i, ''))))), campaignFilter: null };
   }
-  return (await getClientDbScope()).accountIds;
+  return getClientDbScope();
 }
 
 export async function GET(
@@ -42,10 +46,13 @@ export async function GET(
   { params }: { params: { accountId: string; assetKey: string } }
 ) {
   try {
-    const accountIds = await allowedAccountIds();
+    const { accountIds, campaignFilter } = await allowedScope();
     const accountId = decodeURIComponent(params.accountId).replace(/^act_/i, '');
     const assetKey = decodeURIComponent(params.assetKey);
     if (!accountIds.includes(accountId)) {
+      return new NextResponse(null, { status: 403 });
+    }
+    if (campaignFilter !== null && !(await assetVisibleToClient(accountId, assetKey, campaignFilter))) {
       return new NextResponse(null, { status: 403 });
     }
 

@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
   const email = String(body?.email || '').toLowerCase().trim();
   const password = String(body?.password || '');
   if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
-  if (password.length < 6) return NextResponse.json({ error: 'Password must be at least 6 characters' }, { status: 400 });
+  if (password.length < 12) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });
 
   // Never silently convert an existing client/admin login into a marketer.
   const [existing] = await query<{ role: string }>(`SELECT role FROM users WHERE email = $1`, [email]);
