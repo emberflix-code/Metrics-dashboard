@@ -1,7 +1,7 @@
-import { withAuth } from 'next-auth/middleware';
-import { NextResponse } from 'next/server';
+import { withAuth, type NextRequestWithAuth } from 'next-auth/middleware';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 
-export default withAuth(
+const authMiddleware = withAuth(
   function middleware(req) {
     const { token } = req.nextauth;
     const { pathname } = req.nextUrl;
@@ -40,7 +40,54 @@ export default withAuth(
   }
 );
 
-// Protect these routes — everything else (login, api/auth) is public
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** Hosts this app is served from: NEXTAUTH_URL plus the Host the proxy saw. */
+function allowedHosts(req: NextRequest): Set<string> {
+  const hosts = new Set<string>();
+  try {
+    if (process.env.NEXTAUTH_URL) hosts.add(new URL(process.env.NEXTAUTH_URL).host);
+  } catch { /* ignore malformed env */ }
+  const fwd = req.headers.get('x-forwarded-host');
+  if (fwd) hosts.add(fwd.split(',')[0].trim());
+  const host = req.headers.get('host');
+  if (host) hosts.add(host);
+  return hosts;
+}
+
+/**
+ * CSRF guard for /api writes. Session cookies are SameSite=None in prod (the
+ * app is embedded in GHL iframes), so a cross-site page could otherwise POST
+ * to any API route with the user's cookie (text/plain bodies need no CORS
+ * preflight and req.json() still parses them). Browsers always send Origin on
+ * cross-origin POST/PATCH/PUT/DELETE, so a write whose Origin isn't this app
+ * is refused. Requests with no Origin (curl, server-to-server) carry no
+ * ambient browser cookie and are left to each route's own auth.
+ * /api/auth/* is excluded: next-auth has its own CSRF token there.
+ */
+function csrfReject(req: NextRequest): NextResponse | null {
+  if (SAFE_METHODS.has(req.method)) return null;
+  if (req.nextUrl.pathname.startsWith('/api/auth/')) return null;
+  const origin = req.headers.get('origin');
+  if (origin === null) return null;
+  let originHost = '';
+  try {
+    originHost = new URL(origin).host;
+  } catch { /* "null" or malformed → rejected below */ }
+  if (originHost && allowedHosts(req).has(originHost)) return null;
+  console.warn('[SECURITY] csrf blocked', JSON.stringify({ method: req.method, path: req.nextUrl.pathname, origin: origin.slice(0, 200) }));
+  return NextResponse.json({ error: 'Cross-site request blocked' }, { status: 403 });
+}
+
+export default function middleware(req: NextRequest, event: NextFetchEvent) {
+  if (req.nextUrl.pathname.startsWith('/api/')) {
+    return csrfReject(req) ?? NextResponse.next();
+  }
+  return authMiddleware(req as NextRequestWithAuth, event);
+}
+
+// Pages are session-gated here; /api routes get the CSRF check only (each
+// route does its own auth). Everything else (login, report pages) is public.
 export const config = {
-  matcher: ['/admin/:path*', '/dashboard/:path*', '/marketer/:path*', '/coach/:path*'],
+  matcher: ['/admin/:path*', '/dashboard/:path*', '/marketer/:path*', '/coach/:path*', '/api/:path*'],
 };

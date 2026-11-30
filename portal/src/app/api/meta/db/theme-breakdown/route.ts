@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getClientDbScope, matchesCampaignFilter } from '@/lib/meta';
+import { isSaneDateRange } from '@/lib/dateGuard';
 import { query } from '@/lib/db';
 import { fetchMetaKpiSheetRows } from '@/lib/metaKpiSheet';
 
@@ -92,7 +93,7 @@ export async function GET(req: NextRequest) {
       since = range.since || '';
       until = range.until || '';
     } catch { /* empty range below returns nothing */ }
-    if (!since || !until) {
+    if (!since || !until || !isSaneDateRange(since, until)) {
       return NextResponse.json({ byTheme: [], byUgc: [], byType: [] }, NO_STORE);
     }
 

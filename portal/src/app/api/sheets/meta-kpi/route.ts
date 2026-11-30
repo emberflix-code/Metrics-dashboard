@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { fetchMetaKpiSheetRows, MetaKpiSheetRow } from '@/lib/metaKpiSheet';
 import { SheetError } from '@/lib/sheets';
+import { isSaneDateRange } from '@/lib/dateGuard';
 
 // Reads the client's "Meta KPI sheet" (Campaign Type, Offer, Location Name,
 // State, Landing Page, Bookings, Joins — fields Meta's API doesn't carry).
@@ -72,6 +73,9 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const since = sp.get('since');
   const until = sp.get('until');
+  if (since && until && !isSaneDateRange(since, until)) {
+    return NextResponse.json({ error: 'Invalid date range' }, { status: 400 });
+  }
 
   const tabRows = await query<{ month: string; tab_name: string }>(
     `SELECT to_char(month, 'YYYY-MM-DD') AS month, tab_name FROM client_meta_kpi_sheet_tabs WHERE client_id = $1`,

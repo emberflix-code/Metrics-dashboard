@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions } from '@/lib/meta';
+import { isIsoDate, clampToMetaLookback } from '@/lib/dateGuard';
 import { getOrComputePhashes, clusterByPerceptualHashCached, hasFreshClusterCache, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
 interface AssetFeedSpec {
@@ -141,6 +142,13 @@ export async function GET(req: NextRequest) {
     // period totals correctly.
     let parsedRange: { since?: string; until?: string } = {};
     try { parsedRange = JSON.parse(timeRange); } catch {}
+    // Bound the range to what Meta can serve (37 months, up to today) so a
+    // wide range can't turn into thousands of sequential chunk calls.
+    if (isIsoDate(parsedRange.since) && isIsoDate(parsedRange.until)) {
+      parsedRange = clampToMetaLookback(parsedRange.since, parsedRange.until);
+    } else if (parsedRange.since || parsedRange.until) {
+      return NextResponse.json({ error: { message: 'Invalid time_range' } }, { status: 400 });
+    }
     const rangeSince = parsedRange.since;
     const rangeUntil = parsedRange.until;
     const CHUNK_DAYS = 3;

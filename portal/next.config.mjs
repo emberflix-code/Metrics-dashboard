@@ -88,6 +88,11 @@ function resolveDeployLog(count = 15) {
 const nextConfig = {
   // Disable Next.js's built-in X-Frame-Options: SAMEORIGIN so GHL can iframe this app.
   poweredByHeader: false,
+  // The /_next/image optimizer is the target of several unpatched Next 14
+  // advisories (incl. RCE via crafted AVIF/SVG). The app only uses next/image
+  // for a few local logos, so serve them as-is and keep the endpoint off
+  // until the Next 15 upgrade.
+  images: { unoptimized: true },
   // Required for src/instrumentation.ts's register() to actually run on
   // Next.js 14 (it only became a stable, flag-free feature in Next 15) --
   // without this, next-server.js's prepareImpl() silently skips loading the

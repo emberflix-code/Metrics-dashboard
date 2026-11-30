@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions } from '@/lib/meta';
+import { isIsoDate, clampToMetaLookback, mapWithConcurrency } from '@/lib/dateGuard';
 
 // One row per ad's insights (raw from Meta).
 interface AdInsight {
@@ -146,6 +147,13 @@ export async function GET(req: NextRequest) {
     // breakdowns. Chunk into 3-day windows and sum metrics per ad_id.
     let parsedRange: { since?: string; until?: string } = {};
     try { parsedRange = JSON.parse(timeRange); } catch {}
+    // Bound the range to what Meta can serve (37 months, up to today) so a
+    // wide range can't fan out into thousands of chunk calls.
+    if (isIsoDate(parsedRange.since) && isIsoDate(parsedRange.until)) {
+      parsedRange = clampToMetaLookback(parsedRange.since, parsedRange.until);
+    } else if (parsedRange.since || parsedRange.until) {
+      return NextResponse.json({ error: { message: 'Invalid time_range' } }, { status: 400 });
+    }
     const CHUNK_DAYS = 3;
     const chunks: { since: string; until: string }[] = [];
     if (parsedRange.since && parsedRange.until) {
@@ -213,7 +221,9 @@ export async function GET(req: NextRequest) {
 
     // Fetch insights chunks in parallel; if any chunk fails, keep going with
     // the rest rather than throwing the whole request away.
-    const insightsChunkPromises = chunks.map(c =>
+    // At most 6 chunk requests in flight, so one wide range can't burst
+    // hundreds of calls at Meta and trip code 17 for the whole BM.
+    const insightsChunksPromise = mapWithConcurrency(chunks, 6, c =>
       fetchAll<AdInsight>(buildInsightsUrl(JSON.stringify({ since: c.since, until: c.until })), token)
         .catch((e: unknown) => {
           console.log('[CREATIVES-DIAG-CHUNKERR]', JSON.stringify({ chunk: c, message: e instanceof Error ? e.message : String(e) }));
@@ -263,7 +273,7 @@ export async function GET(req: NextRequest) {
     // per-ad backfill below gets a chance to fill in what it can.
     let adsFetchFailed = false;
     const [insightsChunkedRaw, ads] = await Promise.all([
-      Promise.all(insightsChunkPromises),
+      insightsChunksPromise,
       fetchAll<AdCreative>(adsUrl, token).catch((e: unknown) => {
         adsFetchFailed = true;
         console.log('[CREATIVES-DIAG-ADSERR]', JSON.stringify({ message: e instanceof Error ? e.message : String(e) }));
