@@ -74,6 +74,12 @@ const THUMBNAIL_BYTES_BACKFILL_BUDGET_MS = 120_000;
 // to pick up the rare case where Meta's underlying creative image changes
 // under a still-running ad.
 const THUMBNAIL_BYTES_STALE_DAYS = 30;
+// End-of-syncCreatives pass for running ads' creatives that have no stored
+// preview at all (see storeActivePreviews). Deliberately small: it only
+// covers what the backfill above didn't get to, and adds at most this much
+// time to an account's nightly sync.
+const ACTIVE_PREVIEW_PASS_LIMIT = 200;
+const ACTIVE_PREVIEW_PASS_BUDGET_MS = 60_000;
 // Meta's own link-preview/creative thumbnail URLs (link_data.picture, a
 // video's poster `picture` field) are frequently tiny — 64x64 for images,
 // 160-360px for video posters — because they're built for Ads Manager's
@@ -2318,10 +2324,19 @@ async function syncCreatives(
     [accountId]
   );
   console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:thumbnailBytesBackfill', count: thumbnailBytesCandidates.length }));
-  if (thumbnailBytesCandidates.length > 0) {
-    const thumbnailBytesDeadline = Math.min(Date.now() + THUMBNAIL_BYTES_BACKFILL_BUDGET_MS, reservedDeadline());
-    for (const row of thumbnailBytesCandidates) {
-      if (Date.now() > thumbnailBytesDeadline) break;
+  // Download + store preview bytes for the given rows until `deadline`.
+  // Shared by the backfill right below and by the running-ads pass at the end
+  // of syncCreatives (storeActivePreviews). Returns how many rows it tried and
+  // how many it actually stored, for the SYNC-DIAG lines.
+  const storeThumbnailBytes = async (
+    candidates: { asset_key: string; thumbnail: string; type: string }[],
+    deadline: number,
+  ): Promise<{ attempted: number; stored: number }> => {
+    let attempted = 0;
+    let stored = 0;
+    for (const row of candidates) {
+      if (Date.now() > deadline) break;
+      attempted++;
       try {
         let sourceUrl = row.thumbnail;
         // Meta CDN links carry their expiry (oe=<hex unix time>); don't spend
@@ -2406,9 +2421,50 @@ async function syncCreatives(
            WHERE account_id = $1 AND asset_key = $2`,
           [accountId, row.asset_key, sourceUrl, bytes, contentType, hash]
         );
+        stored++;
       } catch { /* leave bytes/phash as-is, retried next sync */ }
     }
+    return { attempted, stored };
+  };
+
+  if (thumbnailBytesCandidates.length > 0) {
+    const thumbnailBytesStart = Date.now();
+    const thumbnailBytesDeadline = Math.min(thumbnailBytesStart + THUMBNAIL_BYTES_BACKFILL_BUDGET_MS, reservedDeadline());
+    const { attempted, stored } = await storeThumbnailBytes(thumbnailBytesCandidates, thumbnailBytesDeadline);
+    // msAvailable <= 0 means the earlier steps already used up this step's
+    // share of the budget (found 2026-12-04: Canada AF / Omega / Alloy BM2
+    // logged count 500 every night yet stored nothing for 10-15 days).
+    console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:thumbnailBytesBackfill:done', msAvailable: thumbnailBytesDeadline - thumbnailBytesStart, attempted, stored }));
   }
+
+  // Running-ads preview pass, run LAST in syncCreatives (after the breakdown
+  // step has just refreshed every running creative's preview link). Own small
+  // budget, not clamped to reservedDeadline(): the backfill above can be
+  // starved on big accounts, which left a brand-new club (AF Yorkton, Dec
+  // 2026) with no images on its dashboard. Only rows with NO stored bytes on
+  // ACTIVE ads, so it's usually a handful of downloads.
+  const storeActivePreviews = async () => {
+    try {
+      const rows = await query<{ asset_key: string; thumbnail: string; type: string }>(
+        `SELECT a.asset_key, a.thumbnail, a.type
+         FROM meta_creative_assets a
+         WHERE a.account_id = $1 AND a.thumbnail IS NOT NULL AND a.thumbnail_bytes IS NULL
+           AND EXISTS (
+             SELECT 1 FROM meta_creative_asset_ad_map m
+             JOIN meta_entities e ON e.account_id = m.account_id AND e.level = 'ad' AND e.entity_id = m.ad_id AND e.effective_status = 'ACTIVE'
+             WHERE m.account_id = a.account_id AND m.asset_key = a.asset_key
+           )
+         ORDER BY a.thumbnail_fetched_at DESC NULLS LAST
+         LIMIT ${ACTIVE_PREVIEW_PASS_LIMIT}`,
+        [accountId]
+      );
+      if (rows.length === 0) return;
+      const { attempted, stored } = await storeThumbnailBytes(rows, Date.now() + ACTIVE_PREVIEW_PASS_BUDGET_MS);
+      console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:activePreviews:done', candidates: rows.length, attempted, stored }));
+    } catch (err) {
+      console.error('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:activePreviews:error', error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
 
   // 3) DCO per-asset-per-day breakdown (image_asset / video_asset). Walks
   // the same top-up (recent days, every run) / month-chunked recent-first
@@ -2646,6 +2702,7 @@ async function syncCreatives(
     console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:breakdown:start', since: explicitRange.since, until: explicitRange.until, remainingMs: syncCreativesStart + budgetMs - Date.now() }));
     await runBreakdownRange({ since: explicitRange.since, until: explicitRange.until, kind: 'topup' }, syncCreativesStart + budgetMs);
     console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:breakdown:done' }));
+    await storeActivePreviews();
     return;
   }
 
@@ -2698,6 +2755,8 @@ async function syncCreatives(
       break; // gap or time-budget cutoff — stop here, retry/resume this month on the next sync
     }
   }
+
+  await storeActivePreviews();
 }
 
 // ── Marketer module sync steps ──────────────────────────────────────────
