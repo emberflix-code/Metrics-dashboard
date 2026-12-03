@@ -16,6 +16,8 @@ import EnablePageImageFallbackToggle from './EnablePageImageFallbackToggle';
 import ShowMetaLeadNamesToggle from './ShowMetaLeadNamesToggle';
 import ActiveToggle from './ActiveToggle';
 import IsRollupToggle from './IsRollupToggle';
+import CoachSelect from './CoachSelect';
+import { listCoachNames } from '@/lib/coach/scope';
 import SheetConfigForm from './SheetConfigForm';
 import GoogleAdsConfigForm from './GoogleAdsConfigForm';
 import GhlConfigForm from './GhlConfigForm';
@@ -75,6 +77,7 @@ interface ClientDetail {
   show_meta_kpi_sheet: boolean;
   is_rollup: boolean;
   location_address: string;
+  coach_name: string;
   location_lat: number | null;
   location_lng: number | null;
   geocode_error: string | null;
@@ -125,7 +128,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
            c.enable_cross_account_creative_tagging, c.show_theme_breakdown, c.show_insights, c.show_gmn_report, c.hide_adset_ad_tabs,
            c.enable_page_image_fallback, c.show_meta_lead_names,
            c.meta_kpi_sheet_id, c.meta_kpi_sheet_tab, c.show_meta_kpi_sheet,
-           c.is_rollup, c.location_address, c.location_lat, c.location_lng, c.geocode_error,
+           c.is_rollup, c.location_address, c.coach_name, c.location_lat, c.location_lng, c.geocode_error,
            c.created_at, u.email, u.auto_login_token
     FROM clients c
     JOIN client_users cu ON cu.client_id = c.id
@@ -134,6 +137,18 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
   `, [params.id]);
 
   if (!client) redirect('/admin');
+
+  // GMN Coach options: coach logins (Settings → Coaches) plus any name already
+  // on a client, de-duplicated case-insensitively, logins first.
+  const [coachLogins, coachNamesOnClients] = await Promise.all([
+    query<{ coach_name: string }>(`SELECT DISTINCT btrim(coach_name) AS coach_name FROM users WHERE role = 'coach' AND btrim(coach_name) <> '' ORDER BY 1`)
+      .catch(() => [] as { coach_name: string }[]),
+    listCoachNames().catch(() => [] as string[]),
+  ]);
+  const coachOptions: string[] = [];
+  for (const n of [...coachLogins.map(r => r.coach_name), ...coachNamesOnClients]) {
+    if (!coachOptions.some(o => o.toLowerCase() === n.toLowerCase())) coachOptions.push(n);
+  }
 
   // Published GMN Marketing Report months (the table is created lazily in db.ts,
   // so tolerate it not existing yet on a fresh database).
@@ -299,6 +314,11 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
           <div className="mt-4 pt-4 border-t border-slate-800">
             <IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} />
           </div>
+          {!client.is_rollup && (
+            <div className="mt-4 pt-4 border-t border-slate-800">
+              <CoachSelect clientId={client.id} current={client.coach_name ?? ''} options={coachOptions} />
+            </div>
+          )}
           {!client.is_rollup && (
             <div className="mt-4 pt-4 border-t border-slate-800 text-xs text-slate-400">
               <span className="text-slate-500 uppercase tracking-wider text-[10px] font-semibold">Location</span>{' '}
