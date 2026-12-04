@@ -1,8 +1,8 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
-import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween } from '@/lib/coach/dateRange';
+import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
+import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
@@ -104,6 +104,9 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
   const [revealed, setRevealed] = useState<string[]>(prefs.revealed);
   const [sort, setSort] = useState(prefs.sort);
   const [widths, setWidths] = useState<Record<string, number>>(prefs.widths || {});
+  const [ghlIncludeToday, setGhlIncludeToday] = useState(!!prefs.ghlIncludeToday);
+  // Only This week / This month can run GHL through today.
+  const ghlToday = ghlIncludeToday && TODAY_PRESETS.includes(range);
   const [adsClient, setAdsClient] = useState<BoardClient | null>(null);
   const closeAds = useCallback(() => setAdsClient(null), []);
   const [insightsClient, setInsightsClient] = useState<BoardClient | null>(null);
@@ -131,10 +134,10 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     if (firstSave.current) { firstSave.current = false; return; }
     const t = setTimeout(() => {
       fetch('/api/coach/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ columns, groupBy, range, collapsed, revealed, sort, widths, ...(isAdmin ? { coachFilter } : {}) }) }).catch(() => {});
+        body: JSON.stringify({ columns, groupBy, range, collapsed, revealed, sort, widths, ghlIncludeToday, ...(isAdmin ? { coachFilter } : {}) }) }).catch(() => {});
     }, 500);
     return () => clearTimeout(t);
-  }, [columns, groupBy, range, collapsed, coachFilter, revealed, sort, widths, isAdmin]);
+  }, [columns, groupBy, range, collapsed, coachFilter, revealed, sort, widths, ghlIncludeToday, isAdmin]);
 
   // ── visible clients ──
   const visible = useMemo(() => {
@@ -253,7 +256,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
           let failMsg = '';
           try {
             const r = await fetch(`/api/coach/board-metrics/${b.kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ range, clientIds: b.ids }) });
+              body: JSON.stringify({ range, clientIds: b.ids, ...(b.kind === 'ghl' && ghlToday ? { includeToday: true } : {}) }) });
             const j = await r.json();
             if (!r.ok) failMsg = j.error || 'Failed to load';
             rows = j.rows || {};
@@ -272,7 +275,30 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       };
       await Promise.all([runOne(), runOne()]);
     })();
-  }, [revealed, range, clientById, shownSlowKinds, slowTick]);
+  }, [revealed, range, clientById, shownSlowKinds, slowTick, ghlToday]);
+
+  // Toggling "GHL incl. today" changes what every loaded GHL number means:
+  // forget them in every range and load the revealed rows again.
+  const toggleGhlToday = useCallback((on: boolean) => {
+    for (const set of Object.values(slowDoneRef.current)) {
+      for (const k of Array.from(set)) if (k.startsWith('ghl:')) set.delete(k);
+    }
+    setMetrics(s => {
+      const next: typeof s = {};
+      for (const [rk, byId] of Object.entries(s)) {
+        const cur: Record<string, Metrics> = {};
+        for (const [id, row] of Object.entries(byId)) {
+          const copy = { ...row };
+          for (const k of [...GHL_METRIC_KEYS, 'ghl_error', 'ghl_errmsg']) delete copy[k];
+          cur[id] = copy;
+        }
+        next[rk] = cur;
+      }
+      return next;
+    });
+    setGhlIncludeToday(on);
+    setSlowTick(t => t + 1);
+  }, []);
 
   const reveal = useCallback((kind: SlowKind, clientId: string) => {
     const k = `${kind}:${clientId}`;
@@ -546,6 +572,13 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
           {search && <button type="button" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white text-sm" aria-label="Clear search">×</button>}
         </div>
         <DateRangePicker value={range} onChange={setRange} />
+        {TODAY_PRESETS.includes(range) && columns.some(k => GHL_METRIC_KEYS.includes(k)) && (
+          <label className="h-9 inline-flex items-center gap-2 text-sm text-slate-300 border border-slate-700 rounded-lg px-3 cursor-pointer select-none"
+            title={`GHL Leads / GHL Bookings also count today (${boardToday()}), live from GoHighLevel. Meta and Google numbers still stop at yesterday because their data syncs nightly.`}>
+            <input type="checkbox" checked={ghlIncludeToday} onChange={e => toggleGhlToday(e.target.checked)} className="accent-blue-500" />
+            GHL incl. today
+          </label>
+        )}
         <Select label="Group by" value={groupBy} onChange={setGroupBy}
           options={GROUP_BY_OPTIONS.filter(o => isAdmin || o.key !== 'coach').map(o => ({ value: o.key, label: o.label }))} />
         {isAdmin && (

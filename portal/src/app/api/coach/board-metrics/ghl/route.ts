@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { loadCoachClients } from '@/lib/coach/scope';
-import { resolveRequestRange } from '@/lib/coach/dateRange';
+import { resolveRequestRange, withToday } from '@/lib/coach/dateRange';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
@@ -19,7 +19,10 @@ export async function POST(req: NextRequest) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
   const body = await req.json().catch(() => ({}));
-  const { since, until } = resolveRequestRange(body.range);
+  // includeToday: This week / This month run through today (GHL is live, so
+  // today's leads exist); ignored for every other range.
+  const resolved = resolveRequestRange(body.range);
+  const { since, until } = body.includeToday === true ? withToday(resolved) : resolved;
   const requested = new Set<string>(Array.isArray(body.clientIds) ? body.clientIds.map(String) : []);
 
   const scoped = (await loadCoachClients(ctx, { adminCoachFilter: typeof body.coachFilter === 'string' ? body.coachFilter : '' }))
@@ -67,5 +70,5 @@ export async function POST(req: NextRequest) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, scoped.length) }, worker));
-  return NextResponse.json({ rows }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ rows, range: { since, until } }, { headers: { 'Cache-Control': 'no-store' } });
 }

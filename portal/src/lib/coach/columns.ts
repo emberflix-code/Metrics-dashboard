@@ -108,10 +108,12 @@ export interface CoachBoardPrefs {
   sort: string;
   /** Column widths the user dragged (px), by column key ('name' = Client, 'actions'). Missing = default. */
   widths: Record<string, number>;
+  /** GHL leads/bookings run through today on This week / This month (live from GHL, so today is available). */
+  ghlIncludeToday: boolean;
 }
 
 export function defaultPrefs(isAdmin: boolean): CoachBoardPrefs {
-  return { columns: defaultColumns(isAdmin), groupBy: 'marketing_type', range: DEFAULT_RANGE, collapsed: [], coachFilter: '', revealed: [], sort: '', widths: {} };
+  return { columns: defaultColumns(isAdmin), groupBy: 'marketing_type', range: DEFAULT_RANGE, collapsed: [], coachFilter: '', revealed: [], sort: '', widths: {}, ghlIncludeToday: false };
 }
 
 /** 'ghl:<id>' / 'cpa:<id>' entries only, capped. */

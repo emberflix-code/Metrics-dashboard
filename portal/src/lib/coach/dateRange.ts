@@ -104,6 +104,14 @@ export function resolveBoardRange(spec: string, now: Date = new Date()): Resolve
   return { spec, preset: spec, since, until, label: p.label };
 }
 
+/** Presets whose live GHL numbers can run through today (board "Include today" box). */
+export const TODAY_PRESETS = ['this_week', 'this_month'];
+
+/** The range extended to today (board timezone) for this_week / this_month; any other range is unchanged. */
+export function withToday(r: ResolvedBoardRange, now: Date = new Date()): ResolvedBoardRange {
+  return TODAY_PRESETS.includes(r.preset) ? { ...r, until: boardToday(now) } : r;
+}
+
 /** Resolve a request's range, falling back to the default preset. */
 export function resolveRequestRange(spec: unknown): ResolvedBoardRange {
   return resolveBoardRange(normalizeRangeSpec(spec))!;

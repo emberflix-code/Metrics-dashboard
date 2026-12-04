@@ -22,6 +22,7 @@ export async function loadBoardPrefs(userId: string, isAdmin: boolean): Promise<
     revealed: sanitizeRevealed(v.revealed),
     sort: sanitizeSort(v.sort),
     widths: sanitizeWidths(v.widths),
+    ghlIncludeToday: v.ghlIncludeToday === true,
   };
 }
 
@@ -34,6 +35,7 @@ export async function saveBoardPrefs(userId: string, isAdmin: boolean, body: Rec
   if (body.revealed !== undefined) patch.revealed = sanitizeRevealed(body.revealed);
   if (body.sort !== undefined) patch.sort = sanitizeSort(body.sort);
   if (body.widths !== undefined) patch.widths = sanitizeWidths(body.widths);
+  if (body.ghlIncludeToday !== undefined) patch.ghlIncludeToday = body.ghlIncludeToday === true;
   if (Array.isArray(body.collapsed)) patch.collapsed = body.collapsed.filter((x: unknown) => typeof x === 'string').map(x => (x as string).slice(0, 100)).slice(0, 100);
   if (isAdmin && typeof body.coachFilter === 'string') patch.coachFilter = body.coachFilter.slice(0, 100);
   await query(
