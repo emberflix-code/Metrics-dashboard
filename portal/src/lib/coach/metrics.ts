@@ -11,7 +11,8 @@ import { addDaysToISODate, daysBetweenISO } from '../dateRange';
 import type { CoachClient } from './scope';
 
 export type MetricRow = Partial<Record<
-  'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta',
+  'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta'
+  | 'monthly_budget' | 'mtd_spend' | 'pacing',
   number | null
 >>;
 
@@ -118,6 +119,34 @@ export async function computeBoardMetrics(clients: CoachClient[], keys: string[]
     const prevTotal = (m?.prevSpend || 0) + (g?.prevSpend || 0);
     if (want.has('total_spend')) row.total_spend = r2(total);
     if (want.has('spend_delta')) row.spend_delta = prevTotal > 0 ? Math.round(((total - prevTotal) / prevTotal) * 1000) / 10 : null;
+    out[c.id] = row;
+  }
+  return out;
+}
+
+/**
+ * Month-to-date budget pacing, independent of the board's date range.
+ * Month = the one containing `yesterday` (US Eastern board day), so on the
+ * 1st it still shows the month that just ended. Spend = Meta + Google
+ * (same cache sums as Total Spend). Pacing % = spend ÷ (budget × days so
+ * far ÷ days in month) × 100; null when the client has no budget.
+ */
+export async function computeMonthPacing(clients: CoachClient[], keys: string[], yesterday: string): Promise<Record<string, MetricRow>> {
+  const want = new Set(keys);
+  const monthStart = yesterday.slice(0, 8) + '01';
+  const [y, m, d] = yesterday.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const spend = want.has('mtd_spend') || want.has('pacing')
+    ? await computeBoardMetrics(clients, ['total_spend'], monthStart, yesterday)
+    : {};
+  const out: Record<string, MetricRow> = {};
+  for (const c of clients) {
+    const row: MetricRow = {};
+    const s = spend[c.id]?.total_spend ?? 0;
+    const b = c.monthlyBudget;
+    if (want.has('monthly_budget')) row.monthly_budget = b;
+    if (want.has('mtd_spend')) row.mtd_spend = r2(s);
+    if (want.has('pacing')) row.pacing = b && b > 0 ? Math.round((s / (b * d / daysInMonth)) * 1000) / 10 : null;
     out[c.id] = row;
   }
   return out;

@@ -46,6 +46,9 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'g_cpl', label: 'Google CPL', kind: 'metric', cost: 'cheap', align: 'right' },
   { key: 'total_spend', label: 'Total Spend', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google' },
   { key: 'spend_delta', label: 'Spend vs Prev.', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google spend vs the previous period of the same length' },
+  { key: 'monthly_budget', label: 'Monthly Budget', kind: 'metric', cost: 'cheap', align: 'right', help: 'Planned monthly ad spend (Meta + Google) from the marketing sheet’s “Total Ad Spend (Monthly)”. Not tied to the date range.' },
+  { key: 'mtd_spend', label: 'Spend This Month', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google spend from the 1st of this month through yesterday (or the last synced day). Not tied to the date range.' },
+  { key: 'pacing', label: 'Pacing', kind: 'metric', cost: 'cheap', align: 'right', help: 'Spend this month ÷ the budget share for the days so far. 100% = on track; green 90–110%, amber 75–125%, red outside that.' },
   { key: 'ghl_leads', label: 'GHL Leads', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'ghl_bookings', label: 'GHL Bookings', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'won', label: 'Won Sales', kind: 'metric', cost: 'slow', align: 'right', help: "Won rows on the client's CPA sheet tab — click the eye on a row to load it (clients with CPA on)" },
@@ -57,7 +60,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
 const DEFAULT_WIDTHS: Record<string, number> = {
   name: 280, actions: 340, offer: 260, marketing_type: 150, coach: 170, channels: 140, leads_source: 110,
   contact: 160, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
-  bookings_on: 120, cpa_on: 90, ltv_on: 90,
+  bookings_on: 120, cpa_on: 90, ltv_on: 90, monthly_budget: 130, mtd_spend: 140,
 };
 export const MIN_COL_WIDTH = 60;
 export const MAX_COL_WIDTH = 1000;
@@ -70,6 +73,8 @@ export const CHEAP_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' &
 export const SLOW_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' && c.cost === 'slow').map(c => c.key);
 export const GHL_METRIC_KEYS = ['ghl_leads', 'ghl_bookings'];
 export const CPA_METRIC_KEYS = ['won', 'cpa', 'ltv'];
+/** Month-to-date numbers: same for every picked date range. */
+export const MONTH_METRIC_KEYS = ['monthly_budget', 'mtd_spend', 'pacing'];
 
 export function defaultColumns(isAdmin: boolean): string[] {
   return ['offer', ...(isAdmin ? ['coach'] : []), 'channels', 'launch_date', 'spend', 'leads', 'cpl', 'g_spend', 'g_leads'];

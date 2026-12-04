@@ -107,6 +107,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     await query('UPDATE clients SET coach_name = $1 WHERE id = $2', [String(body.coach_name).trim(), params.id]);
   }
 
+  // Planned monthly ad spend (coach board Budget / Pacing). '' or null clears it.
+  if (body.monthly_ad_budget !== undefined) {
+    const raw = body.monthly_ad_budget;
+    const v = raw === null || String(raw).trim() === '' ? null : Number(String(raw).replace(/[$,\s]/g, ''));
+    if (v !== null && (!Number.isFinite(v) || v < 0 || v > 10_000_000)) {
+      return NextResponse.json({ error: 'monthly_ad_budget must be a positive number' }, { status: 400 });
+    }
+    await query('UPDATE clients SET monthly_ad_budget = $1 WHERE id = $2', [v === null ? null : Math.round(v * 100) / 100, params.id]);
+  }
+
   if (body.location_address !== undefined) {
     await query('UPDATE clients SET location_address = $1 WHERE id = $2', [String(body.location_address).trim(), params.id]);
     // Best-effort re-geocode for the marketer map; geocode_query mismatch

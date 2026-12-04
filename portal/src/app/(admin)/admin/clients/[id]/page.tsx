@@ -17,6 +17,7 @@ import ShowMetaLeadNamesToggle from './ShowMetaLeadNamesToggle';
 import ActiveToggle from './ActiveToggle';
 import IsRollupToggle from './IsRollupToggle';
 import CoachSelect from './CoachSelect';
+import BudgetInput from './BudgetInput';
 import { listCoachNames } from '@/lib/coach/scope';
 import SheetConfigForm from './SheetConfigForm';
 import GoogleAdsConfigForm from './GoogleAdsConfigForm';
@@ -78,6 +79,7 @@ interface ClientDetail {
   is_rollup: boolean;
   location_address: string;
   coach_name: string;
+  monthly_ad_budget: string | null;
   location_lat: number | null;
   location_lng: number | null;
   geocode_error: string | null;
@@ -128,7 +130,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
            c.enable_cross_account_creative_tagging, c.show_theme_breakdown, c.show_insights, c.show_gmn_report, c.hide_adset_ad_tabs,
            c.enable_page_image_fallback, c.show_meta_lead_names,
            c.meta_kpi_sheet_id, c.meta_kpi_sheet_tab, c.show_meta_kpi_sheet,
-           c.is_rollup, c.location_address, c.coach_name, c.location_lat, c.location_lng, c.geocode_error,
+           c.is_rollup, c.location_address, c.coach_name, c.monthly_ad_budget::text AS monthly_ad_budget, c.location_lat, c.location_lng, c.geocode_error,
            c.created_at, u.email, u.auto_login_token
     FROM clients c
     JOIN client_users cu ON cu.client_id = c.id
@@ -317,6 +319,11 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
           {!client.is_rollup && (
             <div className="mt-4 pt-4 border-t border-slate-800">
               <CoachSelect clientId={client.id} current={client.coach_name ?? ''} options={coachOptions} />
+            </div>
+          )}
+          {!client.is_rollup && (
+            <div className="mt-4 pt-4 border-t border-slate-800">
+              <BudgetInput clientId={client.id} current={client.monthly_ad_budget === null ? null : Number(client.monthly_ad_budget)} />
             </div>
           )}
           {!client.is_rollup && (

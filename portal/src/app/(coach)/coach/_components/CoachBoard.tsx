@@ -1,8 +1,8 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
-import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween } from '@/lib/coach/dateRange';
+import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
+import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween } from '@/lib/coach/dateRange';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
@@ -47,7 +47,9 @@ const num = (n: number, dp = 0) => n.toLocaleString('en-US', { maximumFractionDi
 function formatMetric(key: string, v: number | null | undefined): string {
   if (v === null || v === undefined) return '—';
   switch (key) {
-    case 'spend': case 'cpl': case 'g_spend': case 'g_cpl': case 'total_spend': case 'cpa': case 'ltv': return money(v);
+    case 'spend': case 'cpl': case 'g_spend': case 'g_cpl': case 'total_spend': case 'cpa': case 'ltv': case 'mtd_spend': return money(v);
+    case 'monthly_budget': return '$' + num(v, 2);
+    case 'pacing': return v.toFixed(0) + '%';
     case 'ctr': return v.toFixed(2) + '%';
     case 'g_leads': return num(v, 2);
     case 'spend_delta': return (v > 0 ? '+' : '') + v.toFixed(1) + '%';
@@ -181,7 +183,9 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
   }, [visible, groupBy, sort, rangeMetrics]);
 
   // ── cheap (cached) numbers: visible columns + summary keys, only what isn't loaded for this range ──
-  const cheapWanted = useMemo(() => Array.from(new Set([...SUMMARY_KEYS, ...columns.filter(k => CHEAP_METRIC_KEYS.includes(k))])), [columns]);
+  // Any month column pulls all three: the pacing group total needs budget + spend.
+  const cheapWanted = useMemo(() => Array.from(new Set([...SUMMARY_KEYS, ...columns.filter(k => CHEAP_METRIC_KEYS.includes(k)),
+    ...(columns.some(k => MONTH_METRIC_KEYS.includes(k)) ? MONTH_METRIC_KEYS : [])])), [columns]);
   useEffect(() => {
     const loaded = loadedRef.current[range] || new Set<string>();
     const missing = cheapWanted.filter(k => !loaded.has(k));
@@ -385,7 +389,15 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       return <span title={`This client's dashboard counts leads from ${c.leadsSource === 'ghl' ? 'GHL' : 'the sheet'}; this is Meta's own number`}>{formatMetric(key, v)}<span className="text-slate-500">*</span></span>;
     }
     if (key === 'spend_delta' && typeof v === 'number') return <span className={v >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{formatMetric(key, v)}</span>;
-    if ((key === 'spend' || key === 'g_spend' || key === 'total_spend') && v === 0) return <span className="text-slate-500">{formatMetric(key, v)}</span>;
+    if (key === 'monthly_budget' && v === null) return <span className="text-slate-600" title="No monthly budget on the marketing sheet">—</span>;
+    if (key === 'pacing') {
+      if (v === null) return <span className="text-slate-600" title="No monthly budget set">—</span>;
+      const tone = v >= 90 && v <= 110 ? 'bg-emerald-500/15 text-emerald-300' : v >= 75 && v <= 125 ? 'bg-amber-500/15 text-amber-300' : 'bg-rose-500/15 text-rose-300';
+      const b = m?.monthly_budget, s = m?.mtd_spend;
+      const tip = typeof b === 'number' && typeof s === 'number' ? `${money(s)} spent of ${money(b)} this month (${v < 100 ? 'under' : 'over'} pace)` : undefined;
+      return <span className={`text-[12px] px-1.5 py-0.5 rounded ${tone}`} title={tip}>{formatMetric(key, v)}</span>;
+    }
+    if ((key === 'spend' || key === 'g_spend' || key === 'total_spend' || key === 'mtd_spend') && v === 0) return <span className="text-slate-500">{formatMetric(key, v)}</span>;
     return formatMetric(key, v);
   }
 
@@ -397,6 +409,25 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       case 'cpl': { const l = sum('leads'); return l > 0 && cs.some(c => rangeMetrics[c.id]?.spend !== undefined) ? money(sum('spend') / l) : ''; }
       case 'g_cpl': { const l = sum('g_leads'); return l > 0 ? money(sum('g_spend') / l) : ''; }
       case 'ctr': { const i = sum('impressions'); return i > 0 && columns.includes('link_clicks') ? (sum('link_clicks') / i * 100).toFixed(2) + '%' : ''; }
+      // Rollups re-count their clubs' spend and have no budget: leave them out of these totals.
+      case 'monthly_budget': case 'mtd_spend': {
+        const base = cs.filter(c => !c.isRollup);
+        return base.some(c => rangeMetrics[c.id]?.[key] !== undefined)
+          ? formatMetric(key, base.reduce((s, c) => s + (Number(rangeMetrics[c.id]?.[key]) || 0), 0)) : '';
+      }
+      case 'pacing': {
+        // Spend vs the summed budgets of the clients that have one (same proration as each row).
+        const y = boardYesterday();
+        const [yy, mm, dd] = y.split('-').map(Number);
+        const frac = dd / new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+        let s = 0, budget = 0;
+        for (const c of cs) {
+          const r = rangeMetrics[c.id];
+          if (c.isRollup || typeof r?.monthly_budget !== 'number' || r.monthly_budget <= 0 || typeof r.mtd_spend !== 'number') continue;
+          s += r.mtd_spend; budget += r.monthly_budget;
+        }
+        return budget > 0 ? formatMetric('pacing', (s / (budget * frac)) * 100) : '';
+      }
       default: return '';
     }
   }

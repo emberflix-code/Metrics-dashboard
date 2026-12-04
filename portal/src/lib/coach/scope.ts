@@ -35,6 +35,8 @@ export interface CoachClient {
   /** CPA card on AND a CPA sheet tab configured (what the dashboard needs to show it). */
   cpaEnabled: boolean;
   ltvEnabled: boolean;
+  /** Sheet "Total Ad Spend (Monthly)" (Meta + Google); null when not set. */
+  monthlyBudget: number | null;
 }
 
 interface ClientRow {
@@ -44,6 +46,7 @@ interface ClientRow {
   google_data_source: string; google_ads_customer_ids: string[] | null; google_campaign_filter: string;
   google_sheet_tab: string; has_ghl_token: boolean;
   show_creatives_v3: boolean; show_bookings: boolean; cpa_enabled: boolean; ltv_enabled: boolean;
+  monthly_ad_budget: string | null;
 }
 
 // $1 = coach name. True when any comma-separated entry equals it (trimmed, case-insensitive).
@@ -71,7 +74,8 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
             (length(c.ghl_token_enc) > 0 AND length(c.ghl_location_id) > 0) AS has_ghl_token,
             c.show_creatives_v3, c.show_bookings,
             (c.show_cpa AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS cpa_enabled,
-            (c.show_ltv AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS ltv_enabled
+            (c.show_ltv AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS ltv_enabled,
+            c.monthly_ad_budget::text AS monthly_ad_budget
      FROM clients c
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
      ORDER BY c.sort_order ASC, c.name ASC`,
@@ -88,6 +92,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
     hasGhlToken: !!r.has_ghl_token,
     showCreativesV3: !!r.show_creatives_v3, showBookings: !!r.show_bookings,
     cpaEnabled: !!r.cpa_enabled, ltvEnabled: !!r.ltv_enabled,
+    monthlyBudget: r.monthly_ad_budget === null ? null : Number(r.monthly_ad_budget),
   }));
 }
 

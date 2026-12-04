@@ -47,6 +47,9 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS offer TEXT NOT NULL DEF
 // when `offer` is "Unique Offer (Look at Other Marketing Offer Column)".
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS offer_details TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS launch_date DATE`).catch(() => {});
+// The marketing sheet's "Total Ad Spend (Monthly)" — planned spend for the
+// month (Meta + Google). NULL = not set. Coach board Budget / Pacing columns.
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS monthly_ad_budget NUMERIC(12,2)`).catch(() => {});
 
 // Marketing/coaching roster fields (see migration 030), mirrored from the
 // marketing team's Marketing_Coaching_Material spreadsheet: the owner/contact
