@@ -1,0 +1,26 @@
+import { query } from '@/lib/db';
+import { requireStaffPage } from '@/lib/staffAuth';
+import { ADMIN_PAGES, type Permission } from '@/lib/permissions';
+import AdminNav from './AdminNav';
+
+const ADMIN_AREA_PERMS = Array.from(new Set(ADMIN_PAGES.flatMap(p => (Array.isArray(p.perm) ? p.perm : [p.perm]))).values()) as Permission[];
+
+// Shared shell for every /admin page: a sidebar that stays put (top bar +
+// slide-out menu on small screens). Any staff login with at least one admin
+// page permission gets the shell; each page then checks its own permission
+// (lib/staffAuth.ts re-reads it from the database on every request).
+export default async function AdminLayout({ children }: { children: React.ReactNode }) {
+  const staff = await requireStaffPage(ADMIN_AREA_PERMS);
+
+  const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
+  const version = process.env.NEXT_PUBLIC_VERSION;
+  const sha = process.env.NEXT_PUBLIC_BUILD_SHA || 'dev';
+  const versionLabel = !version || version === sha ? `v.${sha}` : `${version} (${sha})`;
+
+  return (
+    <div className="min-h-screen bg-slate-950 lg:flex">
+      <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} />
+      <div className="flex-1 min-w-0">{children}</div>
+    </div>
+  );
+}

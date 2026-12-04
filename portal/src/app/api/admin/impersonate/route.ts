@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { clientLogin, setImpersonationCookie, startImpersonationAudit } from '@/lib/impersonation';
 
 // Start impersonation: admin picks a client, we mint a fresh session token as
 // that client's user, but stash the admin's id/email inside so the return-to-
 // admin flow can restore the original session (see lib/impersonation.ts).
 export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('clients.impersonate');
+  if (staff instanceof NextResponse) return staff;
+  const session = (await getServerSession(authOptions))!;
+  const markerRole = staff.role === 'coach' ? 'coach' : 'admin';
   // Nested impersonation is not supported — an already-impersonating admin
   // must return to admin first.
   if (session.user.impersonatedBy) {
@@ -28,13 +29,13 @@ export async function POST(req: NextRequest) {
   if (!process.env.NEXTAUTH_SECRET) return NextResponse.json({ error: 'Server misconfigured' }, { status: 500 });
 
   const auditId = await startImpersonationAudit({
-    actorId: session.user.id, actorEmail: session.user.email || '', actorRole: 'admin',
+    actorId: staff.id, actorEmail: staff.email, actorRole: markerRole,
     clientId, clientName: login.client_name, source: body.from === 'coach_board' ? 'coach_board' : 'admin_config',
     ip: req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
   });
   const res = NextResponse.json({ ok: true, redirect: body.redirect === '/dashboard/google' ? '/dashboard/google' : '/dashboard' });
   // 8h — long enough for a real support session, short enough to force a
   // fresh admin sign-in before the day ends.
-  await setImpersonationCookie(res, login, { id: session.user.id, email: session.user.email || '', role: 'admin', returnTo, auditId }, 8 * 60 * 60);
+  await setImpersonationCookie(res, login, { id: staff.id, email: staff.email, role: markerRole, returnTo, auditId }, 8 * 60 * 60);
   return res;
 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getClientDbScope } from '@/lib/meta';
+import { getClientDbScope, staffSeesAllAccounts } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { getCoachSession } from '@/lib/coachAuth';
 import { loadCoachClients } from '@/lib/coach/scope';
@@ -27,7 +27,7 @@ import { assetVisibleToClient } from '@/lib/assetScope';
 async function allowedScope(): Promise<{ accountIds: string[]; campaignFilter: string | null }> {
   const session = await getServerSession(authOptions);
   if (!session) throw new Error('Unauthorized');
-  if (session.user.role === 'admin' || session.user.role === 'marketer') {
+  if (await staffSeesAllAccounts(session.user.id)) {
     const rows = await query<{ account_ids: string[] | null }>(`SELECT account_ids FROM agency_bm_connections`);
     return { accountIds: Array.from(new Set(rows.flatMap(r => r.account_ids || []))), campaignFilter: null };
   }

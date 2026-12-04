@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { syncClientAccounts } from '@/lib/metaSync';
 
@@ -10,10 +9,8 @@ import { syncClientAccounts } from '@/lib/metaSync';
 // syncClientAccounts() is a plain trigger-agnostic function a future cron
 // could call the same way.
 export async function POST(_req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('sync.run');
+  if (staff instanceof NextResponse) return staff;
 
   const [client] = await query('SELECT id FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

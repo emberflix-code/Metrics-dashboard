@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { randomBytes } from 'crypto';
 
 export async function POST(_req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('clients.secrets');
+  if (staff instanceof NextResponse) return staff;
 
   const token = randomBytes(32).toString('hex');
 
@@ -27,10 +24,8 @@ export async function POST(_req: NextRequest, { params }: { params: { id: string
 }
 
 export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('clients.secrets');
+  if (staff instanceof NextResponse) return staff;
 
   const [row] = await query<{ auto_login_token: string | null }>(
     `SELECT u.auto_login_token

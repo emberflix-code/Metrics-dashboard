@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi, can } from '@/lib/staffAuth';
+import type { Permission } from '@/lib/permissions';
 import { query } from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
 import { verifyGhlLocationAccess } from '@/lib/ghl';
@@ -15,12 +15,25 @@ const VALID_GOOGLE_DATA_SOURCES = new Set(['sheet', 'api']);
 const MONTH_RE = /^\d{4}-\d{2}$/;
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    const auth = await requireStaffApi('clients.edit');
+    if (auth instanceof NextResponse) return auth;
+    return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
   }
 
-  const body = await req.json();
+  // Which permissions this change needs: ad accounts and the client's
+  // password have their own; every other field is "Edit client settings".
+  const keys = Object.keys(body);
+  const need: Permission[] = [];
+  if (keys.includes('ad_account_ids')) need.push('clients.accounts');
+  if (keys.includes('password')) need.push('clients.secrets');
+  if (keys.some(k => k !== 'ad_account_ids' && k !== 'password')) need.push('clients.edit');
+  const staff = await requireStaffApi(need.length ? need[0] : 'clients.edit');
+  if (staff instanceof NextResponse) return staff;
+  if (!need.every(p => can(staff, p))) {
+    return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
+  }
 
   const [client] = await query('SELECT id FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

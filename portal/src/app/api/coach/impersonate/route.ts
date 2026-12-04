@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient } from '@/lib/coach/scope';
 import { query } from '@/lib/db';
+import { loadStaff, can } from '@/lib/staffAuth';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import { clientLogin, setImpersonationCookie, startImpersonationAudit } from '@/lib/impersonation';
 
@@ -13,6 +14,11 @@ import { clientLogin, setImpersonationCookie, startImpersonationAudit } from '@/
 export async function POST(req: NextRequest) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
+  // Coach logins: part of the board. Other staff (all-clients view) also need
+  // "Open dashboard as client", same as the admin client page's button.
+  if (ctx.isAdmin && !can(await loadStaff(ctx.session.user.id), 'clients.impersonate')) {
+    return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
+  }
   if (ctx.session.user.impersonatedBy) {
     return NextResponse.json({ error: 'Already viewing a client — go back first' }, { status: 400 });
   }

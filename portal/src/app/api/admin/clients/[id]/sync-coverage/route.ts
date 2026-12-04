@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { getMonthlyCoverage } from '@/lib/metaSync';
 
@@ -9,10 +8,8 @@ import { getMonthlyCoverage } from '@/lib/metaSync';
 // for why this isn't just the watermark). ?account_id= selects one of the
 // client's ad accounts.
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('clients.view');
+  if (staff instanceof NextResponse) return staff;
 
   const [client] = await query<{ ad_account_ids: string[] | null }>('SELECT ad_account_ids FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

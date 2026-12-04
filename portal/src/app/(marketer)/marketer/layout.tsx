@@ -1,4 +1,6 @@
 import { requireMarketerSession } from '@/lib/marketerAuth';
+import { getStaff } from '@/lib/staffAuth';
+import { ADMIN_PAGES, hasAny } from '@/lib/permissions';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import MarketerNav from './_components/MarketerNav';
@@ -9,7 +11,9 @@ import MarketerNav from './_components/MarketerNav';
 // sessions away before they reach this layout.
 export default async function MarketerLayout({ children }: { children: React.ReactNode }) {
   const session = await requireMarketerSession();
-  const isAdmin = session.user.role === 'admin';
+  // "← Admin" for anyone who can open at least one admin page.
+  const staff = (await getStaff())?.staff;
+  const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
 
   return (
     <div className="min-h-screen bg-slate-950">

@@ -1,5 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffPage, can } from '@/lib/staffAuth';
 import { redirect } from 'next/navigation';
 import { query } from '@/lib/db';
 import CampaignFilterForm from './CampaignFilterForm';
@@ -28,6 +27,7 @@ import MetaKpiSheetConfigForm from './MetaKpiSheetConfigForm';
 import ResetPasswordForm from './ResetPasswordForm';
 import AutoLoginLink from './AutoLoginLink';
 import ImpersonateButton from './ImpersonateButton';
+import SectionNav from './SectionNav';
 import SyncControlForm, { SyncStateRow } from './SyncControlForm';
 import { computeBackfillProgress } from '@/lib/metaSync';
 import { fetchSheetRows, SheetError } from '@/lib/sheets';
@@ -116,8 +116,12 @@ interface BmConnectionRow {
 }
 
 export default async function ClientDetailPage({ params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') redirect('/login');
+  const staff = await requireStaffPage('clients.view');
+  const canEdit = can(staff, 'clients.edit');
+  const canAccounts = can(staff, 'clients.accounts');
+  const canSecrets = can(staff, 'clients.secrets');
+  const canImpersonate = can(staff, 'clients.impersonate');
+  const canSync = can(staff, 'sync.run');
 
   const [client] = await query<ClientDetail>(`
     SELECT c.id, c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
@@ -288,261 +292,245 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
     };
   });
 
+  // ── Header chips + section nav ────────────────────────────────────────────
+  const ownAccounts = client.ad_account_ids ?? [];
+  const googleOn = (client.google_ads_customer_ids?.length ?? 0) > 0 || !!client.google_sheet_tab;
+  const syncErrors = syncStates.filter(s => s.lastError).length;
+  const leadsFrom = client.leads_source === 'ghl' ? 'GHL' : client.leads_source === 'sheet' ? 'Sheet' : 'Meta';
+  const chip = 'text-[11px] px-2 py-0.5 rounded-full border whitespace-nowrap';
+  const featuresOn = [
+    client.show_account, client.show_creative_campaign_breakdown, client.show_creatives_v3,
+    client.enable_cross_account_creative_tagging, client.show_theme_breakdown, client.show_insights,
+    client.show_gmn_report, client.hide_adset_ad_tabs, client.enable_page_image_fallback, client.show_meta_lead_names,
+  ].filter(Boolean).length;
+
+  const sections = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'meta', label: 'Meta', warn: ownAccounts.length === 0 || !client.campaign_filter || syncErrors > 0 },
+    { id: 'google', label: 'Google Ads', warn: !!googleLastError },
+    { id: 'leads', label: 'Leads & Bookings', warn: !!sheetTabWarning || metaKpiSheetWarnings.length > 0 },
+    { id: 'revenue', label: 'CPA & LTV' },
+    { id: 'features', label: 'Dashboard features' },
+    ...(canSecrets ? [{ id: 'access', label: 'Login & access' }] : []),
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-950 p-6">
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div>
-          <a href="/admin" className="text-sm text-slate-400 hover:text-white">← Back to admin</a>
-        </div>
+    <div className="p-4 sm:p-6">
+      <div className="max-w-6xl mx-auto">
+        <a href="/admin" className="text-sm text-slate-400 hover:text-white">← Clients</a>
 
-        {/* Client info */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <div className="flex items-start justify-between mb-4">
-            <div>
-              <h1 className="text-lg font-bold text-white">{client.name}</h1>
-              <p className="text-sm text-slate-400 mt-0.5">{client.email}</p>
+        {/* Header */}
+        <div className="mt-3 mb-6 bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${client.active ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+              <h1 className="text-xl font-bold text-white truncate">{client.name}</h1>
             </div>
-            <span className="text-xs text-slate-500">
-              Created {new Date(client.created_at).toLocaleDateString()}
-            </span>
-          </div>
-          <ImpersonateButton clientId={client.id} clientName={client.name} />
-          <p className="mt-2 text-xs text-slate-500">
-            Opens this client&apos;s dashboard as if you were signed in as them. A banner at the top lets you return to admin.
-          </p>
-          <div className="mt-4 pt-4 border-t border-slate-800">
-            <ActiveToggle clientId={client.id} current={client.active ?? true} />
-          </div>
-          <div className="mt-4 pt-4 border-t border-slate-800">
-            <IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} />
-          </div>
-          {!client.is_rollup && (
-            <div className="mt-4 pt-4 border-t border-slate-800">
-              <CoachSelect clientId={client.id} current={client.coach_name ?? ''} options={coachOptions} />
+            <p className="text-sm text-slate-400 mt-0.5 pl-4">{client.email} · created {new Date(client.created_at).toLocaleDateString()}</p>
+            <div className="flex flex-wrap gap-1.5 mt-3 pl-4">
+              <span className={`${chip} ${client.active ? 'border-emerald-500/30 text-emerald-300' : 'border-slate-700 text-slate-400'}`}>{client.active ? 'Active' : 'Inactive'}</span>
+              {client.is_rollup && <span className={`${chip} border-violet-500/30 text-violet-300`}>Rollup</span>}
+              <span className={`${chip} ${ownAccounts.length ? 'border-blue-500/30 text-blue-300' : 'border-amber-500/30 text-amber-300'}`}>
+                Meta · {ownAccounts.length ? `${ownAccounts.length} account${ownAccounts.length > 1 ? 's' : ''}` : 'no accounts'} · {client.data_source === 'cached' ? 'cached' : 'live'}
+              </span>
+              {googleOn && <span className={`${chip} border-amber-500/30 text-amber-300`}>Google · {client.google_data_source === 'api' ? 'API' : 'sheet'}</span>}
+              <span className={`${chip} ${client.has_ghl_token ? 'border-emerald-500/30 text-emerald-300' : 'border-slate-700 text-slate-500'}`}>GHL {client.has_ghl_token ? 'connected' : 'not connected'}</span>
+              <span className={`${chip} border-slate-700 text-slate-300`}>Leads from {leadsFrom}</span>
+              {client.coach_name && <span className={`${chip} border-slate-700 text-slate-300`}>Coach: {client.coach_name}</span>}
             </div>
-          )}
-          {!client.is_rollup && (
-            <div className="mt-4 pt-4 border-t border-slate-800">
-              <BudgetInput clientId={client.id} current={client.monthly_ad_budget === null ? null : Number(client.monthly_ad_budget)} />
-            </div>
-          )}
-          {!client.is_rollup && (
-            <div className="mt-4 pt-4 border-t border-slate-800 text-xs text-slate-400">
-              <span className="text-slate-500 uppercase tracking-wider text-[10px] font-semibold">Location</span>{' '}
-              {client.location_address
-                ? <>
-                    <span className="text-slate-300">{client.location_address}</span>
-                    {client.location_lat !== null && client.location_lng !== null
-                      ? <span className="ml-2 text-emerald-400">geocoded ({Number(client.location_lat).toFixed(4)}, {Number(client.location_lng).toFixed(4)})</span>
-                      : client.geocode_error
-                        ? <span className="ml-2 text-red-400">geocode failed: {client.geocode_error}</span>
-                        : <span className="ml-2 text-amber-400">not geocoded yet</span>}
-                  </>
-                : <span className="text-amber-400">no address on file — set via the marketing sheet sync or the client PATCH</span>}
+          </div>
+          {canImpersonate && (
+            <div className="shrink-0">
+              <ImpersonateButton clientId={client.id} clientName={client.name} />
+              <p className="mt-1.5 text-[11px] text-slate-500 max-w-[220px]">Opens their dashboard as them; a banner takes you back.</p>
             </div>
           )}
         </div>
 
-        {/* Ad Account Assignment */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Ad Accounts</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Select which agency ad accounts this client can see data from.
-          </p>
-          <AdAccountSelector
-            clientId={client.id}
-            agencyAccounts={agencyAccounts}
-            currentAccountIds={client.ad_account_ids ?? []}
-          />
-        </div>
+        {!canEdit && (
+          <div className="mb-6 p-3 rounded-lg border border-slate-700 bg-slate-900 text-sm text-slate-300">
+            Read-only: you can view this client&apos;s settings but not change them{canAccounts ? ' (except its ad accounts)' : ''}. Ask someone with Users &amp; Access to grant <strong>Edit client settings</strong>.
+          </div>
+        )}
 
-        {/* Data source & sync */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Data Source &amp; Sync</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Switch between live Meta API fetches and a locally-synced copy — useful for high-campaign-count
-            accounts that hit Meta&apos;s rate/row-cap limits on live loads.
-          </p>
-          <SyncControlForm
-            clientId={client.id}
-            initialDataSource={client.data_source ?? 'live'}
-            syncStates={syncStates}
-          />
-        </div>
+        <div className="lg:grid lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-6">
+          <aside className="mb-4 lg:mb-0">
+            <div className="lg:sticky lg:top-6"><SectionNav sections={sections} /></div>
+          </aside>
 
-        {/* Dashboard display settings */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Dashboard Display</h2>
-          <p className="text-sm text-slate-400 mb-5">Control what this client sees on their dashboard.</p>
-          <div className="space-y-4 divide-y divide-slate-800">
-            <ShowAccountToggle clientId={client.id} current={client.show_account ?? false} />
-            <div className="pt-4">
-              <ShowCreativeCampaignBreakdownToggle clientId={client.id} current={client.show_creative_campaign_breakdown ?? false} />
-            </div>
-            <div className="pt-4">
-              <ShowCreativesV3Toggle clientId={client.id} current={client.show_creatives_v3 ?? false} />
-            </div>
-            <div className="pt-4">
-              <EnableCrossAccountCreativeTaggingToggle clientId={client.id} current={client.enable_cross_account_creative_tagging ?? false} />
-            </div>
-            <div className="pt-4">
-              <ShowThemeBreakdownToggle clientId={client.id} current={client.show_theme_breakdown ?? false} />
-            </div>
-            <div className="pt-4">
-              <ShowInsightsToggle clientId={client.id} current={client.show_insights ?? false} />
-            </div>
-            <div className="pt-4">
-              <ShowGmnReportToggle clientId={client.id} current={client.show_gmn_report ?? false} publishedMonths={gmnReportMonths.map(r => r.month)} />
-            </div>
-            <div className="pt-4">
-              <HideAdsetAdTabsToggle clientId={client.id} current={client.hide_adset_ad_tabs ?? false} />
-            </div>
-            <div className="pt-4">
-              <EnablePageImageFallbackToggle clientId={client.id} current={client.enable_page_image_fallback ?? false} />
-            </div>
-            <div className="pt-4">
-              <ShowMetaLeadNamesToggle
+          <div className="space-y-6 min-w-0">
+            {/* Overview */}
+            <Section locked={!canEdit} id="overview" title="Overview" desc="Status, coach, budget and location.">
+              <div className="space-y-4 divide-y divide-slate-800">
+                <ActiveToggle clientId={client.id} current={client.active ?? true} />
+                <div className="pt-4"><IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} /></div>
+                {!client.is_rollup && (
+                  <div className="pt-4 grid gap-4 md:grid-cols-2">
+                    <CoachSelect clientId={client.id} current={client.coach_name ?? ''} options={coachOptions} />
+                    <BudgetInput clientId={client.id} current={client.monthly_ad_budget === null ? null : Number(client.monthly_ad_budget)} />
+                  </div>
+                )}
+                {!client.is_rollup && (
+                  <div className="pt-4 text-xs text-slate-400">
+                    <span className="text-slate-500 uppercase tracking-wider text-[10px] font-semibold">Location</span>{' '}
+                    {client.location_address
+                      ? <>
+                          <span className="text-slate-300">{client.location_address}</span>
+                          {client.location_lat !== null && client.location_lng !== null
+                            ? <span className="ml-2 text-emerald-400">geocoded ({Number(client.location_lat).toFixed(4)}, {Number(client.location_lng).toFixed(4)})</span>
+                            : client.geocode_error
+                              ? <span className="ml-2 text-red-400">geocode failed: {client.geocode_error}</span>
+                              : <span className="ml-2 text-amber-400">not geocoded yet</span>}
+                        </>
+                      : <span className="text-amber-400">no address on file — set via the marketing sheet sync or the client PATCH</span>}
+                  </div>
+                )}
+              </div>
+            </Section>
+
+            {/* Meta */}
+            <Section id="meta" title="Meta" desc="Which ad accounts and campaigns this client sees, and where the numbers come from.">
+              <SubHead title="Ad accounts" desc="Agency ad accounts this client can see data from." />
+              <fieldset disabled={!canAccounts} className="min-w-0">
+                <AdAccountSelector clientId={client.id} agencyAccounts={agencyAccounts} currentAccountIds={ownAccounts} />
+              </fieldset>
+              <Divider />
+              <SubHead title="Campaign filter" desc="Campaigns whose name contains this keyword (case-insensitive) are shown. Blank shows every campaign — not recommended." />
+              <fieldset disabled={!canEdit} className="min-w-0">
+                <CampaignFilterForm clientId={client.id} currentFilter={client.campaign_filter} />
+              </fieldset>
+              <Divider />
+              <SubHead title="Data source & sync" desc="Live Meta API fetches, or the nightly synced copy — use cached for accounts that hit Meta's rate/row limits." />
+              <fieldset disabled={!canEdit && !canSync} className="min-w-0">
+                <SyncControlForm clientId={client.id} initialDataSource={client.data_source ?? 'live'} syncStates={syncStates} />
+              </fieldset>
+            </Section>
+
+            {/* Google Ads */}
+            <Section locked={!canEdit} id="google" title="Google Ads" desc="Where this client's Google Ads dashboard gets its numbers.">
+              <GoogleAdsConfigForm
                 clientId={client.id}
-                current={client.show_meta_lead_names ?? false}
-                leadsSource={client.leads_source ?? 'meta'}
+                currentDataSource={client.google_data_source ?? 'sheet'}
+                currentCustomerIds={client.google_ads_customer_ids ?? []}
+                currentCampaignFilter={client.google_campaign_filter ?? ''}
+                syncedThrough={googleSyncedThrough}
+                lastError={googleLastError}
               />
-            </div>
+            </Section>
+
+            {/* Leads & bookings */}
+            <Section locked={!canEdit} id="leads" title="Leads & Bookings" desc="Leads sheet, GoHighLevel and the Meta KPI sheet.">
+              <SubHead title="Google Sheet — leads" desc="Connect a Google Sheet to show leads on the dashboard, and pick where the Leads card counts from." />
+              {sheetTabWarning && <Warn><strong>Tab mismatch detected.</strong> {sheetTabWarning}</Warn>}
+              <SheetConfigForm
+                clientId={client.id}
+                currentSheetId={client.sheet_id ?? ''}
+                currentSheetTab={client.sheet_tab ?? ''}
+                currentGoogleSheetTab={client.google_sheet_tab ?? ''}
+                currentLeadsSource={client.leads_source ?? 'meta'}
+                hasGhlToken={!!client.has_ghl_token}
+              />
+              <Divider />
+              <SubHead title="GoHighLevel" desc={<>GHL Private Integration token for leads and bookings. Bookings count contacts tagged <span className="font-mono text-slate-300">booked appointment</span> within 30 days of opt-in.</>} />
+              <GhlConfigForm
+                clientId={client.id}
+                hasToken={!!client.has_ghl_token}
+                currentLocationId={client.ghl_location_id ?? ''}
+                currentLeadsTag={client.ghl_leads_tag ?? ''}
+                currentShowBookings={client.show_bookings ?? false}
+                currentShowBookRate={client.show_book_rate ?? false}
+              />
+              <Divider />
+              <SubHead title="Meta KPI sheet" desc="The Apps-Script Account sheet: adds Bookings and Joins cards, filterable by Campaign Type, Offer, Location, State and Landing Page." />
+              {metaKpiSheetWarnings.length > 0 && (
+                <Warn>
+                  <strong>Sheet error{metaKpiSheetWarnings.length > 1 ? 's' : ''}.</strong>
+                  <ul className="list-disc list-inside mt-1">{metaKpiSheetWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+                </Warn>
+              )}
+              <MetaKpiSheetConfigForm
+                clientId={client.id}
+                currentSheetId={client.meta_kpi_sheet_id ?? ''}
+                currentEnabled={client.show_meta_kpi_sheet ?? false}
+                currentTabs={metaKpiSheetTabs}
+              />
+            </Section>
+
+            {/* CPA & LTV */}
+            <Section locked={!canEdit} id="revenue" title="CPA & LTV" desc="Won leads from the acquisitions sheet drive both cards.">
+              <SubHead title="CPA — acquisitions & retainer" desc={<>(Meta spend + prorated retainer) &divide; won leads.</>} />
+              <CpaConfigForm
+                clientId={client.id}
+                currentSheetId={client.cpa_sheet_id ?? ''}
+                currentSheetTab={client.cpa_sheet_tab ?? ''}
+                currentShowCpa={client.show_cpa ?? false}
+                currentRetainerMode={client.retainer_mode ?? 'flat'}
+                currentRetainerFlatAmount={client.retainer_flat_amount ?? 0}
+                currentRetainers={retainers}
+              />
+              <Divider />
+              <SubHead title="LTV — lifetime value" desc={<>Won leads in the date range &times; a fixed value per sale.</>} />
+              <LtvConfigForm clientId={client.id} currentLtvValue={client.ltv_value ?? 0} currentShowLtv={client.show_ltv ?? false} />
+            </Section>
+
+            {/* Dashboard features */}
+            <Section locked={!canEdit} id="features" title="Dashboard features" desc={`What this client sees on their dashboard. ${featuresOn} of 10 on; each switch saves immediately.`}>
+              <div className="grid gap-3 xl:grid-cols-2">
+                <Tile><ShowAccountToggle clientId={client.id} current={client.show_account ?? false} /></Tile>
+                <Tile><ShowCreativeCampaignBreakdownToggle clientId={client.id} current={client.show_creative_campaign_breakdown ?? false} /></Tile>
+                <Tile><ShowCreativesV3Toggle clientId={client.id} current={client.show_creatives_v3 ?? false} /></Tile>
+                <Tile><EnableCrossAccountCreativeTaggingToggle clientId={client.id} current={client.enable_cross_account_creative_tagging ?? false} /></Tile>
+                <Tile><ShowThemeBreakdownToggle clientId={client.id} current={client.show_theme_breakdown ?? false} /></Tile>
+                <Tile><ShowInsightsToggle clientId={client.id} current={client.show_insights ?? false} /></Tile>
+                <Tile><ShowGmnReportToggle clientId={client.id} current={client.show_gmn_report ?? false} publishedMonths={gmnReportMonths.map(r => r.month)} /></Tile>
+                <Tile><HideAdsetAdTabsToggle clientId={client.id} current={client.hide_adset_ad_tabs ?? false} /></Tile>
+                <Tile><EnablePageImageFallbackToggle clientId={client.id} current={client.enable_page_image_fallback ?? false} /></Tile>
+                <Tile><ShowMetaLeadNamesToggle clientId={client.id} current={client.show_meta_lead_names ?? false} leadsSource={client.leads_source ?? 'meta'} /></Tile>
+              </div>
+            </Section>
+
+            {/* Login & access — only with "Login links & passwords" (the token is never sent otherwise) */}
+            {canSecrets && <Section id="access" title="Login & access" desc="The client's sign-in. Treat the auto-login link like a password.">
+              <SubHead title="Auto-login link" desc="Use as the iframe src in GoHighLevel — the client lands on their dashboard with no password." />
+              <AutoLoginLink clientId={client.id} initialToken={client.auto_login_token} />
+              <Divider />
+              <SubHead title="Reset password" desc="Override this client's password; they sign in with the new one next time." />
+              <ResetPasswordForm clientId={client.id} clientEmail={client.email} />
+            </Section>}
           </div>
-        </div>
-
-        {/* Google Sheet config */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Google Sheet — Leads</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Connect a Google Sheet to show leads data on this client&apos;s dashboard.
-          </p>
-          {sheetTabWarning && (
-            <div className="mb-5 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-sm text-amber-300">
-              <strong>Tab mismatch detected.</strong> {sheetTabWarning}
-            </div>
-          )}
-          <SheetConfigForm
-            clientId={client.id}
-            currentSheetId={client.sheet_id ?? ''}
-            currentSheetTab={client.sheet_tab ?? ''}
-            currentGoogleSheetTab={client.google_sheet_tab ?? ''}
-            currentLeadsSource={client.leads_source ?? 'meta'}
-            hasGhlToken={!!client.has_ghl_token}
-          />
-        </div>
-
-        {/* Google Ads API */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Google Ads</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Where this client&apos;s Google Ads dashboard gets its numbers.
-          </p>
-          <GoogleAdsConfigForm
-            clientId={client.id}
-            currentDataSource={client.google_data_source ?? 'sheet'}
-            currentCustomerIds={client.google_ads_customer_ids ?? []}
-            currentCampaignFilter={client.google_campaign_filter ?? ''}
-            syncedThrough={googleSyncedThrough}
-            lastError={googleLastError}
-          />
-        </div>
-
-        {/* GoHighLevel — Bookings */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">GoHighLevel — Bookings</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Connect a GHL Private Integration token to surface booked-contact attribution on the dashboard. Counts contacts tagged <span className="font-mono text-slate-300">booked appointment</span> within 30 days of opt-in.
-          </p>
-          <GhlConfigForm
-            clientId={client.id}
-            hasToken={!!client.has_ghl_token}
-            currentLocationId={client.ghl_location_id ?? ''}
-            currentLeadsTag={client.ghl_leads_tag ?? ''}
-            currentShowBookings={client.show_bookings ?? false}
-            currentShowBookRate={client.show_book_rate ?? false}
-          />
-        </div>
-
-        {/* CPA — acquisitions sheet + retainer */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">CPA — Acquisitions &amp; Retainer</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Connect a Google Sheet of leads (won leads count as acquisitions) and set the monthly retainer to show a CPA KPI card: (Meta spend + prorated retainer) &divide; won leads.
-          </p>
-          <CpaConfigForm
-            clientId={client.id}
-            currentSheetId={client.cpa_sheet_id ?? ''}
-            currentSheetTab={client.cpa_sheet_tab ?? ''}
-            currentShowCpa={client.show_cpa ?? false}
-            currentRetainerMode={client.retainer_mode ?? 'flat'}
-            currentRetainerFlatAmount={client.retainer_flat_amount ?? 0}
-            currentRetainers={retainers}
-          />
-        </div>
-
-        {/* LTV — won leads (from the CPA sheet above) x a per-sale value */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">LTV — Lifetime Value</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Show an LTV KPI card: won leads in the selected date range &times; a fixed value per sale.
-          </p>
-          <LtvConfigForm
-            clientId={client.id}
-            currentLtvValue={client.ltv_value ?? 0}
-            currentShowLtv={client.show_ltv ?? false}
-          />
-        </div>
-
-        {/* Meta KPI sheet — Bookings/Joins + Campaign Type/Offer/Location/State/Landing Page filters */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Meta KPI Sheet</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Connect the Apps-Script-exported Account sheet to add Bookings and Joins KPI cards, filterable by Campaign Type, Offer, Location Name, State, and Landing Page &mdash; fields Meta&apos;s own API doesn&apos;t carry.
-          </p>
-          {metaKpiSheetWarnings.length > 0 && (
-            <div className="mb-4 p-3 bg-amber-950/40 border border-amber-800/60 rounded-lg text-xs text-amber-300 space-y-1">
-              <strong>Sheet error{metaKpiSheetWarnings.length > 1 ? 's' : ''}.</strong>
-              <ul className="list-disc list-inside">
-                {metaKpiSheetWarnings.map((w, i) => <li key={i}>{w}</li>)}
-              </ul>
-            </div>
-          )}
-          <MetaKpiSheetConfigForm
-            clientId={client.id}
-            currentSheetId={client.meta_kpi_sheet_id ?? ''}
-            currentEnabled={client.show_meta_kpi_sheet ?? false}
-            currentTabs={metaKpiSheetTabs}
-          />
-        </div>
-
-        {/* Auto-login link for GHL embed */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Auto-Login Link</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Use this URL as the iframe src in GoHighLevel. The client lands directly on their dashboard — no password needed.
-          </p>
-          <AutoLoginLink clientId={client.id} initialToken={client.auto_login_token} />
-        </div>
-
-        {/* Reset password */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Reset Password</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Override this client&apos;s password. They&apos;ll need to sign in with the new password next time.
-          </p>
-          <ResetPasswordForm clientId={client.id} clientEmail={client.email} />
-        </div>
-
-        {/* Campaign filter */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">
-          <h2 className="text-base font-semibold text-white mb-1">Campaign Filter</h2>
-          <p className="text-sm text-slate-400 mb-5">
-            Campaigns whose name contains this keyword (case-insensitive) will be shown to this client.
-            Leave blank to show all campaigns — not recommended.
-          </p>
-          <CampaignFilterForm clientId={client.id} currentFilter={client.campaign_filter} />
         </div>
       </div>
     </div>
   );
+}
+
+function Section({ id, title, desc, children, locked = false }: { id: string; title: string; desc?: React.ReactNode; children: React.ReactNode; locked?: boolean }) {
+  return (
+    <section id={id} className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-5 sm:p-6">
+      <h2 className="text-base font-semibold text-white">{title}</h2>
+      {desc && <p className="text-sm text-slate-400 mt-0.5 mb-5">{desc}</p>}
+      <fieldset disabled={locked} className="min-w-0">{children}</fieldset>
+    </section>
+  );
+}
+
+function SubHead({ title, desc }: { title: string; desc?: React.ReactNode }) {
+  return (
+    <div className="mb-3">
+      <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
+      {desc && <p className="text-xs text-slate-500 mt-0.5">{desc}</p>}
+    </div>
+  );
+}
+
+function Divider() {
+  return <div className="my-6 border-t border-slate-800" />;
+}
+
+function Warn({ children }: { children: React.ReactNode }) {
+  return <div className="mb-4 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-sm text-amber-300">{children}</div>;
+}
+
+function Tile({ children }: { children: React.ReactNode }) {
+  return <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">{children}</div>;
 }

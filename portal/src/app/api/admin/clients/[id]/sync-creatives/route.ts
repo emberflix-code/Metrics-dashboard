@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { syncAccountCreativesOnly } from '@/lib/metaSync';
 
@@ -10,10 +9,8 @@ import { syncAccountCreativesOnly } from '@/lib/metaSync';
 // client, matching sync-range's pattern — a client can have several ad
 // accounts and an admin may only want to catch up one.
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('sync.run');
+  if (staff instanceof NextResponse) return staff;
 
   const [client] = await query<{ ad_account_ids: string[] | null }>('SELECT ad_account_ids FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

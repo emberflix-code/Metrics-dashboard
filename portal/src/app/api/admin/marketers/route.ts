@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi, logAccess } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 
@@ -9,13 +8,9 @@ import bcrypt from 'bcryptjs';
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function requireAdmin() {
-  const session = await getServerSession(authOptions);
-  return session && session.user.role === 'admin' ? session : null;
-}
-
 export async function GET() {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const staff = await requireStaffApi('users.manage');
+  if (staff instanceof NextResponse) return staff;
   const rows = await query<{ id: string; email: string; created_at: string }>(
     `SELECT id, email, created_at FROM users WHERE role = 'marketer' ORDER BY created_at DESC`
   );
@@ -23,7 +18,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const staff = await requireStaffApi('users.manage');
+  if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
   const password = String(body?.password || '');
@@ -41,5 +37,6 @@ export async function POST(req: NextRequest) {
     `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'marketer') RETURNING id, email, created_at`,
     [email, hash]
   );
+  await logAccess(staff, { id: row.id, email: row.email }, 'create', { role: 'marketer', via: 'settings' });
   return NextResponse.json({ ok: true, marketer: row }, { status: 201 });
 }

@@ -632,6 +632,22 @@ pool.query(`CREATE TABLE IF NOT EXISTS login_attempts (
   pool.query(`CREATE INDEX IF NOT EXISTS login_attempts_ip_idx ON login_attempts (ip, at DESC)`),
 ])).catch(() => {});
 
+// Staff access control (migration 045, lib/permissions.ts). permissions NULL =
+// the role's defaults (admin: everything); disabled_at set = the login can't
+// sign in and every staff check refuses it. access_audit logs who changed what.
+pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT[]`).catch(() => {});
+pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ`).catch(() => {});
+pool.query(`CREATE TABLE IF NOT EXISTS access_audit (
+  id            BIGSERIAL PRIMARY KEY,
+  actor_id      UUID NOT NULL,
+  actor_email   TEXT NOT NULL,
+  target_id     UUID,
+  target_email  TEXT NOT NULL DEFAULT '',
+  action        TEXT NOT NULL,
+  detail        JSONB NOT NULL DEFAULT '{}',
+  at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS access_audit_at_idx ON access_audit (at DESC)`)).catch(() => {});
+
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no
 // street address. The marketer location layer (map pins, scorecard rows)

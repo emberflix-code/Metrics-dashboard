@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, BOOKING_TAG, GhlError } from '@/lib/ghl';
@@ -18,10 +17,8 @@ interface BmConnectionRow {
 // using the client's own Meta ad account timezone (see lib/meta.ts
 // getAccountTimezone), matching the count's own bucketing.
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('overview.view');
+  if (staff instanceof NextResponse) return staff;
 
   const sp = req.nextUrl.searchParams;
   const since = sp.get('since') || '';

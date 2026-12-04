@@ -1,16 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
 
 // Single agency-wide System User token used only for the Page-content image
 // fallback (effective_object_story_id -> full_picture) — see 028_page_content_token.sql.
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('settings.tokens');
+  if (staff instanceof NextResponse) return staff;
   const rows = await query<{ token_enc: string | null; updated_at: string }>(
     `SELECT token_enc, updated_at FROM agency_page_token WHERE id = 1`
   );
@@ -18,10 +15,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('settings.tokens');
+  if (staff instanceof NextResponse) return staff;
 
   const { access_token } = await req.json();
   if (!access_token || typeof access_token !== 'string' || !access_token.trim()) {

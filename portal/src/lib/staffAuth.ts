@@ -1,0 +1,81 @@
+// Server-side staff permission checks. Every admin page and /api/admin route
+// goes through here instead of trusting session.user.role: sessions are JWTs
+// that live up to 30 days, so the login's role, permissions and disabled flag
+// are re-read from the database on every request. Removing a permission or
+// disabling a login takes effect on the next click.
+import { getServerSession, type Session } from 'next-auth';
+import { redirect } from 'next/navigation';
+import { NextResponse } from 'next/server';
+import { authOptions } from './auth';
+import { query } from './db';
+import { effectivePermissions, hasAny, homeFor, STAFF_ROLES, type Permission, type StaffRole } from './permissions';
+
+export interface Staff {
+  id: string;
+  email: string;
+  role: StaffRole;
+  coachName: string;
+  perms: Permission[];
+}
+
+interface StaffRow { id: string; email: string; role: string; coach_name: string | null; permissions: string[] | null; disabled_at: string | null }
+
+/** The staff login behind a user id, or null (unknown, client login, or disabled). */
+export async function loadStaff(userId: string | undefined | null): Promise<Staff | null> {
+  if (!userId || !/^[0-9a-f-]{36}$/i.test(userId)) return null;
+  let row: StaffRow | undefined;
+  try {
+    [row] = await query<StaffRow>(`SELECT id, email, role, coach_name, permissions, disabled_at FROM users WHERE id = $1`, [userId]);
+  } catch (err) {
+    // First boot after deploy: db.ts may not have added the columns yet.
+    if ((err as { code?: string }).code !== '42703') throw err;
+    [row] = await query<StaffRow>(`SELECT id, email, role, coach_name, NULL::text[] AS permissions, NULL AS disabled_at FROM users WHERE id = $1`, [userId]);
+  }
+  if (!row || row.disabled_at || !STAFF_ROLES.includes(row.role as StaffRole)) return null;
+  return {
+    id: row.id, email: row.email, role: row.role as StaffRole,
+    coachName: (row.coach_name || '').trim(),
+    perms: effectivePermissions(row.role, row.permissions),
+  };
+}
+
+/** The signed-in staff login. Null for clients (incl. "viewing as client" sessions) and stale tokens. */
+export async function getStaff(): Promise<{ session: Session; staff: Staff } | null> {
+  const session = await getServerSession(authOptions);
+  if (!session) return null;
+  const staff = await loadStaff(session.user.id);
+  // A token minted for another role (login re-roled since) is refused.
+  if (!staff || staff.role !== session.user.role) return null;
+  return { session, staff };
+}
+
+export function can(staff: Staff | null | undefined, need: Permission | Permission[]): boolean {
+  return !!staff && hasAny(staff.perms, need);
+}
+
+/** Server pages: the staff login, or a redirect to its own home (/login when signed out). */
+export async function requireStaffPage(need: Permission | Permission[]): Promise<Staff> {
+  const ctx = await getStaff();
+  if (!ctx) redirect('/login');
+  if (!can(ctx.staff, need)) redirect(homeFor(ctx.staff.perms) ?? '/login?error=NoAccess');
+  return ctx.staff;
+}
+
+/** API routes: the staff login, or a 401/403 response to return. */
+export async function requireStaffApi(need: Permission | Permission[]): Promise<Staff | NextResponse> {
+  const ctx = await getStaff();
+  if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!can(ctx.staff, need)) {
+    console.warn('[SECURITY] permission denied', JSON.stringify({ user: ctx.staff.email, need }));
+    return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
+  }
+  return ctx.staff;
+}
+
+/** Append to the access audit log (never throws). */
+export async function logAccess(actor: Staff, target: { id: string | null; email: string }, action: string, detail: Record<string, unknown> = {}): Promise<void> {
+  await query(
+    `INSERT INTO access_audit (actor_id, actor_email, target_id, target_email, action, detail) VALUES ($1, $2, $3, $4, $5, $6)`,
+    [actor.id, actor.email, target.id, target.email, action, JSON.stringify(detail)]
+  ).catch(err => console.error('[access_audit] insert failed', err));
+}

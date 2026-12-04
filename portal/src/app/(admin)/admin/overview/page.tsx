@@ -1,6 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { redirect } from 'next/navigation';
+import { requireStaffPage } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, matchesCampaignFilter, getAccountTimezone } from '@/lib/meta';
@@ -77,8 +75,7 @@ interface RowResult {
 }
 
 export default async function OverviewPage({ searchParams }: { searchParams: { preset?: string; since?: string; until?: string; metrics?: string; group_by?: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') redirect('/login');
+  await requireStaffPage('overview.view');
 
   const { preset, since, until } = resolveDateRange(searchParams);
   const selectedMetrics = parseMetricsParam(searchParams.metrics);
@@ -593,7 +590,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-6">
+    <div className="p-6">
       <div className="max-w-7xl mx-auto">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
@@ -625,12 +622,6 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
               <DeployHistoryPanel />
             </div>
           </div>
-          <a
-            href="/admin"
-            className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors"
-          >
-            ← Back to admin
-          </a>
         </div>
 
         <div className="flex items-center justify-between flex-wrap gap-3 mb-4 bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3">

@@ -1,14 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { query } from '@/lib/db';
+import { loadStaff } from '@/lib/staffAuth';
 import { endImpersonationAudit, safeReturnTo, setSessionCookie, sessionCookieName } from '@/lib/impersonation';
-
-interface UserRow {
-  id: string;
-  email: string;
-  role: string;
-}
 
 // End impersonation: read impersonatedBy off the current session, look the
 // original user up in the DB (never trust the token's claim about who they
@@ -25,11 +19,12 @@ export async function POST() {
     return NextResponse.json({ error: 'Not currently impersonating' }, { status: 400 });
   }
 
-  const [user] = await query<UserRow>(`SELECT id, email, role FROM users WHERE id = $1 LIMIT 1`, [original.id]);
+  // Disabled or removed logins (Users & Access) get signed out instead.
+  const user = await loadStaff(original.id);
   if (!process.env.NEXTAUTH_SECRET) return NextResponse.json({ error: 'Server misconfigured' }, { status: 500 });
   await endImpersonationAudit(original.auditId);
 
-  if (!user || (user.role !== 'admin' && user.role !== 'coach')) {
+  if (!user) {
     // The original login was removed (or re-roled) meanwhile: just sign out.
     const res = NextResponse.json({ error: 'Original login no longer exists', redirect: '/login' }, { status: 404 });
     res.cookies.set(sessionCookieName(), '', { path: '/', maxAge: 0 });
@@ -49,6 +44,6 @@ export async function POST() {
   }
 
   const res = NextResponse.json({ ok: true, redirect });
-  await setSessionCookie(res, { id: user.id, email: user.email, role: user.role as 'admin' | 'coach', clientId: null }, 30 * 24 * 60 * 60);
+  await setSessionCookie(res, { id: user.id, email: user.email, role: user.role, clientId: null }, 30 * 24 * 60 * 60);
   return res;
 }

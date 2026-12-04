@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
+import { loadStaff, getStaff, can } from '@/lib/staffAuth';
 import { clusterByPerceptualHashCached, hasFreshClusterCache, invalidateClusterCache, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
 // Admin-only manual creative tagging (Theme, UGC status) — the dropdowns
@@ -28,9 +29,15 @@ export async function POST(req: NextRequest) {
   // same write, same phash-cluster expansion, so they're allowed here too.
   // An admin viewing a client dashboard may tag; a coach viewing one may not
   // (tags are agency-wide data — coaches get the client's own view only).
-  const imp = session?.user.impersonatedBy;
-  const isAdmin = session?.user.role === 'admin' || session?.user.role === 'marketer' || (!!imp && imp.role !== 'coach');
-  if (!session || !isAdmin) {
+  //
+  // Gate: the "Tag creatives" permission of the real person — the signed-in
+  // staff login, or, while viewing a dashboard as a client, the staff login
+  // recorded in impersonatedBy (re-read from the database, never trusted
+  // from the token; a disabled login gets nothing).
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const imp = session.user.impersonatedBy;
+  const actor = imp?.id ? await loadStaff(imp.id) : (await getStaff())?.staff ?? null;
+  if (!can(actor, 'creative_tags.edit')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

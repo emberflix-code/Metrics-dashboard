@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('settings.tokens');
+  if (staff instanceof NextResponse) return staff;
 
   const body = await req.json();
   const updates: string[] = [];
@@ -54,10 +51,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 }
 
 export async function DELETE(_req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const staff = await requireStaffApi('settings.tokens');
+  if (staff instanceof NextResponse) return staff;
   // Guard: refuse to delete the last connection (would brick the dashboard).
   const [{ count }] = await query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM agency_bm_connections`);
   if (parseInt(count, 10) <= 1) {

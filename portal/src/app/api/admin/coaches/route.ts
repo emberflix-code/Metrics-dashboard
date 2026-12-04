@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { requireStaffApi, logAccess } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { listCoachNames } from '@/lib/coach/scope';
 import bcrypt from 'bcryptjs';
@@ -12,13 +11,9 @@ const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const COACH_MATCH = `EXISTS (SELECT 1 FROM unnest(string_to_array(c.coach_name, ',')) AS n WHERE lower(btrim(n)) = lower(btrim(u.coach_name)))`;
 
-async function requireAdmin() {
-  const session = await getServerSession(authOptions);
-  return session && session.user.role === 'admin' ? session : null;
-}
-
 export async function GET() {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const staff = await requireStaffApi('users.manage');
+  if (staff instanceof NextResponse) return staff;
   const [coaches, names] = await Promise.all([
     query<{ id: string; email: string; coach_name: string; created_at: string; client_count: string; auto_login_token: string | null }>(
       `SELECT u.id, u.email, u.coach_name, u.created_at, u.auto_login_token,
@@ -31,7 +26,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const staff = await requireStaffApi('users.manage');
+  if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
   const password = String(body?.password || '');
@@ -49,5 +45,6 @@ export async function POST(req: NextRequest) {
     `INSERT INTO users (email, password_hash, role, coach_name) VALUES ($1, $2, 'coach', $3) RETURNING id, email, coach_name, created_at`,
     [email, hash, coachName]
   );
+  await logAccess(staff, { id: row.id, email: row.email }, 'create', { role: 'coach', coachName, via: 'settings' });
   return NextResponse.json({ ok: true, coach: row }, { status: 201 });
 }

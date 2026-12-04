@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
      FROM users u
      LEFT JOIN client_users cu ON cu.user_id = u.id
      WHERE u.auto_login_token = $1 AND u.role IN ('client', 'admin', 'marketer', 'coach')
+       AND (to_jsonb(u) ->> 'disabled_at') IS NULL
      LIMIT 1`,
     [token]
   );

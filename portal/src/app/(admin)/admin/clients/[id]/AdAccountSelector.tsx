@@ -18,6 +18,9 @@ export default function AdAccountSelector({ clientId, agencyAccounts, currentAcc
   const [selected, setSelected] = useState<Set<string>>(new Set(currentAccountIds));
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [saved, setSaved] = useState<Set<string>>(new Set(currentAccountIds));
+  const [search, setSearch] = useState('');
+  const [onlySelected, setOnlySelected] = useState(false);
 
   function toggle(id: string) {
     setSelected(prev => {
@@ -38,6 +41,7 @@ export default function AdAccountSelector({ clientId, agencyAccounts, currentAcc
       });
       const data = await res.json();
       if (!res.ok) { setErrorMsg(data.error || 'Failed to save'); setStatus('error'); return; }
+      setSaved(new Set(selected));
       setStatus('saved');
       setTimeout(() => setStatus('idle'), 2000);
     } catch {
@@ -55,20 +59,48 @@ export default function AdAccountSelector({ clientId, agencyAccounts, currentAcc
     );
   }
 
+  const q = search.trim().toLowerCase().replace(/^act_/, '');
+  const visible = agencyAccounts.filter(a =>
+    (!onlySelected || selected.has(a.id)) && (!q || a.id.includes(q) || a.name.toLowerCase().includes(q) || (a.bmLabel || '').toLowerCase().includes(q)));
+  const dirty = selected.size !== saved.size || Array.from(selected).some(id => !saved.has(id));
+  const selectedAccounts = agencyAccounts.filter(a => selected.has(a.id));
+  const unknownIds = Array.from(selected).filter(id => !agencyAccounts.some(a => a.id === id));
+
   return (
     <div className="space-y-3">
-      <div className="bg-slate-800 border border-slate-700 rounded-lg divide-y divide-slate-700/50">
-        <div className="px-3 py-2 flex items-center justify-between">
-          <span className="text-xs text-slate-400">{selected.size} of {agencyAccounts.length} selected</span>
-          <div className="flex gap-3">
-            <button type="button" onClick={() => setSelected(new Set(agencyAccounts.map(a => a.id)))} className="text-xs text-blue-400 hover:text-blue-300">All</button>
-            <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-slate-400 hover:text-white">None</button>
-          </div>
+      {/* What's assigned now, removable */}
+      <div className="flex flex-wrap gap-1.5">
+        {selectedAccounts.length === 0 && unknownIds.length === 0 && <span className="text-xs text-amber-300">No accounts assigned — the dashboard shows no Meta data.</span>}
+        {selectedAccounts.map(a => (
+          <span key={a.id} className="inline-flex items-center gap-1 text-xs pl-2 pr-1 py-0.5 rounded-full bg-blue-500/15 text-blue-200 border border-blue-500/20">
+            {a.name || `act_${a.id}`} <span className="font-mono text-blue-300/60">{a.id}</span>
+            <button type="button" onClick={() => toggle(a.id)} className="px-1 text-blue-300/70 hover:text-white" aria-label={`Remove ${a.name || a.id}`}>×</button>
+          </span>
+        ))}
+        {unknownIds.map(id => (
+          <span key={id} className="inline-flex items-center gap-1 text-xs pl-2 pr-1 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-500/20" title="Not in any connected BM">
+            act_{id} (not in a BM)
+            <button type="button" onClick={() => toggle(id)} className="px-1 hover:text-white" aria-label={`Remove ${id}`}>×</button>
+          </span>
+        ))}
+      </div>
+
+      <div className="bg-slate-800 border border-slate-700 rounded-lg">
+        <div className="px-3 py-2 flex flex-wrap items-center gap-2 border-b border-slate-700/50">
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search account name, ID or BM…"
+            className="flex-1 min-w-[180px] h-8 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-md px-2.5 text-sm text-white placeholder-slate-500 outline-none" />
+          <label className="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+            <input type="checkbox" checked={onlySelected} onChange={e => setOnlySelected(e.target.checked)} className="accent-blue-500" /> Selected only
+          </label>
+          <span className="text-xs text-slate-500">{selected.size} of {agencyAccounts.length}</span>
+          <button type="button" onClick={() => setSelected(new Set())} className="text-xs text-slate-400 hover:text-white">Clear</button>
         </div>
+        <div className="max-h-80 overflow-y-auto">
+        {visible.length === 0 && <p className="px-3 py-4 text-sm text-slate-500">No accounts match.</p>}
         {(() => {
           // Group accounts by BM label so admins can see which BM owns each.
           const groups: Record<string, AgencyAccount[]> = {};
-          for (const acc of agencyAccounts) {
+          for (const acc of visible) {
             const key = acc.bmLabel || 'Default';
             (groups[key] ||= []).push(acc);
           }
@@ -94,6 +126,7 @@ export default function AdAccountSelector({ clientId, agencyAccounts, currentAcc
             </div>
           ));
         })()}
+        </div>
       </div>
 
       {errorMsg && (
@@ -103,13 +136,16 @@ export default function AdAccountSelector({ clientId, agencyAccounts, currentAcc
         <p className="text-sm text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">Saved</p>
       )}
 
-      <button
-        onClick={handleSave}
-        disabled={status === 'saving'}
-        className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors"
-      >
-        {status === 'saving' ? 'Saving...' : 'Save Ad Accounts'}
-      </button>
+      <div className="flex items-center gap-3">
+        <button
+          onClick={handleSave}
+          disabled={status === 'saving' || !dirty}
+          className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg transition-colors"
+        >
+          {status === 'saving' ? 'Saving...' : 'Save Ad Accounts'}
+        </button>
+        {dirty && <span className="text-xs text-amber-300">Unsaved changes</span>}
+      </div>
     </div>
   );
 }

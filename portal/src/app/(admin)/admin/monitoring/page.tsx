@@ -1,6 +1,4 @@
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
-import { redirect } from 'next/navigation';
+import { requireStaffPage } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import AutoRefresh from './AutoRefresh';
 
@@ -37,8 +35,7 @@ interface SyncStateRow {
 // deliberately smaller as a first step; see project memory if that gets
 // built later.
 export default async function MonitoringPage() {
-  const session = await getServerSession(authOptions);
-  if (!session || session.user.role !== 'admin') redirect('/login');
+  await requireStaffPage('monitoring.view');
 
   const clients = await query<ClientRow>(`
     SELECT id, name, active, data_source, leads_source, ad_account_ids,
@@ -111,7 +108,7 @@ export default async function MonitoringPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-6">
+    <div className="p-6">
       <div className="max-w-7xl mx-auto">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
           <div>
@@ -130,12 +127,6 @@ export default async function MonitoringPage() {
               Live status auto-refreshes every 30s.
             </p>
           </div>
-          <a
-            href="/admin"
-            className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors"
-          >
-            ← Back to admin
-          </a>
         </div>
 
         <div className="flex items-center gap-3 mb-4">

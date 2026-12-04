@@ -1,5 +1,6 @@
 import { getServerSession } from 'next-auth';
 import { authOptions } from './auth';
+import { loadStaff, can } from './staffAuth';
 import { query } from './db';
 import { decrypt } from './crypto';
 
@@ -83,7 +84,7 @@ export async function getClientConnection(): Promise<ClientConnection> {
     const allowed = new Set(client.ad_account_ids || []);
     scopedAccounts = allAccounts.filter(a => allowed.has(a.id));
   } else {
-    scopedAccounts = staffSeesAllAccounts(session.user.role) ? allAccounts : [];
+    scopedAccounts = (await staffSeesAllAccounts(session.user.id)) ? allAccounts : [];
   }
 
   const tokenForAccount = (accountId: string): string => {
@@ -150,7 +151,7 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
   // getClientConnection). Only admin/marketer sessions with no client row
   // (the /marketer asset library) get every agency account.
   let accountIds = client?.ad_account_ids ?? [];
-  if (!client && staffSeesAllAccounts(session.user.role)) {
+  if (!client && (await staffSeesAllAccounts(session.user.id))) {
     const rows = await query<{ account_ids: string[] }>(`SELECT account_ids FROM agency_bm_connections`);
     accountIds = Array.from(new Set(rows.flatMap(r => r.account_ids || [])));
   }
@@ -162,12 +163,15 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
 }
 
 /**
- * Sessions with no client_users row: admin and marketer are agency staff with
- * agency-wide read access. Coaches are scoped to their own clients through
- * their own routes (lib/coach/scope.ts), so they get nothing here.
+ * Sessions with no client_users row: staff logins with "View clients" or the
+ * Marketer permission (defaults: admins and marketers) get agency-wide read
+ * access. Re-read from the database (lib/staffAuth.ts), so a disabled login or
+ * removed permission stops it at once. Coach logins are scoped to their own
+ * clients through their own routes (lib/coach/scope.ts) unless granted one.
  */
-function staffSeesAllAccounts(role: string | undefined): boolean {
-  return role === 'admin' || role === 'marketer';
+export async function staffSeesAllAccounts(userId: string | undefined): Promise<boolean> {
+  const staff = await loadStaff(userId);
+  return can(staff, ['clients.view', 'marketer.view']);
 }
 
 /**

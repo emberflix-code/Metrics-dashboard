@@ -19,14 +19,15 @@ const authMiddleware = withAuth(
       return NextResponse.redirect(new URL('/dashboard', req.url));
     }
 
-    // Marketer has exactly one home: /marketer (admins may also open it)
-    if ((pathname.startsWith('/admin') || pathname.startsWith('/dashboard') || pathname.startsWith('/coach')) && role === 'marketer') {
+    // Staff logins (admin / coach / marketer) may open /admin, /coach and
+    // /marketer: what each one actually gets is decided server-side from its
+    // permissions (lib/staffAuth.ts), which redirect to the login's own home
+    // when it lacks access. Client dashboards are reached only through
+    // "View dashboard", never by URL.
+    if (pathname.startsWith('/dashboard') && role === 'marketer') {
       return NextResponse.redirect(new URL('/marketer', req.url));
     }
-
-    // Coach has exactly one home: /coach (admins may also open it). Client
-    // dashboards are reached only through "View dashboard" on the board.
-    if ((pathname.startsWith('/admin') || pathname.startsWith('/dashboard') || pathname.startsWith('/marketer')) && role === 'coach') {
+    if (pathname.startsWith('/dashboard') && role === 'coach') {
       return NextResponse.redirect(new URL('/coach', req.url));
     }
 

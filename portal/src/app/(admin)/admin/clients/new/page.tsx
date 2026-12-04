@@ -33,10 +33,10 @@ export default function NewClientPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 p-6">
+    <div className="p-6">
       <div className="max-w-lg mx-auto">
         <div className="mb-6">
-          <a href="/admin" className="text-sm text-slate-400 hover:text-white">← Back to admin</a>
+          <a href="/admin" className="text-sm text-slate-400 hover:text-white">← Clients</a>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-6">

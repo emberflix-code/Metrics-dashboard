@@ -13,6 +13,7 @@ interface UserRow {
   password_hash: string;
   role: 'admin' | 'client' | 'marketer' | 'coach';
   client_id: string | null;
+  disabled_at: string | null;
 }
 
 export const authOptions: NextAuthOptions = {
@@ -36,7 +37,8 @@ export const authOptions: NextAuthOptions = {
         }
 
         const [user] = await query<UserRow>(
-          `SELECT u.id, u.email, u.password_hash, u.role, cu.client_id
+          `SELECT u.id, u.email, u.password_hash, u.role, cu.client_id,
+                  (to_jsonb(u) ->> 'disabled_at') AS disabled_at
            FROM users u
            LEFT JOIN client_users cu ON cu.user_id = u.id
            WHERE u.email = $1
@@ -49,6 +51,12 @@ export const authOptions: NextAuthOptions = {
         const valid = await bcrypt.compare(credentials.password, user?.password_hash ?? DUMMY_HASH) && !!user;
         await recordLoginAttempt(email, ip, valid).catch(() => {});
         if (!user || !valid) return null;
+        // Disabled staff login (Users & Access). Checked after the password so
+        // a wrong guess can't tell a disabled account from a missing one.
+        if (user.disabled_at) {
+          console.warn('[SECURITY] disabled login refused', JSON.stringify({ email, ip }));
+          return null;
+        }
 
         return {
           id: user.id,
