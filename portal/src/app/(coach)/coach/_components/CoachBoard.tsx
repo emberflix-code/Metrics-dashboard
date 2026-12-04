@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
+import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
 import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
@@ -30,10 +30,12 @@ export interface BoardClient {
   showBookings: boolean;
   cpaEnabled: boolean;
   ltvEnabled: boolean;
+  hasLeadsSheet: boolean;
 }
 
 type Metrics = Record<string, number | null | undefined> & { error?: string };
-type SlowKind = 'ghl' | 'cpa';
+type SlowKind = 'ghl' | 'cpa' | 'sheet';
+const SLOW_KINDS: SlowKind[] = ['ghl', 'cpa', 'sheet'];
 
 const META_METRIC_KEYS = new Set(['spend', 'leads', 'cpl', 'impressions', 'reach', 'link_clicks', 'ctr']);
 // Always loaded (one cheap cached query) for the summary strip above the table.
@@ -70,8 +72,13 @@ function groupKeyOf(c: BoardClient, groupBy: string): string {
   return c.marketingType || '(no marketing type)';
 }
 
-const slowKindOf = (key: string): SlowKind => (CPA_METRIC_KEYS.includes(key) ? 'cpa' : 'ghl');
-const eligibleFor = (c: BoardClient, kind: SlowKind) => (kind === 'cpa' ? c.cpaEnabled : c.hasGhl);
+const slowKindOf = (key: string): SlowKind => (CPA_METRIC_KEYS.includes(key) ? 'cpa' : SHEET_METRIC_KEYS.includes(key) ? 'sheet' : 'ghl');
+const eligibleFor = (c: BoardClient, kind: SlowKind) => (kind === 'cpa' ? c.cpaEnabled : kind === 'sheet' ? c.hasLeadsSheet : c.hasGhl);
+const SLOW_LABEL: Record<SlowKind, { show: string; hide: string; missing: string }> = {
+  ghl: { show: 'Show GHL leads and bookings for this client', hide: 'Click to hide this client’s GHL numbers again', missing: 'GHL is not connected for this client' },
+  cpa: { show: 'Show won sales, CPA and LTV for this client', hide: 'Click to hide this client’s won/CPA/LTV again', missing: 'CPA is not on for this client' },
+  sheet: { show: 'Show leads from this client’s leads sheet', hide: 'Click to hide this client’s sheet leads again', missing: 'No leads sheet tab set for this client' },
+};
 
 function configText(c: BoardClient, key: string): string {
   switch (key) {
@@ -231,7 +238,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
   useEffect(() => {
     const done = slowDoneRef.current[range] || new Set<string>();
     slowDoneRef.current[range] = done;
-    const todo: Record<SlowKind, string[]> = { ghl: [], cpa: [] };
+    const todo: Record<SlowKind, string[]> = { ghl: [], cpa: [], sheet: [] };
     for (const r of revealed) {
       const [kind, id] = r.split(':') as [SlowKind, string];
       const c = clientById.get(id);
@@ -239,7 +246,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       todo[kind].push(id);
     }
     const batches: { kind: SlowKind; ids: string[] }[] = [];
-    for (const kind of ['ghl', 'cpa'] as SlowKind[]) {
+    for (const kind of SLOW_KINDS) {
       for (let i = 0; i < todo[kind].length; i += SLOW_BATCH) batches.push({ kind, ids: todo[kind].slice(i, i + SLOW_BATCH) });
     }
     if (!batches.length) return;
@@ -247,7 +254,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     keys.forEach(k => done.add(k));
     setSlowBusy(s => new Set([...Array.from(s), ...keys.map(k => `${range}|${k}`)]));
     (async () => {
-      // Two batches at a time: GHL and the CPA sheet both rate-limit.
+      // Two batches at a time: GHL and Google Sheets both rate-limit.
       let next = 0;
       const runOne = async () => {
         while (next < batches.length) {
@@ -346,7 +353,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     const kind = slowKindOf(key);
     const eligible = key === 'ltv' ? c.ltvEnabled : eligibleFor(c, kind);
     if (!eligible) {
-      const why = kind === 'cpa' ? (key === 'ltv' ? 'LTV is not on for this client' : 'CPA is not on for this client') : 'GHL is not connected for this client';
+      const why = key === 'ltv' ? 'LTV is not on for this client' : SLOW_LABEL[kind].missing;
       // No integration / no data for this client: leave the cell blank (reason on hover).
       return <span className="inline-block w-4 h-4" title={why} />;
     }
@@ -358,7 +365,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     if (isRevealed && m?.[key] !== undefined) {
       return (
         <button type="button" onClick={() => hideRow(kind, c.id)} className="hover:line-through decoration-slate-500"
-          title={kind === 'cpa' ? 'Click to hide this client’s won/CPA/LTV again' : 'Click to hide this client’s GHL numbers again'}>
+          title={SLOW_LABEL[kind].hide}>
           {formatMetric(key, m[key] as number)}
         </button>
       );
@@ -366,7 +373,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     if (isRevealed && busy) return <span className="inline-block h-3 w-10 rounded bg-slate-800 animate-pulse align-middle" />;
     return (
       <button type="button" onClick={() => reveal(kind, c.id)}
-        title={kind === 'cpa' ? 'Show won sales, CPA and LTV for this client (stays on when you change dates)' : 'Show GHL leads and bookings for this client (stays on when you change dates)'}
+        title={`${SLOW_LABEL[kind].show} (stays on when you change dates)`}
         className="inline-flex justify-end text-slate-500 hover:text-blue-300">
         <EyeIcon />
       </button>

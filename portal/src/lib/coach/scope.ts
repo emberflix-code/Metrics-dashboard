@@ -35,6 +35,8 @@ export interface CoachClient {
   /** CPA card on AND a CPA sheet tab configured (what the dashboard needs to show it). */
   cpaEnabled: boolean;
   ltvEnabled: boolean;
+  /** Leads sheet id + tab configured (the sheet the dashboard's Leads card reads in sheet mode). */
+  hasLeadsSheet: boolean;
   /** Sheet "Total Ad Spend (Monthly)" (Meta + Google); null when not set. */
   monthlyBudget: number | null;
 }
@@ -45,7 +47,7 @@ interface ClientRow {
   leads_source: string; data_source: string; ad_account_ids: string[] | null; campaign_filter: string;
   google_data_source: string; google_ads_customer_ids: string[] | null; google_campaign_filter: string;
   google_sheet_tab: string; has_ghl_token: boolean;
-  show_creatives_v3: boolean; show_bookings: boolean; cpa_enabled: boolean; ltv_enabled: boolean;
+  show_creatives_v3: boolean; show_bookings: boolean; cpa_enabled: boolean; ltv_enabled: boolean; has_leads_sheet: boolean;
   monthly_ad_budget: string | null;
 }
 
@@ -75,6 +77,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
             c.show_creatives_v3, c.show_bookings,
             (c.show_cpa AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS cpa_enabled,
             (c.show_ltv AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS ltv_enabled,
+            (COALESCE(btrim(c.sheet_id), '') <> '' AND COALESCE(btrim(c.sheet_tab), '') <> '') AS has_leads_sheet,
             c.monthly_ad_budget::text AS monthly_ad_budget
      FROM clients c
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -91,7 +94,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
     googleCampaignFilter: r.google_campaign_filter || '', googleSheetTab: r.google_sheet_tab || '',
     hasGhlToken: !!r.has_ghl_token,
     showCreativesV3: !!r.show_creatives_v3, showBookings: !!r.show_bookings,
-    cpaEnabled: !!r.cpa_enabled, ltvEnabled: !!r.ltv_enabled,
+    cpaEnabled: !!r.cpa_enabled, ltvEnabled: !!r.ltv_enabled, hasLeadsSheet: !!r.has_leads_sheet,
     monthlyBudget: r.monthly_ad_budget === null ? null : Number(r.monthly_ad_budget),
   }));
 }

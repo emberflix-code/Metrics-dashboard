@@ -36,6 +36,7 @@ export default async function CoachPage() {
     showBookings: c.showBookings,
     cpaEnabled: c.cpaEnabled,
     ltvEnabled: c.ltvEnabled,
+    hasLeadsSheet: c.hasLeadsSheet,
   }));
 
   if (!ctx.isAdmin && !ctx.coachName) {

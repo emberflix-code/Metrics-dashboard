@@ -49,6 +49,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'monthly_budget', label: 'Monthly Budget', kind: 'metric', cost: 'cheap', align: 'right', help: 'Planned monthly ad spend (Meta + Google) from the marketing sheet’s “Total Ad Spend (Monthly)”. Not tied to the date range.' },
   { key: 'mtd_spend', label: 'Spend This Month', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google spend from the 1st of this month through yesterday (or the last synced day). Not tied to the date range.' },
   { key: 'pacing', label: 'Pacing', kind: 'metric', cost: 'cheap', align: 'right', help: 'Spend this month ÷ the budget share for the days so far. 100% = on track; green 90–110%, amber 75–125%, red outside that.' },
+  { key: 'sheet_leads', label: 'Sheet Leads', kind: 'metric', cost: 'slow', align: 'right', help: "Leads column of the client's leads sheet tab, summed over the dates — the same count the dashboard's Leads card shows for sheet clients. Click the eye on a row to load it (clients with a sheet tab)" },
   { key: 'ghl_leads', label: 'GHL Leads', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'ghl_bookings', label: 'GHL Bookings', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'won', label: 'Won Sales', kind: 'metric', cost: 'slow', align: 'right', help: "Won rows on the client's CPA sheet tab — click the eye on a row to load it (clients with CPA on)" },
@@ -73,6 +74,7 @@ export const CHEAP_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' &
 export const SLOW_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' && c.cost === 'slow').map(c => c.key);
 export const GHL_METRIC_KEYS = ['ghl_leads', 'ghl_bookings'];
 export const CPA_METRIC_KEYS = ['won', 'cpa', 'ltv'];
+export const SHEET_METRIC_KEYS = ['sheet_leads'];
 /** Month-to-date numbers: same for every picked date range. */
 export const MONTH_METRIC_KEYS = ['monthly_budget', 'mtd_spend', 'pacing'];
 
@@ -102,7 +104,7 @@ export interface CoachBoardPrefs {
   range: string;
   collapsed: string[];
   coachFilter: string;
-  /** Rows whose per-row (eye) numbers stay shown: 'ghl:<clientId>' / 'cpa:<clientId>'. */
+  /** Rows whose per-row (eye) numbers stay shown: 'ghl:<clientId>' / 'cpa:<clientId>' / 'sheet:<clientId>'. */
   revealed: string[];
   /** Column sort inside each group: '<key>:asc|desc', '' = by name. */
   sort: string;
@@ -116,10 +118,10 @@ export function defaultPrefs(isAdmin: boolean): CoachBoardPrefs {
   return { columns: defaultColumns(isAdmin), groupBy: 'marketing_type', range: DEFAULT_RANGE, collapsed: [], coachFilter: '', revealed: [], sort: '', widths: {}, ghlIncludeToday: false };
 }
 
-/** 'ghl:<id>' / 'cpa:<id>' entries only, capped. */
+/** 'ghl:<id>' / 'cpa:<id>' / 'sheet:<id>' entries only, capped. */
 export function sanitizeRevealed(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
-  return Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && /^(ghl|cpa):[0-9a-f-]{36}$/.test(x)))).slice(0, 300);
+  return Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && /^(ghl|cpa|sheet):[0-9a-f-]{36}$/.test(x)))).slice(0, 300);
 }
 
 /** Known column keys (plus 'name'/'actions') with whole-pixel widths inside the allowed range. */
