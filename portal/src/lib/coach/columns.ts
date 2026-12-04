@@ -17,6 +17,8 @@ export interface BoardColumn {
   cost: 'cheap' | 'slow';
   align: 'left' | 'right' | 'center';
   help?: string;
+  /** Slow column that loads for every eligible row as soon as it's shown (no eye). */
+  auto?: boolean;
 }
 
 export const BOARD_COLUMNS: BoardColumn[] = [
@@ -49,7 +51,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'monthly_budget', label: 'Monthly Budget', kind: 'metric', cost: 'cheap', align: 'right', help: 'Planned monthly ad spend (Meta + Google) from the marketing sheet’s “Total Ad Spend (Monthly)”. Not tied to the date range.' },
   { key: 'mtd_spend', label: 'Spend This Month', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google spend from the 1st of this month through yesterday (or the last synced day). Not tied to the date range.' },
   { key: 'pacing', label: 'Pacing', kind: 'metric', cost: 'cheap', align: 'right', help: 'Spend this month ÷ the budget share for the days so far. 100% = on track; green 90–110%, amber 75–125%, red outside that.' },
-  { key: 'sheet_leads', label: 'Sheet Leads', kind: 'metric', cost: 'slow', align: 'right', help: "Leads column of the client's leads sheet tab, summed over the dates — the same count the dashboard's Leads card shows for sheet clients. Click the eye on a row to load it (clients with a sheet tab)" },
+  { key: 'sheet_leads', label: 'Sheet Leads', kind: 'metric', cost: 'slow', auto: true, align: 'right', help: "Leads column of the client's leads sheet tab, summed over the dates — the same count the dashboard's Leads card shows for sheet clients (clients with a sheet tab)" },
   { key: 'ghl_leads', label: 'GHL Leads', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'ghl_bookings', label: 'GHL Bookings', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'won', label: 'Won Sales', kind: 'metric', cost: 'slow', align: 'right', help: "Won rows on the client's CPA sheet tab — click the eye on a row to load it (clients with CPA on)" },

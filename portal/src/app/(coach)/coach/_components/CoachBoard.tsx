@@ -242,8 +242,12 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     for (const r of revealed) {
       const [kind, id] = r.split(':') as [SlowKind, string];
       const c = clientById.get(id);
-      if (!c || !eligibleFor(c, kind) || !shownSlowKinds.has(kind) || done.has(r)) continue;
+      if (kind === 'sheet' || !c || !eligibleFor(c, kind) || !shownSlowKinds.has(kind) || done.has(r)) continue;
       todo[kind].push(id);
+    }
+    // Sheet Leads needs no eye: every visible row with a sheet tab loads once the column is shown.
+    if (shownSlowKinds.has('sheet')) {
+      for (const c of visible) if (c.hasLeadsSheet && !done.has(`sheet:${c.id}`)) todo.sheet.push(c.id);
     }
     const batches: { kind: SlowKind; ids: string[] }[] = [];
     for (const kind of SLOW_KINDS) {
@@ -282,7 +286,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       };
       await Promise.all([runOne(), runOne()]);
     })();
-  }, [revealed, range, clientById, shownSlowKinds, slowTick, ghlToday]);
+  }, [revealed, range, clientById, shownSlowKinds, slowTick, ghlToday, visible]);
 
   // Toggling "GHL incl. today" changes what every loaded GHL number means:
   // forget them in every range and load the revealed rows again.
@@ -312,6 +316,11 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     // Retry after an error: forget the failed load for this range.
     slowDoneRef.current[range]?.delete(k);
     setRevealed(r => (r.includes(k) ? r : [...r, k]));
+    setSlowTick(t => t + 1);
+  }, [range]);
+  // Retry an always-on (sheet) cell after an error.
+  const retryAuto = useCallback((kind: SlowKind, clientId: string) => {
+    slowDoneRef.current[range]?.delete(`${kind}:${clientId}`);
     setSlowTick(t => t + 1);
   }, [range]);
   const hideRow = useCallback((kind: SlowKind, clientId: string) => setRevealed(r => r.filter(x => x !== `${kind}:${clientId}`)), []);
@@ -357,8 +366,16 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       // No integration / no data for this client: leave the cell blank (reason on hover).
       return <span className="inline-block w-4 h-4" title={why} />;
     }
-    const isRevealed = revealed.includes(`${kind}:${c.id}`);
     const busy = slowBusy.has(`${range}|${kind}:${c.id}`);
+    if (kind === 'sheet') {
+      if (m?.sheet_error) {
+        return <button type="button" onClick={() => retryAuto(kind, c.id)} className="text-rose-400 font-sans font-semibold" title={`${String(m.sheet_errmsg ?? 'Failed')} — click to retry`}>!</button>;
+      }
+      if (m?.[key] !== undefined) return formatMetric(key, m[key] as number);
+      // Not loaded yet (queued or in flight): every eligible row gets a number or an error.
+      return <span className="inline-block h-3 w-10 rounded bg-slate-800 animate-pulse align-middle" title={busy ? 'Loading' : 'Queued'} />;
+    }
+    const isRevealed = revealed.includes(`${kind}:${c.id}`);
     if (isRevealed && m?.[`${kind}_error`]) {
       return <button type="button" onClick={() => reveal(kind, c.id)} className="text-rose-400 font-sans font-semibold" title={`${String(m[`${kind}_errmsg`] ?? 'Failed')} — click to retry`}>!</button>;
     }
@@ -437,7 +454,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
   function groupTotal(cs: BoardClient[], key: string): string {
     const sum = (k: string) => cs.reduce((s, c) => s + (Number(rangeMetrics[c.id]?.[k]) || 0), 0);
     switch (key) {
-      case 'spend': case 'leads': case 'impressions': case 'reach': case 'link_clicks': case 'g_spend': case 'g_leads': case 'total_spend':
+      case 'spend': case 'leads': case 'impressions': case 'reach': case 'link_clicks': case 'g_spend': case 'g_leads': case 'total_spend': case 'sheet_leads':
         return cs.some(c => rangeMetrics[c.id]?.[key] !== undefined) ? formatMetric(key, sum(key)) : '';
       case 'cpl': { const l = sum('leads'); return l > 0 && cs.some(c => rangeMetrics[c.id]?.spend !== undefined) ? money(sum('spend') / l) : ''; }
       case 'g_cpl': { const l = sum('g_leads'); return l > 0 ? money(sum('g_spend') / l) : ''; }
@@ -563,7 +580,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
 
   const colSpan = shown.length + 2;
   const anyLoading = loadingKeys.size > 0 || slowBusy.size > 0;
-  const shownRevealed = revealed.filter(r => shownSlowKinds.has(r.split(':')[0] as SlowKind) && visible.some(c => c.id === r.split(':')[1])).length;
+  const shownRevealed = revealed.filter(r => !r.startsWith('sheet:') && shownSlowKinds.has(r.split(':')[0] as SlowKind) && visible.some(c => c.id === r.split(':')[1])).length;
   const thBase = 'sticky top-0 z-20 bg-slate-900 px-3 py-2.5 align-bottom whitespace-normal break-words shadow-[0_1px_0_0_rgb(51_65_85)]';
 
   return (
@@ -659,7 +676,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
                 <th key={col.key} title={col.help ? `${col.help} (drag to move this column)` : 'Drag to move this column'} {...headerDragProps(col.key)}
                   className={`${thBase} text-${col.align} cursor-grab active:cursor-grabbing ${dragKey === col.key ? 'opacity-40' : ''}`}>
                   <SortButton label={col.label} dir={sortDir(col.key)} onClick={() => toggleSort(col.key)} align={col.align}
-                    extra={col.cost === 'slow' ? <span className="ml-1 normal-case tracking-normal text-[10px] text-amber-300/80">per row</span> : null} />
+                    extra={col.cost === 'slow' && !col.auto ? <span className="ml-1 normal-case tracking-normal text-[10px] text-amber-300/80">per row</span> : null} />
                   {dropAt?.key === col.key && dragKey && dragKey !== col.key && (
                     <span className={`pointer-events-none absolute top-0 bottom-0 w-0.5 bg-blue-400 ${dropAt.side === 'before' ? 'left-0' : 'right-0'}`} />
                   )}
@@ -734,7 +751,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
         {columns.includes('leads') && <p>* Meta&apos;s own lead count. This client&apos;s dashboard counts leads from the sheet or GHL, so it can show a different number.</p>}
-        {shown.some(c => c.cost === 'slow') && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
+        {shown.some(c => c.cost === 'slow' && !c.auto) && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}
@@ -861,7 +878,7 @@ function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, onClose }: 
       {BOARD_COLUMNS.filter(c => c.kind === kind && (isAdmin || c.key !== 'coach')).map(c => (
         <label key={c.key} className="flex items-start gap-2 py-1 px-1 -mx-1 rounded text-sm text-slate-200 cursor-pointer hover:bg-slate-800/60" title={c.help}>
           <input type="checkbox" checked={columns.includes(c.key)} onChange={() => toggle(c.key)} className="mt-0.5 accent-blue-500" />
-          <span>{c.label}{c.cost === 'slow' && <span className="ml-1 text-[10px] text-amber-300" title="Not loaded for every row — click the eye on a row to see it">per row</span>}</span>
+          <span>{c.label}{c.cost === 'slow' && !c.auto && <span className="ml-1 text-[10px] text-amber-300" title="Not loaded for every row — click the eye on a row to see it">per row</span>}</span>
         </label>
       ))}
     </div>
