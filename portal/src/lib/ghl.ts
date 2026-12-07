@@ -173,6 +173,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
   const { token } = opts;
   const leadsTags = parseLeadsTags(opts.leadsTag || '');
   const leadsTag = leadsTags.join('|');
+  const excludedTags = parseExcludedLeadsTags(opts.leadsTag || '');
   if (!token) throw new GhlError('NO_TOKEN', 'GHL token is not configured for this client.', 400);
 
   // Resolve locationId: caller-provided wins, fall back to JWT payload.
@@ -181,7 +182,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
     throw new GhlError('NO_TOKEN', 'GHL location ID is required. Paste it in the admin form next to the PIT.', 400);
   }
 
-  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}`;
+  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}|!${excludedTags.join('|')}`;
   const hit = _cache.get(cacheKey);
   if (hit && hit.expires > Date.now()) return hit.result;
 
@@ -248,6 +249,8 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
         phone: c.phone?.trim() || '',
         tags: Array.isArray(c.tags) ? c.tags : [],
       };
+      // "!tag" entries in the Leads Tag: never a booking from this source.
+      if (excludedTags.length && details.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
 
       if (leadsTag) {
         const tags = details.tags;
@@ -559,7 +562,12 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
 //   - No tag configured: falls back to attributionSource.campaign being
 //     populated (came in via a tracked ad) — NOT a fallback to counting
 //     every contact in the location.
+//   - "!tag" entries exclude: a contact carrying that tag never counts, even
+//     with an included tag (e.g. Alloy Bearden 2026-12-08: "new ad lead|!polaris
+//     ads" — another source's leads also get tagged "new ad lead").
 export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
+  const excluded = parseExcludedLeadsTags(leadsTag);
+  if (excluded.length && row.tags.some(t => excluded.includes(t.toLowerCase()))) return false;
   const tags = parseLeadsTags(leadsTag);
   if (tags.length > 0) return row.tags.some(t => tags.includes(t.toLowerCase()));
   return row.hasAttribution;
@@ -573,8 +581,14 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 // months "new ad lead" and others "new ad lead v2", and Taylor Made uses
 // "new ad lead - first session free" alongside "new ad lead"; a single exact
 // tag silently dropped whole months of their leads and bookings.
+// Entries starting with "!" are exclusions (parseExcludedLeadsTags), not tags to count.
 export function parseLeadsTags(leadsTag: string): string[] {
-  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(Boolean);
+  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t && !t.startsWith('!'));
+}
+
+/** "!tag" entries of the Leads Tag field: contacts carrying any of these never count as leads or bookings. */
+export function parseExcludedLeadsTags(leadsTag: string): string[] {
+  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t.startsWith('!')).map(t => t.slice(1).trim()).filter(Boolean);
 }
 
 // Confirms a PIT token actually has access to the given locationId, catching
