@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
 
 interface BmConnectionRow {
@@ -12,7 +12,7 @@ interface BmConnectionRow {
 
 // Returns the contact names/emails behind a client's "Leads" count on the
 // Agency Overview, for the same [since, until] range and the same
-// isQualifyingLead (tag-or-attribution) filter the count itself uses — so
+// collectGhlLeads rule the count itself uses — so
 // clicking the number and seeing the list always agree. Days are bucketed
 // in the GHL location's own timezone (lib/ghl.ts resolveGhlTimezone; the ad
 // account's as fallback), matching the count's own bucketing.
@@ -60,30 +60,18 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       (accountId && metaTokenEnc ? getAccountTimezone(accountId, decrypt(metaTokenEnc)) : null));
 
     const bookingTag = BOOKING_TAG.toLowerCase();
-    const byContactId = new Map(result.rows.map(r => [r.contactId, r] as const));
 
-    // Same dateAdded + form-submission combination the count itself uses
-    // (see the Overview page) — a re-engaged contact whose dateAdded
-    // predates the range still shows up here via their submission date, so
-    // the modal's list always agrees with the number that opened it.
-    const seen = new Set<string>();
-    const leads: { name: string; email: string; day: string; booked: boolean }[] = [];
-    for (const r of result.rows) {
-      const day = dayInTimezone(r.date, timezone);
-      if (day < since || day > until || !isQualifyingLead(r, client.ghl_leads_tag)) continue;
-      if (seen.has(r.contactId)) continue;
-      seen.add(r.contactId);
-      leads.push({ name: r.name || '(no name)', email: r.email, day, booked: r.tags.some(t => t.toLowerCase() === bookingTag) });
-    }
-    for (const s of submissionsResult.rows) {
-      if (seen.has(s.contactId)) continue;
-      const contact = byContactId.get(s.contactId);
-      if (!contact || !isQualifyingLead(contact, client.ghl_leads_tag)) continue;
-      const day = dayInTimezone(s.date, timezone);
-      if (day < since || day > until) continue;
-      seen.add(s.contactId);
-      leads.push({ name: contact.name || '(no name)', email: contact.email, day, booked: contact.tags.some(t => t.toLowerCase() === bookingTag) });
-    }
+    // Same rule the count itself uses (lib/ghl.ts collectGhlLeads), so the
+    // modal's list always agrees with the number that opened it.
+    const leads = collectGhlLeads({
+      leads: result.rows, submissions: submissionsResult.rows,
+      leadsTag: client.ghl_leads_tag || '', timezone, since, until,
+    }).map(e => ({
+      name: e.name || '(no name)',
+      email: e.email,
+      day: e.day,
+      booked: (e.contact?.tags || []).some(t => t.toLowerCase() === bookingTag),
+    }));
     leads.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 
     return NextResponse.json({ leads });

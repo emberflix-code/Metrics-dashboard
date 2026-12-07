@@ -498,6 +498,9 @@ export interface GhlFormSubmissionRow {
   campaignId: string;
   date: string;  // ISO 8601 UTC — the submission's createdAt
   contactId: string;
+  formName: string;      // '' when the form isn't in the location's /forms list (e.g. Meta instant forms "fb-…")
+  isAdForm: boolean;     // see isAdFormSubmission
+  submittedName: string; // the name typed into this submission — a family can submit several people on one contact
 }
 
 export interface GhlFormSubmissionsFetchResult {
@@ -508,7 +511,44 @@ export interface GhlFormSubmissionsFetchResult {
 interface GhlFormSubmission {
   contactId?: string;
   createdAt?: string;
-  others?: { eventData?: { url_params?: { utm_campaign?: string } } };
+  formId?: string;
+  name?: string;
+  others?: { first_name?: string; last_name?: string; eventData?: { url_params?: { utm_campaign?: string } } };
+}
+
+// Our ads' GHL forms are all named "… Ad Form …" in every location (survey of
+// all 75 GHL locations 2026-12-08: "Ad Form", "Ad Form v2", "Ad FormV2",
+// "Ad Form - Challenge", "GMN Ad Form", …). Not matched: "Website", referral /
+// event / raffle forms, and the other agency's "GMM Meta Conversion Ads Form".
+// Meta instant-form leads synced by GHL's Facebook integration arrive under a
+// form id starting "fb-" that isn't in /forms — those are ad leads too.
+// If the forms list couldn't be read, a submission carrying a utm_campaign
+// stands in (the ad forms' links carry one; Website/referral forms don't).
+const AD_FORM_NAME_RE = /\bad\s*form/i;
+export function isAdFormSubmission(formId: string, formName: string, formsKnown: boolean, utmCampaign: string): boolean {
+  if (formId.startsWith('fb-')) return true;
+  if (formName) return AD_FORM_NAME_RE.test(formName);
+  return !formsKnown && !!utmCampaign;
+}
+
+async function fetchGhlFormNames(token: string, locationId: string): Promise<Map<string, string> | null> {
+  const names = new Map<string, string>();
+  for (let skip = 0; skip < 500; skip += 100) {
+    const url = new URL('https://services.leadconnectorhq.com/forms/');
+    url.searchParams.set('locationId', locationId);
+    url.searchParams.set('limit', '100');
+    url.searchParams.set('skip', String(skip));
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}`, Version: '2021-07-28', Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    let json: { forms?: { id?: string; name?: string }[] };
+    try { json = await res.json(); } catch { return null; }
+    const forms = json.forms || [];
+    for (const f of forms) if (f.id) names.set(f.id, String(f.name || '').trim());
+    if (forms.length < 100) break;
+  }
+  return names;
 }
 
 interface FormSubmissionsResponse {
@@ -537,6 +577,7 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
   const rows: GhlFormSubmissionRow[] = [];
   let submissionsScanned = 0;
   let page = 1;
+  const formNames = await fetchGhlFormNames(token, locationId).catch(() => null);
 
   while (page <= MAX_SUBMISSION_PAGES) {
     const url = new URL('https://services.leadconnectorhq.com/forms/submissions');
@@ -581,10 +622,17 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
       const tCreated = Date.parse(s.createdAt);
       if (!Number.isFinite(tCreated)) continue;
 
+      const campaignId = s.others?.eventData?.url_params?.utm_campaign?.trim() || '';
+      const formId = s.formId || '';
+      const formName = formNames?.get(formId) || '';
+      const submittedName = (s.name || [s.others?.first_name, s.others?.last_name].filter(Boolean).join(' ')).trim();
       rows.push({
-        campaignId: s.others?.eventData?.url_params?.utm_campaign?.trim() || '',
+        campaignId,
         date: s.createdAt,
         contactId: s.contactId,
+        formName,
+        isAdForm: isAdFormSubmission(formId, formName, formNames !== null, campaignId),
+        submittedName,
       });
     }
 
@@ -615,6 +663,65 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
   const tags = parseLeadsTags(leadsTag);
   if (tags.length > 0) return row.tags.some(t => tags.includes(t.toLowerCase()));
   return row.hasAttribution;
+}
+
+// The GHL leads in [since, until] — the ONE rule every GHL Leads number uses
+// (dashboard card + list, coach board, Agency Overview + its list, marketer
+// scorecard). Rule (user decision 2026-12-08, Alloy Fox Valley Dec 4–6 = 11):
+// a lead is attributed only through the Leads Tag or an Ad Form submission.
+//   1. Every Ad Form submission (isAdForm) dated in range counts one person per
+//      distinct submitted name on the contact — a family submitting three
+//      people from one email/phone (one GHL contact) is 3 leads; the same
+//      person submitting twice is 1. A returning contact counts this way too.
+//   2. A contact created in range that carries the tag counts once, unless
+//      rule 1 already counted them.
+// Submissions on any other form (Website, referral, events…) never count.
+// The contact must still pass isQualifyingLead (tag, "!tag" exclusions) —
+// the tag keeps separating offer lines / other agencies' leads.
+export interface GhlLeadEntry {
+  contactId: string;
+  contact: GhlLeadRow | undefined;
+  name: string;
+  email: string;
+  day: string;
+  via: 'tag' | 'ad_form';
+}
+
+export function collectGhlLeads(opts: {
+  leads: GhlLeadRow[];
+  submissions: GhlFormSubmissionRow[];
+  leadsTag: string;
+  timezone: string;
+  since: string;
+  until: string;
+}): GhlLeadEntry[] {
+  const { leads, submissions, leadsTag, timezone, since, until } = opts;
+  const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
+  const out: GhlLeadEntry[] = [];
+  const seenPeople = new Set<string>();
+  const countedContacts = new Set<string>();
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+
+  for (const s of submissions) {
+    if (!s.isAdForm) continue;
+    const contact = byContactId.get(s.contactId);
+    if (!contact || !isQualifyingLead(contact, leadsTag)) continue;
+    const day = dayInTimezone(s.date, timezone);
+    if (day < since || day > until) continue;
+    const person = `${s.contactId}|${norm(s.submittedName) || '-'}`;
+    if (seenPeople.has(person)) continue;
+    seenPeople.add(person);
+    countedContacts.add(s.contactId);
+    out.push({ contactId: s.contactId, contact, name: s.submittedName || contact.name, email: contact.email, day, via: 'ad_form' });
+  }
+  for (const r of leads) {
+    if (countedContacts.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
+    const day = dayInTimezone(r.date, timezone);
+    if (day < since || day > until) continue;
+    countedContacts.add(r.contactId);
+    out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag' });
+  }
+  return out;
 }
 
 // The admin Leads Tag field holds one tag or several separated by `|` (same

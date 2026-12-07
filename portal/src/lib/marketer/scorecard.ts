@@ -8,7 +8,7 @@
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAccountTimezone } from '@/lib/meta';
-import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, isQualifyingLead, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { fetchSheetRows } from '@/lib/sheets';
 import { loadMarketerScope, type MarketerClient } from '@/lib/marketerScope';
 import { loadCampaignStats, median, emptyTotals, addTotals, cplOf, ctrOf, type Totals } from './campaignStats';
@@ -114,14 +114,7 @@ async function externalCountsForClients(clients: MarketerClient[], since: string
             fetchGhlLeads({ token, locationId: c.ghlLocationId }),
             fetchGhlFormSubmissions({ token, locationId: c.ghlLocationId }),
           ]);
-          const byContact = new Map(leadsResult.rows.map(r => [r.contactId, r] as const));
-          const ids = new Set<string>();
-          for (const r of leadsResult.rows) if (inRange(r.date) && isQualifyingLead(r, c.ghlLeadsTag)) ids.add(r.contactId);
-          for (const s of submissions.rows) {
-            const contact = byContact.get(s.contactId);
-            if (contact && isQualifyingLead(contact, c.ghlLeadsTag) && inRange(s.date)) ids.add(s.contactId);
-          }
-          e.leads = ids.size;
+          e.leads = collectGhlLeads({ leads: leadsResult.rows, submissions: submissions.rows, leadsTag: c.ghlLeadsTag || '', timezone, since, until }).length;
         } catch (err) {
           e.leadsError = (err instanceof GhlError ? `${err.code}: ${err.message}` : (err instanceof Error ? err.message : String(err))).slice(0, 160);
         }

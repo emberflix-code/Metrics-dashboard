@@ -5,7 +5,7 @@ import { resolveRequestRange, withToday } from '@/lib/coach/dateRange';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
-import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 
 // GHL Leads / Bookings board columns — live GoHighLevel calls, so opt-in and
 // separate from the cached metrics. Counted exactly like the Agency
@@ -57,15 +57,9 @@ export async function POST(req: NextRequest) {
           return acc && tokenByAccount.get(acc) ? getAccountTimezone(acc, decrypt(tokenByAccount.get(acc)!)) : null;
         });
         const inRange = (iso: string) => { const d = dayInTimezone(iso, tz); return d >= since && d <= until; };
-        const byContact = new Map(leads.rows.map(r => [r.contactId, r] as const));
-        const leadIds = new Set<string>();
-        for (const r of leads.rows) if (inRange(r.date) && isQualifyingLead(r, s.ghl_leads_tag)) leadIds.add(r.contactId);
-        for (const sub of subs.rows) {
-          const contact = byContact.get(sub.contactId);
-          if (contact && isQualifyingLead(contact, s.ghl_leads_tag) && inRange(sub.date)) leadIds.add(sub.contactId);
-        }
+        const ghlLeads = collectGhlLeads({ leads: leads.rows, submissions: subs.rows, leadsTag: s.ghl_leads_tag || '', timezone: tz, since, until }).length;
         const bookIds = new Set(bookings.rows.filter(r => inRange(r.date)).map(r => r.contactId));
-        rows[c.id] = { ghl_leads: leadIds.size, ghl_bookings: bookIds.size, ghl_tz: tz };
+        rows[c.id] = { ghl_leads: ghlLeads, ghl_bookings: bookIds.size, ghl_tz: tz };
       } catch (err) {
         rows[c.id] = { error: err instanceof GhlError || err instanceof Error ? err.message : 'GHL fetch failed' };
       }

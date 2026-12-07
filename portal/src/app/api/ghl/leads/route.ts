@@ -3,16 +3,15 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getClientConnection, getAccountTimezone } from '@/lib/meta';
 
 // The leads behind the client dashboard's "Leads" card when the admin set
-// `leads_source = 'ghl'` — one row per qualifying GHL contact in [since, until].
-// Same rule as the Agency Overview's Leads column (and its admin-only
-// /api/admin/clients/[id]/ghl-leads list): isQualifyingLead (Leads Tag, or an
-// attributed campaign when no tag is set), dated by dateAdded, plus any dated
-// form submission inside the range for a contact created earlier — so the
-// card, this list and the Overview always agree.
+// `leads_source = 'ghl'` — one row per lead person in [since, until], from
+// lib/ghl.ts collectGhlLeads: the same rule the Agency Overview, its admin
+// /api/admin/clients/[id]/ghl-leads list, the coach board and the marketer
+// scorecard use (tagged new contacts + Ad Form submissions, one per submitted
+// person) — so the card, this list and the Overview always agree.
 //
 // Scoped to the signed-in client's own GHL location, like /api/ghl/bookings.
 // Response never contains the decrypted token.
@@ -66,38 +65,19 @@ export async function GET(req: NextRequest) {
       return conn.accountIds.length > 0 ? getAccountTimezone(conn.accountIds[0], conn.tokenForAccount(conn.accountIds[0])) : null;
     });
 
-    const leadsTag = client.ghl_leads_tag || '';
     const bookingTag = BOOKING_TAG.toLowerCase();
-    const byContactId = new Map(result.rows.map(r => [r.contactId, r] as const));
-    const seen = new Set<string>();
-    const leads: { contactId: string; name: string; email: string; phone: string; day: string; tags: string[]; booked: boolean }[] = [];
-    const push = (contact: (typeof result.rows)[number], day: string) => {
-      seen.add(contact.contactId);
-      leads.push({
-        contactId: contact.contactId,
-        name: contact.name,
-        email: contact.email,
-        phone: contact.phone,
-        day,
-        tags: contact.tags,
-        booked: contact.tags.some(t => t.toLowerCase() === bookingTag),
-      });
-    };
-
-    for (const r of result.rows) {
-      if (seen.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
-      const day = dayInTimezone(r.date, timezone);
-      if (day < since || day > until) continue;
-      push(r, day);
-    }
-    for (const s of submissionsResult.rows) {
-      if (seen.has(s.contactId)) continue;
-      const contact = byContactId.get(s.contactId);
-      if (!contact || !isQualifyingLead(contact, leadsTag)) continue;
-      const day = dayInTimezone(s.date, timezone);
-      if (day < since || day > until) continue;
-      push(contact, day);
-    }
+    const leads = collectGhlLeads({
+      leads: result.rows, submissions: submissionsResult.rows,
+      leadsTag: client.ghl_leads_tag || '', timezone, since, until,
+    }).map(e => ({
+      contactId: e.contactId,
+      name: e.name,
+      email: e.email,
+      phone: e.contact?.phone || '',
+      day: e.day,
+      tags: e.contact?.tags || [],
+      booked: (e.contact?.tags || []).some(t => t.toLowerCase() === bookingTag),
+    }));
     leads.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 
     return NextResponse.json({ leads, enabled: true, timezone });
