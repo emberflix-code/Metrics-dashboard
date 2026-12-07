@@ -128,6 +128,50 @@ function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex').slice(0, 32);
 }
 
+// ── GHL location timezone ────────────────────────────────────────────────────
+// Leadership decision 2026-12-08: GHL leads and bookings are dated in the
+// LOCATION's own timezone (GHL sub-account setting), so a club's numbers match
+// what it sees in GHL — not the Meta ad account's timezone (Eastern for most
+// accounts), which spend/CPL still use. Lookup = GET /locations/{id}
+// (location.timezone); every connected PIT could read it on 2026-12-08.
+// Cached per location: 12 h on success, 10 min on failure. Callers fall back
+// to the ad account timezone when this returns null.
+const _locationTzCache = new Map<string, { expires: number; tz: string | null }>();
+const LOCATION_TZ_TTL_MS = 12 * 60 * 60 * 1000;
+const LOCATION_TZ_FAIL_TTL_MS = 10 * 60 * 1000;
+
+function isValidTimezone(tz: string): boolean {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+}
+
+export async function getGhlLocationTimezone(token: string, locationId: string): Promise<string | null> {
+  const loc = (locationId || '').trim() || tryExtractLocationId(token) || '';
+  if (!token || !loc) return null;
+  const hit = _locationTzCache.get(loc);
+  if (hit && hit.expires > Date.now()) return hit.tz;
+  let tz: string | null = null;
+  try {
+    const res = await fetch(`https://services.leadconnectorhq.com/locations/${encodeURIComponent(loc)}`, {
+      headers: { Authorization: `Bearer ${token.trim()}`, Version: '2021-07-28', Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null) as { location?: { timezone?: unknown } } | null;
+      const raw = typeof json?.location?.timezone === 'string' ? json.location.timezone.trim() : '';
+      if (raw && isValidTimezone(raw)) tz = raw;
+    }
+  } catch { /* network/timeout: fall back below */ }
+  _locationTzCache.set(loc, { expires: Date.now() + (tz ? LOCATION_TZ_TTL_MS : LOCATION_TZ_FAIL_TTL_MS), tz });
+  return tz;
+}
+
+/** Timezone GHL counts are dated in: the location's own, else `fallback()` (the ad account's), else UTC. */
+export async function resolveGhlTimezone(token: string, locationId: string, fallback: () => Promise<string | null | undefined>): Promise<string> {
+  const tz = await getGhlLocationTimezone(token, locationId);
+  if (tz) return tz;
+  try { return (await fallback()) || 'UTC'; } catch { return 'UTC'; }
+}
+
 // Converts an ISO 8601 UTC timestamp to a YYYY-MM-DD day string in the given
 // IANA timezone, e.g. dayInTimezone('2026-07-28T03:20:52.840Z',
 // 'America/New_York') -> '2026-07-27' (11:20 PM the prior day local time).

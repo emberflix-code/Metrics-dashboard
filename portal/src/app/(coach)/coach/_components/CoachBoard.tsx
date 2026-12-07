@@ -752,6 +752,7 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
         {columns.includes('leads') && <p>* Meta&apos;s own lead count. This client&apos;s dashboard counts leads from the sheet or GHL, so it can show a different number.</p>}
         {shown.some(c => c.cost === 'slow' && !c.auto) && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
+        {columns.some(k => GHL_METRIC_KEYS.includes(k)) && <p>GHL Leads / Bookings are dated in each club&apos;s own time zone (as in its GHL); Meta and Google numbers use the ad account&apos;s time zone, so day-edge CPL can differ slightly.</p>}
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}

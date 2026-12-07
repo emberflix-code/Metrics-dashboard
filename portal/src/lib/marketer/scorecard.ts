@@ -8,7 +8,7 @@
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAccountTimezone } from '@/lib/meta';
-import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, isQualifyingLead, dayInTimezone, GhlError } from '@/lib/ghl';
+import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, isQualifyingLead, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { fetchSheetRows } from '@/lib/sheets';
 import { loadMarketerScope, type MarketerClient } from '@/lib/marketerScope';
 import { loadCampaignStats, median, emptyTotals, addTotals, cplOf, ctrOf, type Totals } from './campaignStats';
@@ -99,7 +99,8 @@ async function externalCountsForClients(clients: MarketerClient[], since: string
       try { token = decrypt(enc); } catch { e.bookingsError = 'token decrypt failed'; return; }
       const acct = c.adAccountIds[0];
       const metaToken = acct ? metaTokenFor(acct) : null;
-      const timezone = acct && metaToken ? await getAccountTimezone(acct, metaToken).catch(() => 'UTC') : 'UTC';
+      // GHL location's own timezone (leadership 2026-12-08); ad account's as fallback.
+      const timezone = await resolveGhlTimezone(token, c.ghlLocationId, async () => (acct && metaToken ? getAccountTimezone(acct, metaToken) : null));
       const inRange = (iso: string) => { const d = dayInTimezone(iso, timezone); return d >= since && d <= until; };
       try {
         const booked = await fetchGhlBookings({ token, locationId: c.ghlLocationId, leadsTag: c.ghlLeadsTag });

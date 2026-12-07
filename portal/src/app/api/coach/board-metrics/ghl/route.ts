@@ -5,13 +5,13 @@ import { resolveRequestRange, withToday } from '@/lib/coach/dateRange';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
-import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 
 // GHL Leads / Bookings board columns — live GoHighLevel calls, so opt-in and
 // separate from the cached metrics. Counted exactly like the Agency
 // Overview: distinct qualifying contacts (dateAdded or a form submission in
 // range, per the client's Leads Tag) and distinct booked contacts, bucketed
-// in the client's Meta account timezone. Requested ids are intersected with
+// in the GHL location's own timezone (ad account's as fallback). Requested ids are intersected with
 // the session's own scope; 4 clients at a time (GHL rate limits).
 const CONCURRENCY = 4;
 
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
   for (const b of bm) for (const a of b.account_ids || []) if (!tokenByAccount.has(a)) tokenByAccount.set(a, b.token_enc);
   const agencyIds = Array.from(tokenByAccount.keys());
 
-  const rows: Record<string, { ghl_leads: number; ghl_bookings: number } | { error: string }> = {};
+  const rows: Record<string, { ghl_leads: number; ghl_bookings: number; ghl_tz: string } | { error: string }> = {};
   let next = 0;
   async function worker() {
     while (next < scoped.length) {
@@ -50,10 +50,12 @@ export async function POST(req: NextRequest) {
           fetchGhlBookings({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag }),
           fetchGhlFormSubmissions({ token, locationId: s.ghl_location_id }),
         ]);
-        let tz = 'UTC';
-        const scope = await getAdminClientMetaScope({ ad_account_ids: c.adAccountIds, campaign_filter: c.campaignFilter, google_data_source: c.googleDataSource }, agencyIds);
-        const acc = scope.accountIds[0];
-        if (acc && tokenByAccount.get(acc)) tz = await getAccountTimezone(acc, decrypt(tokenByAccount.get(acc)!));
+        // Location's own timezone (leadership 2026-12-08); ad account's as fallback.
+        const tz = await resolveGhlTimezone(token, s.ghl_location_id, async () => {
+          const scope = await getAdminClientMetaScope({ ad_account_ids: c.adAccountIds, campaign_filter: c.campaignFilter, google_data_source: c.googleDataSource }, agencyIds);
+          const acc = scope.accountIds[0];
+          return acc && tokenByAccount.get(acc) ? getAccountTimezone(acc, decrypt(tokenByAccount.get(acc)!)) : null;
+        });
         const inRange = (iso: string) => { const d = dayInTimezone(iso, tz); return d >= since && d <= until; };
         const byContact = new Map(leads.rows.map(r => [r.contactId, r] as const));
         const leadIds = new Set<string>();
@@ -63,7 +65,7 @@ export async function POST(req: NextRequest) {
           if (contact && isQualifyingLead(contact, s.ghl_leads_tag) && inRange(sub.date)) leadIds.add(sub.contactId);
         }
         const bookIds = new Set(bookings.rows.filter(r => inRange(r.date)).map(r => r.contactId));
-        rows[c.id] = { ghl_leads: leadIds.size, ghl_bookings: bookIds.size };
+        rows[c.id] = { ghl_leads: leadIds.size, ghl_bookings: bookIds.size, ghl_tz: tz };
       } catch (err) {
         rows[c.id] = { error: err instanceof GhlError || err instanceof Error ? err.message : 'GHL fetch failed' };
       }

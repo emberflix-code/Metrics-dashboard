@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, BOOKING_TAG, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
 
 interface BmConnectionRow {
@@ -14,8 +14,8 @@ interface BmConnectionRow {
 // Agency Overview, for the same [since, until] range and the same
 // isQualifyingLead (tag-or-attribution) filter the count itself uses — so
 // clicking the number and seeing the list always agree. Days are bucketed
-// using the client's own Meta ad account timezone (see lib/meta.ts
-// getAccountTimezone), matching the count's own bucketing.
+// in the GHL location's own timezone (lib/ghl.ts resolveGhlTimezone; the ad
+// account's as fallback), matching the count's own bucketing.
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const staff = await requireStaffApi('overview.view');
   if (staff instanceof NextResponse) return staff;
@@ -54,12 +54,10 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
       }
     }
     const scope = await getAdminClientMetaScope({ ad_account_ids: client.ad_account_ids, campaign_filter: client.campaign_filter }, agencyAccountIds);
-    let timezone = 'UTC';
     const accountId = scope.accountIds[0];
     const metaTokenEnc = accountId ? tokenByAccountId.get(accountId) : undefined;
-    if (accountId && metaTokenEnc) {
-      timezone = await getAccountTimezone(accountId, decrypt(metaTokenEnc));
-    }
+    const timezone = await resolveGhlTimezone(token, client.ghl_location_id, async () =>
+      (accountId && metaTokenEnc ? getAccountTimezone(accountId, decrypt(metaTokenEnc)) : null));
 
     const bookingTag = BOOKING_TAG.toLowerCase();
     const byContactId = new Map(result.rows.map(r => [r.contactId, r] as const));

@@ -2,7 +2,7 @@ import { requireStaffPage } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, matchesCampaignFilter, getAccountTimezone } from '@/lib/meta';
-import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import ActiveToggle from '../clients/[id]/ActiveToggle';
 import OverviewRangeSelect from './OverviewRangeSelect';
 import MetricsPicker from './MetricsPicker';
@@ -235,9 +235,9 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
     : { metaForClient: null };
 
   // --- GHL leads + bookings, in parallel across all clients with a token ---
-  // Bucketed by the client's own Meta ad account timezone (not GHL's own
-  // per-location timezone, and not raw UTC) so "today/yesterday" here lines
-  // up with the Meta spend numbers on the same row and with Meta BM.
+  // Bucketed by the GHL location's own timezone (leadership decision
+  // 2026-12-08, lib/ghl.ts getGhlLocationTimezone) so each club's numbers match
+  // its GHL; the Meta ad account's timezone only when the location's can't be read.
   const ghlResults = await Promise.all(
     clients.map(async (c, i) => {
       if (!c.has_ghl_token) {
@@ -256,12 +256,10 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
           fetchGhlFormSubmissions({ token, locationId: c.ghl_location_id }),
         ]);
 
-        let timezone = 'UTC';
         const accountId = scopes[i].accountIds[0];
         const metaTokenEnc = accountId ? tokenByAccountId.get(accountId) : undefined;
-        if (accountId && metaTokenEnc) {
-          timezone = await getAccountTimezone(accountId, decrypt(metaTokenEnc));
-        }
+        const timezone = await resolveGhlTimezone(token, c.ghl_location_id, async () =>
+          (accountId && metaTokenEnc ? getAccountTimezone(accountId, decrypt(metaTokenEnc)) : null));
 
         // Tag-qualification lives on the contact (leadsResult), not on a
         // submission event — a submission row only tells us WHEN a contact

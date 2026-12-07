@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlBookings, dayInTimezone, GhlError } from '@/lib/ghl';
+import { fetchGhlBookings, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { getClientConnection, getAccountTimezone } from '@/lib/meta';
 
 // Returns booked-contact attribution rows from GHL, optionally clipped to
@@ -52,20 +52,14 @@ export async function GET(req: NextRequest) {
   try {
     const result = await fetchGhlBookings({ token, locationId: client.ghl_location_id || undefined, leadsTag: client.ghl_leads_tag || '' });
 
-    // Bucket by the client's own Meta ad account timezone (not GHL's, and
-    // not raw UTC) so "today/yesterday" here lines up with the rest of the
-    // dashboard and with Meta BM — see lib/meta.ts getAccountTimezone.
-    let timezone = 'UTC';
-    try {
+    // Dated in the GHL location's own timezone (leadership decision
+    // 2026-12-08, see lib/ghl.ts getGhlLocationTimezone) so the club's numbers
+    // match its GHL; the Meta ad account's timezone only when the location's
+    // can't be read.
+    const timezone = await resolveGhlTimezone(token, client.ghl_location_id, async () => {
       const conn = await getClientConnection();
-      if (conn.accountIds.length > 0) {
-        const accountId = conn.accountIds[0];
-        timezone = await getAccountTimezone(accountId, conn.tokenForAccount(accountId));
-      }
-    } catch {
-      // No Meta connection configured for this client — fall back to UTC
-      // rather than failing the whole bookings fetch.
-    }
+      return conn.accountIds.length > 0 ? getAccountTimezone(conn.accountIds[0], conn.tokenForAccount(conn.accountIds[0])) : null;
+    });
 
     const rowsWithDay = result.rows.map(r => ({ ...r, day: dayInTimezone(r.date, timezone) }));
     // Clip to [since, until] if provided. Strings sort YYYY-MM-DD correctly.
@@ -75,6 +69,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       rows,
       enabled: true,
+      timezone,
       bookedContactsScanned: result.bookedContactsScanned,
       outsideWindow: result.outsideWindow,
       cancelledContacts: result.cancelledContacts,

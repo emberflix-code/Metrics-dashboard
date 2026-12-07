@@ -3,7 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, BOOKING_TAG, GhlError } from '@/lib/ghl';
+import { fetchGhlLeads, fetchGhlFormSubmissions, dayInTimezone, isQualifyingLead, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getClientConnection, getAccountTimezone } from '@/lib/meta';
 
 // The leads behind the client dashboard's "Leads" card when the admin set
@@ -58,18 +58,13 @@ export async function GET(req: NextRequest) {
       fetchGhlFormSubmissions({ token, locationId: client.ghl_location_id || undefined }),
     ]);
 
-    // Bucket by the client's own Meta ad account timezone — see the matching
-    // comment in /api/ghl/bookings.
-    let timezone = 'UTC';
-    try {
+    // Dated in the GHL location's own timezone (leadership decision
+    // 2026-12-08, see lib/ghl.ts getGhlLocationTimezone); the Meta ad
+    // account's timezone only when the location's can't be read.
+    const timezone = await resolveGhlTimezone(token, client.ghl_location_id, async () => {
       const conn = await getClientConnection();
-      if (conn.accountIds.length > 0) {
-        const accountId = conn.accountIds[0];
-        timezone = await getAccountTimezone(accountId, conn.tokenForAccount(accountId));
-      }
-    } catch {
-      // No Meta connection configured for this client — fall back to UTC.
-    }
+      return conn.accountIds.length > 0 ? getAccountTimezone(conn.accountIds[0], conn.tokenForAccount(conn.accountIds[0])) : null;
+    });
 
     const leadsTag = client.ghl_leads_tag || '';
     const bookingTag = BOOKING_TAG.toLowerCase();
@@ -105,7 +100,7 @@ export async function GET(req: NextRequest) {
     }
     leads.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 
-    return NextResponse.json({ leads, enabled: true });
+    return NextResponse.json({ leads, enabled: true, timezone });
   } catch (err) {
     if (err instanceof GhlError) {
       return NextResponse.json({ error: err.message, code: err.code, enabled: true }, { status: err.status });

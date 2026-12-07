@@ -529,6 +529,28 @@ const CHART_DEFAULTS = {
 // blocks and preset ranges to line up with what Meta reports.
 let _accountTimezone: string | null = null;
 
+// Timezone the GHL Leads / Bookings cards are dated in: the GHL location's own
+// (leadership decision 2026-12-08), returned by /api/ghl/leads and
+// /api/ghl/bookings. When it runs on a different clock from the ad account
+// (spend), the CPL card carries a short note explaining day-edge differences.
+let _ghlTimezone: string | null = null;
+
+// True when two IANA zones keep the same clock all year (e.g. US/Eastern and
+// America/New_York), checked on a winter and a summer date.
+function _sameClock(a: string, b: string): boolean {
+  try {
+    const fmt = (tz: string, d: Date) => new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+    return [new Date('2026-01-15T12:00:00Z'), new Date('2026-07-15T12:00:00Z')].every(d => fmt(a, d) === fmt(b, d));
+  } catch { return a === b; }
+}
+
+// Short name for a zone right now, e.g. "CST" / "MDT" / "PST" (falls back to the IANA name).
+function _tzShort(tz: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date()).find(p => p.type === 'timeZoneName')?.value || tz;
+  } catch { return tz; }
+}
+
 // Returns a Date whose getFullYear/getMonth/getDate represent the current
 // wall-clock day in the ad account's timezone (or browser local if unknown).
 // The Date object itself encodes that day at midnight LOCAL time — we treat
@@ -1042,6 +1064,19 @@ function renderCards(t: any, selCount=0) {
       leadsCard.delta = `${leadsCard.delta || ''}<span class="block text-slate-500 text-[11px]">click to view</span>`;
     }
   }
+  // GHL leads/bookings are dated in the club's own timezone (leadership
+  // 2026-12-08) while spend follows the ad account's. When those clocks differ,
+  // say so on the CPL card (and on Bookings): a lead near midnight can land on
+  // a different day than the spend behind it.
+  const ghlCardsShown = _platform === 'meta' && ((_leadsSource === 'ghl' && !!_ghlLeadsByDay) || (_showBookings && !!_ghlBookingsByDay));
+  let ghlTzNote = '';
+  if (ghlCardsShown && _ghlTimezone && _accountTimezone && !_sameClock(_ghlTimezone, _accountTimezone)) {
+    const clubTz = _tzShort(_ghlTimezone), adTz = _tzShort(_accountTimezone);
+    const tip = `GHL leads and bookings are counted in your club's time zone (${clubTz}) so they match your CRM. Ad spend is reported by Meta in the ad account's time zone (${adTz}). A lead that comes in near midnight can land on a different day than the spend behind it, so CPL for a single day or a short range may differ slightly. Longer ranges even out.`;
+    ghlTzNote = `<span class="block text-slate-500 text-[11px]" title="${tip.replace(/"/g, '&quot;')}">leads in ${clubTz}, spend in ${adTz} ⓘ</span>`;
+    const cplCard = cards.find(c => c.label === 'CPL');
+    if (cplCard && _leadsSource === 'ghl') cplCard.delta = `${cplCard.delta || ''}${ghlTzNote}`;
+  }
   // GHL-sourced Leads card opens the list of those GHL contacts (names,
   // contact details, tags, date) — rows arrive with the KPI fetch.
   if (_leadsSource === 'ghl' && _ghlLeadsByDay && _platform === 'meta') {
@@ -1071,6 +1106,7 @@ function renderCards(t: any, selCount=0) {
       }
     }
     if (bookingsSum > 0) subtitle += `<span class="block text-slate-500 text-[11px]">click to view</span>`;
+    subtitle += ghlTzNote;
     cards.push({label:'Bookings', value:fmt(bookingsSum), icon:'calendar-check', color:'teal', delta:subtitle, notFilterable:true, onClick: bookingsSum > 0 ? '_openBookingsModal()' : undefined});
   }
   if (_showCpa && _cpaAcquisitionsByDay && _platform === 'meta') {
@@ -3728,12 +3764,14 @@ async function fetchGhlLeadsForClient(since: string, until: string): Promise<voi
       leads?: { contactId: string; name: string; email: string; phone: string; day: string; tags: string[]; booked: boolean }[];
       enabled?: boolean;
       error?: string;
+      timezone?: string;
     };
     if (!res.ok || !json.enabled || !json.leads) {
       _ghlLeadsByDay = null;
       _ghlLeadRows = [];
       return;
     }
+    if (json.timezone) _ghlTimezone = json.timezone;
     const byDay: Record<string, number> = {};
     for (const l of json.leads) byDay[l.day] = (byDay[l.day] || 0) + 1;
     _ghlLeadsByDay = byDay;
@@ -3759,7 +3797,9 @@ async function fetchGhlBookingRows(since: string, until: string): Promise<void> 
       rows?: { campaignId: string; day: string; contactId: string; attribution: 'first' | 'last'; cancelled: boolean; name?: string; email?: string; phone?: string; tags?: string[] }[];
       enabled?: boolean;
       error?: string;
+      timezone?: string;
     };
+    if (json.timezone) _ghlTimezone = json.timezone;
     if (!json.enabled || !json.rows) {
       _ghlBookingsByDay = null;
       _ghlBookingsByCampaignId = null;
