@@ -359,11 +359,17 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
   return result;
 }
 
-// Raw GHL leads — every contact (no tag filter applied here), for the Agency
-// Overview's distinct "Leads" column. Separate cache map from bookings so
-// the two don't evict each other; same token+locationId key, same 5-min TTL.
-// The cache is unfiltered regardless of which tag a client configures for
-// counting leads — see hasAttribution/tags below, filtered by the caller.
+// Raw GHL leads for collectGhlLeads. Separate cache map from bookings so the
+// two don't evict each other; same 5-min TTL.
+//
+// With a Leads Tag, only contacts carrying one of its tags are searched (GHL
+// tags filter) — the only contacts isQualifyingLead can ever accept, and it
+// lifts the MAX_PAGES cap: search returns newest first, so big locations
+// (BeMore 11k contacts, Kelowna Downtown / Chilliwack / Stretch Zone ~8k,
+// 13 locations over 5000 on 2026-12-09) silently lost their OLDEST contacts,
+// and a returning lead re-submitting the ad form never counted. Tagged
+// search: BeMore 8 pages / 5 s vs 114 pages / 62 s. Without a tag, every
+// contact is scanned (capped) and hasAttribution decides.
 //
 // One row per contact, dated by dateAdded — this alone is the base signal
 // (every client counts on it, including ones with zero GHL form
@@ -390,7 +396,7 @@ export interface GhlLeadsFetchResult {
 
 const _leadsCache = new Map<string, { expires: number; result: GhlLeadsFetchResult }>();
 
-export async function fetchGhlLeads(opts: { token: string; locationId?: string }): Promise<GhlLeadsFetchResult> {
+export async function fetchGhlLeads(opts: { token: string; locationId?: string; leadsTag?: string }): Promise<GhlLeadsFetchResult> {
   const { token } = opts;
   if (!token) throw new GhlError('NO_TOKEN', 'GHL token is not configured for this client.', 400);
 
@@ -399,7 +405,8 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string }
     throw new GhlError('NO_TOKEN', 'GHL location ID is required. Paste it in the admin form next to the PIT.', 400);
   }
 
-  const cacheKey = `${hashToken(token)}|${locationId}`;
+  const tagFilter = parseLeadsTags(opts.leadsTag || '');
+  const cacheKey = `${hashToken(token)}|${locationId}|${tagFilter.join('|')}`;
   const hit = _leadsCache.get(cacheKey);
   if (hit && hit.expires > Date.now()) return hit.result;
 
@@ -407,13 +414,16 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string }
   let contactsScanned = 0;
   let searchAfter: unknown[] | undefined;
   let page = 0;
+  const maxPages = tagFilter.length ? MAX_PAGES * 4 : MAX_PAGES;
 
-  while (page < MAX_PAGES) {
+  while (page < maxPages) {
     page++;
     const body: Record<string, unknown> = {
       locationId,
       pageLimit: PAGE_LIMIT,
     };
+    // "contains" with several values matches a contact carrying ANY of them.
+    if (tagFilter.length) body.filters = [{ field: 'tags', operator: 'contains', value: tagFilter }];
     if (searchAfter) body.searchAfter = searchAfter;
 
     const res = await fetch('https://services.leadconnectorhq.com/contacts/search', {
@@ -577,13 +587,19 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
   const rows: GhlFormSubmissionRow[] = [];
   let submissionsScanned = 0;
   let page = 1;
-  const formNames = await fetchGhlFormNames(token, locationId).catch(() => null);
+  const [formNames, surveyRows] = await Promise.all([
+    fetchGhlFormNames(token, locationId).catch(() => null),
+    fetchGhlAdSurveySubmissions(token, locationId).catch(() => [] as GhlFormSubmissionRow[]),
+  ]);
+  const { startAt, endAt } = submissionsWindow();
 
   while (page <= MAX_SUBMISSION_PAGES) {
     const url = new URL('https://services.leadconnectorhq.com/forms/submissions');
     url.searchParams.set('locationId', locationId);
     url.searchParams.set('page', String(page));
     url.searchParams.set('limit', String(SUBMISSIONS_PAGE_LIMIT));
+    url.searchParams.set('startAt', startAt);
+    url.searchParams.set('endAt', endAt);
 
     const res = await fetch(url.toString(), {
       headers: {
@@ -640,9 +656,64 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
     page = json.meta.nextPage;
   }
 
+  rows.push(...surveyRows);
+  submissionsScanned += surveyRows.length;
   const result: GhlFormSubmissionsFetchResult = { rows, submissionsScanned };
   _submissionsCache.set(cacheKey, { expires: Date.now() + TTL_MS, result });
   return result;
+}
+
+// Without startAt/endAt GHL returns only about the last month of submissions
+// (Kelowna Downtown 2026-12-09: 131 vs 841 since 2025), so a returning lead
+// in an older range never counted. Newest first, capped at MAX_SUBMISSION_PAGES.
+function submissionsWindow(): { startAt: string; endAt: string } {
+  return { startAt: '2024-01-01', endAt: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) };
+}
+
+// Some locations' ad funnels use a GHL SURVEY, not a form (BeMore Boot Camp:
+// "Ad Survey Form", "Ad Survey Form - Black Friday"). Their submissions live
+// at /surveys/submissions; without them a returning lead re-submitting the
+// survey never counted (BeMore Dec 6 2026). Best effort — a token without the
+// surveys scope just contributes nothing. "Google Review form" surveys etc.
+// don't match.
+const AD_SURVEY_NAME_RE = /\bad\s*(survey\s*)?form\b|\bad\s*survey\b/i;
+async function fetchGhlAdSurveySubmissions(token: string, locationId: string): Promise<GhlFormSubmissionRow[]> {
+  const headers = { Authorization: `Bearer ${token}`, Version: '2021-07-28', Accept: 'application/json' };
+  const listRes = await fetch(`https://services.leadconnectorhq.com/surveys/?locationId=${encodeURIComponent(locationId)}`, { headers });
+  if (!listRes.ok) return [];
+  const list: { surveys?: { id?: string; name?: string }[] } = await listRes.json().catch(() => ({}));
+  const adSurveys = new Map((list.surveys || []).filter(s => s.id && AD_SURVEY_NAME_RE.test(String(s.name || ''))).map(s => [s.id as string, String(s.name).trim()] as const));
+  if (!adSurveys.size) return [];
+
+  const { startAt, endAt } = submissionsWindow();
+  const rows: GhlFormSubmissionRow[] = [];
+  for (let page = 1; page <= MAX_SUBMISSION_PAGES;) {
+    const url = new URL('https://services.leadconnectorhq.com/surveys/submissions');
+    url.searchParams.set('locationId', locationId);
+    url.searchParams.set('page', String(page));
+    url.searchParams.set('limit', String(SUBMISSIONS_PAGE_LIMIT));
+    url.searchParams.set('startAt', startAt);
+    url.searchParams.set('endAt', endAt);
+    const res = await fetch(url.toString(), { headers });
+    if (!res.ok) break;
+    const json: FormSubmissionsResponse & { submissions?: (GhlFormSubmission & { surveyId?: string })[] } = await res.json().catch(() => ({}));
+    const subs = json.submissions || [];
+    for (const s of subs) {
+      const name = adSurveys.get(s.surveyId || '');
+      if (!name || !s.contactId || !s.createdAt || !Number.isFinite(Date.parse(s.createdAt))) continue;
+      rows.push({
+        campaignId: s.others?.eventData?.url_params?.utm_campaign?.trim() || '',
+        date: s.createdAt,
+        contactId: s.contactId,
+        formName: name,
+        isAdForm: true,
+        submittedName: (s.name || [s.others?.first_name, s.others?.last_name].filter(Boolean).join(' ')).trim(),
+      });
+    }
+    if (!json.meta?.nextPage || subs.length < SUBMISSIONS_PAGE_LIMIT) break;
+    page = json.meta.nextPage;
+  }
+  return rows;
 }
 
 // A GHL contact counts as a "real" lead based on the client's configured tag:

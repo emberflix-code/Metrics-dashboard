@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       try {
         const token = decrypt(s.ghl_token_enc);
         const [leads, bookings, subs] = await Promise.all([
-          fetchGhlLeads({ token, locationId: s.ghl_location_id }),
+          fetchGhlLeads({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag }),
           fetchGhlBookings({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag }),
           fetchGhlFormSubmissions({ token, locationId: s.ghl_location_id }),
         ]);

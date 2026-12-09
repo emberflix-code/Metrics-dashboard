@@ -111,7 +111,7 @@ async function externalCountsForClients(clients: MarketerClient[], since: string
       if (c.leadsSource === 'ghl') {
         try {
           const [leadsResult, submissions] = await Promise.all([
-            fetchGhlLeads({ token, locationId: c.ghlLocationId }),
+            fetchGhlLeads({ token, locationId: c.ghlLocationId, leadsTag: c.ghlLeadsTag }),
             fetchGhlFormSubmissions({ token, locationId: c.ghlLocationId }),
           ]);
           e.leads = collectGhlLeads({ leads: leadsResult.rows, submissions: submissions.rows, leadsTag: c.ghlLeadsTag || '', timezone, since, until }).length;

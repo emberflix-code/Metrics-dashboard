@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
   try {
     const token = decrypt(client.ghl_token_enc);
     const [result, submissionsResult] = await Promise.all([
-      fetchGhlLeads({ token, locationId: client.ghl_location_id }),
+      fetchGhlLeads({ token, locationId: client.ghl_location_id, leadsTag: client.ghl_leads_tag }),
       fetchGhlFormSubmissions({ token, locationId: client.ghl_location_id }),
     ]);
 

@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const [result, submissionsResult] = await Promise.all([
-      fetchGhlLeads({ token, locationId: client.ghl_location_id || undefined }),
+      fetchGhlLeads({ token, locationId: client.ghl_location_id || undefined, leadsTag: client.ghl_leads_tag }),
       fetchGhlFormSubmissions({ token, locationId: client.ghl_location_id || undefined }),
     ]);
 
