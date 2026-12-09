@@ -10,6 +10,7 @@ import { decrypt } from '@/lib/crypto';
 import { getAccountTimezone } from '@/lib/meta';
 import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { fetchSheetRows } from '@/lib/sheets';
+import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import { loadMarketerScope, type MarketerClient } from '@/lib/marketerScope';
 import { loadCampaignStats, median, emptyTotals, addTotals, cplOf, ctrOf, type Totals } from './campaignStats';
 
@@ -114,7 +115,8 @@ async function externalCountsForClients(clients: MarketerClient[], since: string
             fetchGhlLeads({ token, locationId: c.ghlLocationId, leadsTag: c.ghlLeadsTag }),
             fetchGhlFormSubmissions({ token, locationId: c.ghlLocationId }),
           ]);
-          e.leads = collectGhlLeads({ leads: leadsResult.rows, submissions: submissions.rows, leadsTag: c.ghlLeadsTag || '', timezone, since, until }).length;
+          const untagged = await loadUntaggedLeadContext({ clientId: c.id, token, leads: leadsResult.rows, submissions: submissions.rows, leadsTag: c.ghlLeadsTag || '', since, until });
+          e.leads = collectGhlLeads({ leads: leadsResult.rows, submissions: submissions.rows, leadsTag: c.ghlLeadsTag || '', timezone, since, until, ...untagged }).length;
         } catch (err) {
           e.leadsError = (err instanceof GhlError ? `${err.code}: ${err.message}` : (err instanceof Error ? err.message : String(err))).slice(0, 160);
         }

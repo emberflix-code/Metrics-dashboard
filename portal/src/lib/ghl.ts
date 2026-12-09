@@ -387,6 +387,9 @@ export interface GhlLeadRow {
   phone: string;
   tags: string[];
   hasAttribution: boolean;
+  // first + last attribution campaigns (ids or names); only filled by
+  // fetchUntaggedAdFormContacts, where it decides whether the lead is ours
+  attributionCampaigns?: string[];
 }
 
 export interface GhlLeadsFetchResult {
@@ -488,6 +491,67 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
   const result: GhlLeadsFetchResult = { rows, contactsScanned };
   _leadsCache.set(cacheKey, { expires: Date.now() + TTL_MS, result });
   return result;
+}
+
+// Contacts who submitted a form NAMED as our ad form ("Ad Form…", "Ad Survey
+// Form") in [since, until] (±1 day for timezone edges) but are not in the
+// tag-filtered contact list — GHL never tagged them (e.g. a returning contact
+// whose workflow didn't re-tag them; Alloy Fayetteville Nov 2026 = 3). Read one
+// by one (GET /contacts/{id}) for their first + last attribution campaign, which
+// collectGhlLeads checks against the client's own Meta campaigns. Best effort:
+// a contact that can't be read is skipped (it then doesn't count, as before).
+const _untaggedContactCache = new Map<string, { expires: number; row: GhlLeadRow | null }>();
+const UNTAGGED_LOOKUP_MAX = 60;
+
+export async function fetchUntaggedAdFormContacts(opts: {
+  token: string;
+  leads: GhlLeadRow[];
+  submissions: GhlFormSubmissionRow[];
+  leadsTag: string;
+  since: string;
+  until: string;
+}): Promise<GhlLeadRow[]> {
+  const { token, leads, submissions, leadsTag, since, until } = opts;
+  if (!token || parseLeadsTags(leadsTag).length === 0) return [];
+  const known = new Set(leads.map(r => r.contactId));
+  const lo = Date.parse(`${since}T00:00:00Z`) - 86_400_000, hi = Date.parse(`${until}T23:59:59Z`) + 86_400_000;
+  const ids = Array.from(new Set(submissions
+    .filter(s => s.isAdForm && s.formName && s.contactId && !known.has(s.contactId))
+    .filter(s => { const t = Date.parse(s.date); return t >= lo && t <= hi; })
+    .map(s => s.contactId))).slice(0, UNTAGGED_LOOKUP_MAX);
+  const tokenKey = hashToken(token);
+  const out: GhlLeadRow[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      const key = `${tokenKey}|${id}`;
+      const hit = _untaggedContactCache.get(key);
+      if (hit && hit.expires > Date.now()) { if (hit.row) out.push(hit.row); continue; }
+      let row: GhlLeadRow | null = null;
+      try {
+        const res = await fetch(`https://services.leadconnectorhq.com/contacts/${encodeURIComponent(id)}`, {
+          headers: { Authorization: `Bearer ${token}`, Version: '2021-07-28', Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const c: GhlContact = (await res.json())?.contact || {};
+          const camps = [c.attributionSource?.campaign, c.lastAttributionSource?.campaign]
+            .map(x => (x || '').trim()).filter(Boolean);
+          row = {
+            campaignId: camps[0] || '', date: c.dateAdded || '', contactId: id,
+            name: [c.firstName, c.lastName].filter(Boolean).join(' ').trim(),
+            email: c.email?.trim() || '', phone: c.phone?.trim() || '',
+            tags: Array.isArray(c.tags) ? c.tags : [], hasAttribution: camps.length > 0,
+            attributionCampaigns: camps,
+          };
+        }
+      } catch { /* skipped */ }
+      _untaggedContactCache.set(key, { expires: Date.now() + TTL_MS, row });
+      if (row) out.push(row);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker));
+  return out;
 }
 
 // Real, dated form-submission events — GHL's /forms/submissions endpoint,
@@ -751,6 +815,13 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 // Submissions on any other form (Website, referral, events…) never count.
 // The contact must still pass isQualifyingLead (tag, "!tag" exclusions) —
 // the tag keeps separating offer lines / other agencies' leads.
+//   3. (user decision 2026-12-10, Alloy Fayetteville / Novi Nov 2026) an
+//      UNTAGGED contact's submission counts too, but only on a form NAMED as our
+//      ad form AND when the contact's first/last attribution campaign is one of
+//      the client's own Meta campaigns (isOurCampaign) — Novi's untagged
+//      submitters from another agency's "KISS - PRESALE" ads stay out. Their
+//      contacts come from fetchUntaggedAdFormContacts (untaggedContacts).
+// Test entries (isTestSubmission) never count.
 export interface GhlLeadEntry {
   contactId: string;
   contact: GhlLeadRow | undefined;
@@ -767,9 +838,13 @@ export function collectGhlLeads(opts: {
   timezone: string;
   since: string;
   until: string;
+  untaggedContacts?: GhlLeadRow[];
+  isOurCampaign?: (campaign: string) => boolean;
 }): GhlLeadEntry[] {
-  const { leads, submissions, leadsTag, timezone, since, until } = opts;
+  const { leads, submissions, leadsTag, timezone, since, until, isOurCampaign } = opts;
   const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
+  const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
+  const excludedTags = parseExcludedLeadsTags(leadsTag);
   const out: GhlLeadEntry[] = [];
   const peopleByContact = new Map<string, Set<string>[]>();
   const countedContacts = new Set<string>();
@@ -779,30 +854,53 @@ export function collectGhlLeads(opts: {
   const ordered = submissions
     .filter(s => s.isAdForm)
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+  const tagConfigured = parseLeadsTags(leadsTag).length > 0;
   for (const s of ordered) {
-    const contact = byContactId.get(s.contactId);
-    if (!contact || !isQualifyingLead(contact, leadsTag)) continue;
+    let contact = byContactId.get(s.contactId);
+    if (contact) {
+      // tagged contact: the tag rules decide ("!tag" exclusions, offer lines)
+      if (!isQualifyingLead(contact, leadsTag)) continue;
+    } else {
+      // Untagged contact (rule 3). Only on a form NAMED as our ad form — Meta
+      // instant forms ("fb-…", no name) and the utm fallback also catch other
+      // agencies' ads (Alloy Fox Valley's "GMM … Presale" form) — and only when
+      // the contact's attribution is one of our campaigns.
+      const u = untaggedById.get(s.contactId);
+      if (!tagConfigured || !s.formName || !u || !isOurCampaign) continue;
+      if (excludedTags.length && u.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
+      if (!(u.attributionCampaigns || []).some(c => isOurCampaign(c))) continue;
+      contact = u;
+    }
+    if (isTestSubmission(s.submittedName || contact?.name || '', contact?.email || '')) continue;
     const day = dayInTimezone(s.date, timezone);
     if (day < since || day > until) continue;
     // Same person if the names match loosely (samePerson) — a family's
     // different first names stay separate people. Alloy Geneva / West Arvada
     // Dec 4–7 2026 each double-counted one person.
-    const words = nameWords(s.submittedName || contact.name);
+    const words = nameWords(s.submittedName || contact?.name || '');
     const known = peopleByContact.get(s.contactId) || [];
     if (known.some(k => samePerson(words, k))) continue;
     known.push(words);
     peopleByContact.set(s.contactId, known);
     countedContacts.add(s.contactId);
-    out.push({ contactId: s.contactId, contact, name: s.submittedName || contact.name, email: contact.email, day, via: 'ad_form' });
+    out.push({ contactId: s.contactId, contact, name: s.submittedName || contact?.name || '', email: contact?.email || '', day, via: 'ad_form' });
   }
   for (const r of leads) {
     if (countedContacts.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
+    if (isTestSubmission(r.name, r.email)) continue;
     const day = dayInTimezone(r.date, timezone);
     if (day < since || day > until) continue;
     countedContacts.add(r.contactId);
     out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag' });
   }
   return out;
+}
+
+// Test entries ("Bradley test", "asdf", @test.com) are never leads — the same
+// rule as the monthly report's GHL lead notes.
+const TEST_NAME_RE = /\b(test|testing|fake|asdf|dummy)\b/i;
+function isTestSubmission(name: string, email: string): boolean {
+  return TEST_NAME_RE.test(name) || /@test\.com$/i.test(email || '');
 }
 
 function nameWords(name: string): Set<string> {

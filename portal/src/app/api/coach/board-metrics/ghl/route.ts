@@ -5,6 +5,7 @@ import { resolveRequestRange, withToday } from '@/lib/coach/dateRange';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
+import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 
 // GHL Leads / Bookings board columns — live GoHighLevel calls, so opt-in and
@@ -57,7 +58,8 @@ export async function POST(req: NextRequest) {
           return acc && tokenByAccount.get(acc) ? getAccountTimezone(acc, decrypt(tokenByAccount.get(acc)!)) : null;
         });
         const inRange = (iso: string) => { const d = dayInTimezone(iso, tz); return d >= since && d <= until; };
-        const ghlLeads = collectGhlLeads({ leads: leads.rows, submissions: subs.rows, leadsTag: s.ghl_leads_tag || '', timezone: tz, since, until }).length;
+        const untagged = await loadUntaggedLeadContext({ clientId: c.id, token, leads: leads.rows, submissions: subs.rows, leadsTag: s.ghl_leads_tag || '', since, until });
+        const ghlLeads = collectGhlLeads({ leads: leads.rows, submissions: subs.rows, leadsTag: s.ghl_leads_tag || '', timezone: tz, since, until, ...untagged }).length;
         const bookIds = new Set(bookings.rows.filter(r => inRange(r.date)).map(r => r.contactId));
         rows[c.id] = { ghl_leads: ghlLeads, ghl_bookings: bookIds.size, ghl_tz: tz };
       } catch (err) {

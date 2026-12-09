@@ -5,6 +5,7 @@ import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getClientConnection, getAccountTimezone } from '@/lib/meta';
+import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 
 // The leads behind the client dashboard's "Leads" card when the admin set
 // `leads_source = 'ghl'` — one row per lead person in [since, until], from
@@ -17,6 +18,7 @@ import { getClientConnection, getAccountTimezone } from '@/lib/meta';
 // Response never contains the decrypted token.
 
 interface ClientConfig {
+  id: string;
   ghl_token_enc: string;
   ghl_location_id: string;
   ghl_leads_tag: string;
@@ -32,7 +34,7 @@ export async function GET(req: NextRequest) {
   if (!since || !until) return NextResponse.json({ error: 'since and until are required', enabled: true }, { status: 400 });
 
   const [client] = await query<ClientConfig>(
-    `SELECT c.ghl_token_enc, c.ghl_location_id, c.ghl_leads_tag
+    `SELECT c.id, c.ghl_token_enc, c.ghl_location_id, c.ghl_leads_tag
      FROM clients c
      JOIN client_users cu ON cu.client_id = c.id
      WHERE cu.user_id = $1
@@ -66,9 +68,13 @@ export async function GET(req: NextRequest) {
     });
 
     const bookingTag = BOOKING_TAG.toLowerCase();
+    const untagged = await loadUntaggedLeadContext({
+      clientId: client.id, token, leads: result.rows, submissions: submissionsResult.rows,
+      leadsTag: client.ghl_leads_tag || '', since, until,
+    });
     const leads = collectGhlLeads({
       leads: result.rows, submissions: submissionsResult.rows,
-      leadsTag: client.ghl_leads_tag || '', timezone, since, until,
+      leadsTag: client.ghl_leads_tag || '', timezone, since, until, ...untagged,
     }).map(e => ({
       contactId: e.contactId,
       name: e.name,

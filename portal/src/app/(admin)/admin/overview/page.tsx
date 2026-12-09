@@ -3,6 +3,7 @@ import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, matchesCampaignFilter, getAccountTimezone } from '@/lib/meta';
 import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import ActiveToggle from '../clients/[id]/ActiveToggle';
 import OverviewRangeSelect from './OverviewRangeSelect';
 import MetricsPicker from './MetricsPicker';
@@ -264,10 +265,19 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
         // Tagged new contacts + Ad Form submissions (one per submitted
         // person) — lib/ghl.ts collectGhlLeads, the rule every GHL Leads
         // number uses.
+        // Untagged Ad Form submitters attributed to our campaigns (rule 3) —
+        // looked up once for the widest range any count below uses.
+        const ranges = [{ since, until }, thisWeekRanges?.comparison, thisWeekRanges?.dayOverDay]
+          .filter((r): r is { since: string; until: string } => !!r);
+        const untagged = await loadUntaggedLeadContext({
+          clientId: c.id, token, leads: leadsResult.rows, submissions: submissionsResult.rows,
+          leadsTag: c.ghl_leads_tag || '',
+          since: ranges.map(r => r.since).sort()[0], until: ranges.map(r => r.until).sort().reverse()[0],
+        });
         const countQualifyingLeadsInRange = (rangeSince: string, rangeUntil: string): number =>
           collectGhlLeads({
             leads: leadsResult.rows, submissions: submissionsResult.rows,
-            leadsTag: c.ghl_leads_tag || '', timezone, since: rangeSince, until: rangeUntil,
+            leadsTag: c.ghl_leads_tag || '', timezone, since: rangeSince, until: rangeUntil, ...untagged,
           }).length;
         const countBookingsInRange = (rangeSince: string, rangeUntil: string): number => {
           const ids = new Set(

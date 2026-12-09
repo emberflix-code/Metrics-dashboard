@@ -4,6 +4,7 @@ import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTimezone, BOOKING_TAG, GhlError } from '@/lib/ghl';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
+import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 
 interface BmConnectionRow {
   token_enc: string;
@@ -63,9 +64,13 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
 
     // Same rule the count itself uses (lib/ghl.ts collectGhlLeads), so the
     // modal's list always agrees with the number that opened it.
+    const untagged = await loadUntaggedLeadContext({
+      clientId: params.id, token, leads: result.rows, submissions: submissionsResult.rows,
+      leadsTag: client.ghl_leads_tag || '', since, until,
+    });
     const leads = collectGhlLeads({
       leads: result.rows, submissions: submissionsResult.rows,
-      leadsTag: client.ghl_leads_tag || '', timezone, since, until,
+      leadsTag: client.ghl_leads_tag || '', timezone, since, until, ...untagged,
     }).map(e => ({
       name: e.name || '(no name)',
       email: e.email,
