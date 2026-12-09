@@ -20,6 +20,7 @@ export default async function CoachPage() {
     name: c.name,
     isRollup: c.isRollup,
     marketingType: c.marketingType,
+    sortOrder: c.sortOrder,
     offer: c.offer,
     offerDetails: c.offerDetails,
     launchDate: c.launchDate,

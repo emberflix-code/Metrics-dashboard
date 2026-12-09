@@ -14,6 +14,7 @@ export interface BoardClient {
   name: string;
   isRollup: boolean;
   marketingType: string;
+  sortOrder: number;
   offer: string;
   offerDetails: string;
   launchDate: string;
@@ -164,11 +165,15 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
   const groups = useMemo(() => {
     const map = new Map<string, BoardClient[]>();
     for (const c of visible) { const k = groupKeyOf(c, groupBy); map.set(k, [...(map.get(k) || []), c]); }
-    const rank = (k: string) => (k.startsWith('Rollups') ? 2 : k.startsWith('(') ? 1 : 0);
+    // Same group order as Agency Overview: real types A→Z, then "No Dashboard",
+    // then clients with no type, rollups last.
+    const rank = (k: string) => (k.startsWith('Rollups') ? 3 : k.startsWith('(') ? 2 : k === 'No Dashboard' ? 1 : 0);
     const [sortKey, dir] = sort ? sort.split(':') : ['', 'asc'];
     const mul = dir === 'desc' ? -1 : 1;
     const cmp = (a: BoardClient, b: BoardClient) => {
-      if (!sortKey || sortKey === 'name') return mul * a.name.localeCompare(b.name);
+      // No sort picked: the marketing sheet's row order (sort_order), like Agency Overview.
+      if (!sortKey) return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+      if (sortKey === 'name') return mul * a.name.localeCompare(b.name);
       const col = COLUMN_BY_KEY.get(sortKey);
       if (col?.kind === 'metric') {
         const va = rangeMetrics[a.id]?.[sortKey], vb = rangeMetrics[b.id]?.[sortKey];
