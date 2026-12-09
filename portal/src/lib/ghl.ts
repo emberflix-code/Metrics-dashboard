@@ -672,7 +672,9 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 //   1. Every Ad Form submission (isAdForm) dated in range counts one person per
 //      distinct submitted name on the contact — a family submitting three
 //      people from one email/phone (one GHL contact) is 3 leads; the same
-//      person submitting twice is 1. A returning contact counts this way too.
+//      person submitting twice is 1, even with their name spelled differently
+//      (see nameWords), dated by their first submission in range. A returning
+//      contact counts this way too.
 //   2. A contact created in range that carries the tag counts once, unless
 //      rule 1 already counted them.
 // Submissions on any other form (Website, referral, events…) never count.
@@ -698,19 +700,27 @@ export function collectGhlLeads(opts: {
   const { leads, submissions, leadsTag, timezone, since, until } = opts;
   const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
   const out: GhlLeadEntry[] = [];
-  const seenPeople = new Set<string>();
+  const peopleByContact = new Map<string, Set<string>[]>();
   const countedContacts = new Set<string>();
-  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
-  for (const s of submissions) {
-    if (!s.isAdForm) continue;
+  // Oldest first, so a person who submits several times in range is dated by
+  // their FIRST submission (the API returns newest first).
+  const ordered = submissions
+    .filter(s => s.isAdForm)
+    .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+  for (const s of ordered) {
     const contact = byContactId.get(s.contactId);
     if (!contact || !isQualifyingLead(contact, leadsTag)) continue;
     const day = dayInTimezone(s.date, timezone);
     if (day < since || day > until) continue;
-    const person = `${s.contactId}|${norm(s.submittedName) || '-'}`;
-    if (seenPeople.has(person)) continue;
-    seenPeople.add(person);
+    // Same person if the names match loosely (samePerson) — a family's
+    // different first names stay separate people. Alloy Geneva / West Arvada
+    // Dec 4–7 2026 each double-counted one person.
+    const words = nameWords(s.submittedName || contact.name);
+    const known = peopleByContact.get(s.contactId) || [];
+    if (known.some(k => samePerson(words, k))) continue;
+    known.push(words);
+    peopleByContact.set(s.contactId, known);
     countedContacts.add(s.contactId);
     out.push({ contactId: s.contactId, contact, name: s.submittedName || contact.name, email: contact.email, day, via: 'ad_form' });
   }
@@ -722,6 +732,26 @@ export function collectGhlLeads(opts: {
     out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag' });
   }
   return out;
+}
+
+function nameWords(name: string): Set<string> {
+  // Letters/digits incl. accented and non-Latin scripts; brackets, dots, quotes etc. split words.
+  return new Set(name.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9À-￿]+/).filter(Boolean));
+}
+
+function isSubset(a: Set<string>, b: Set<string>): boolean {
+  return Array.from(a).every(w => b.has(w));
+}
+
+// Two names submitted on ONE contact are the same person when either is
+// blank, one's words all appear in the other ("Emily M" vs "Emily (Em) M",
+// a dropped middle name), or the last word matches and one first word starts
+// the other (a shortened first name: "Chris M" vs "Christina M").
+function samePerson(a: Set<string>, b: Set<string>): boolean {
+  if (!a.size || !b.size || isSubset(a, b) || isSubset(b, a)) return true;
+  const wa = Array.from(a), wb = Array.from(b);
+  if (wa.length < 2 || wb.length < 2 || wa[wa.length - 1] !== wb[wb.length - 1]) return false;
+  return wa[0].startsWith(wb[0]) || wb[0].startsWith(wa[0]);
 }
 
 // The admin Leads Tag field holds one tag or several separated by `|` (same
