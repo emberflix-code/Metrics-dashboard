@@ -239,6 +239,7 @@ export default function GmnReportClient({ clientName, months, selectedMonth, rep
           month={report.month}
           monthLabel={report.monthLabel}
           row={report.locations.find(r => r.label === openBookings.label)}
+          perMonth={report.bookingCountRule === 'person-month'}
           brand={panelBrand}
           onClose={() => setOpenBookings(null)}
         />
@@ -366,8 +367,8 @@ const STATUS_LABEL: Record<string, string> = { confirmed: 'Confirmed', showed: '
 
 // Who is behind a location's Bookings (or SPS) numbers: each calendar entry with its date, calendar, status and the paid
 // ad (our Meta campaign) the lead came from. Loaded on open from /api/gmn-report/bookings.
-function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, row, brand, onClose }: {
-  location: string; kind: GmnBookingKind; paidOnly?: boolean; month: string; monthLabel: string; row?: GmnMetricRow; brand?: BrandKey; onClose: () => void;
+function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, row, perMonth = false, brand, onClose }: {
+  location: string; kind: GmnBookingKind; paidOnly?: boolean; month: string; monthLabel: string; row?: GmnMetricRow; perMonth?: boolean; brand?: BrandKey; onClose: () => void;
 }) {
   const sps = kind === 'sps';
   const [allRows, setRows] = useState<GmnBooking[] | null>(null);
@@ -385,13 +386,16 @@ function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, ro
   }, [month, location, sps]);
   const isOurs = (r: GmnBooking) => !!(r.campaign || r.adLead || r.via === 'our_form');
   // With the paid split, a person counts once per date: a second entry for the same person on the same date is a
-  // repeat (on another date it counts again). Older snapshots count every entry, so any later entry is a repeat.
-  const perDate = sps || row?.bookingsPaid !== undefined;
+  // repeat (on another date it counts again). Snapshots with bookingCountRule 'person-month' (perMonth) count a person
+  // once for the whole month, so any later entry of theirs is a repeat. Older snapshots count every entry, so any
+  // later entry is a repeat too.
+  const counted = sps || row?.bookingsPaid !== undefined;
+  const perDate = counted && !perMonth;
   // Staff / internal calendar events (club events, visits - not leads) aren't counted, so with the paid split they
   // aren't listed either. Older snapshots counted them, so they stay listed there.
   const rows = useMemo(
-    () => (allRows && perDate ? allRows.filter(r => !(r.viaNote ?? '').startsWith('Staff')) : allRows),
-    [allRows, perDate],
+    () => (allRows && counted ? allRows.filter(r => !(r.viaNote ?? '').startsWith('Staff')) : allRows),
+    [allRows, counted],
   );
   const fromAds = rows?.filter(isOurs).length ?? 0;
   const repeatOf = useMemo(() => {
@@ -418,12 +422,12 @@ function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, ro
               ['SPS – Paid', fmtInt(row?.spsPaid ?? null)],
               ['SPS – Total', fmtInt(row?.spsTotal ?? null)],
               ['SPS entries', fmtInt(rows.length)],
-              ['Same-day repeats', fmtInt(rows.length - uniquePeople)],
-            ] : perDate ? [
+              [perMonth ? 'Repeats' : 'Same-day repeats', fmtInt(rows.length - uniquePeople)],
+            ] : counted ? [
               ['Bookings – Paid', fmtInt(row?.bookingsPaid ?? null)],
               ['Bookings – Total', fmtInt(row?.bookings ?? null)],
               ['Calendar entries', fmtInt(rows.length)],
-              ['Same-day repeats', fmtInt(rows.length - uniquePeople)],
+              [perMonth ? 'Repeats' : 'Same-day repeats', fmtInt(rows.length - uniquePeople)],
             ] : [
               ['Bookings', fmtInt(row?.bookings ?? rows.length)],
               ['Unique people', fmtInt(uniquePeople)],
@@ -441,7 +445,9 @@ function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, ro
               <p className="text-xs text-slate-400">
                 Calendar{calendars.length === 1 ? '' : 's'}: {calendars.join(' · ')}. &quot;From our paid ads&quot; = the lead carries the
                 location&apos;s ad-lead tag or submitted one of our ad forms; the campaign shows when GoHighLevel recorded it.{' '}
-                {perDate
+                {perMonth && counted
+                  ? `Every ${sps ? 'SPS appointment' : 'calendar entry'} this month is listed, except staff / internal events (not leads). The numbers count each person once for the month, even if they booked on several days (e.g. cancelled and rebooked); their later entries are marked "Repeat".`
+                  : perDate
                   ? `Every ${sps ? 'SPS appointment' : 'calendar entry'} this month is listed, except staff / internal events (not leads). The numbers count each person once per date (booked again on another date = counted again); a second entry on the same date is marked "Repeat".`
                   : 'Bookings counts every calendar entry, so a person who booked more than once is listed again and marked "Repeat".'}
               </p>

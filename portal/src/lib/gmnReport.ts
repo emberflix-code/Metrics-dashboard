@@ -16,13 +16,17 @@ export interface GmnMetricRow {
   ctr: number | null;        // percent, e.g. 1.26
   leads: number | null;
   cpl: number | null;
-  // Snapshots with bookingsPaid (Oct 2026 on): bookings = Bookings – Total, unique person + date (a person booked on
-  // another date counts again), staff / internal entries left out; bookingsPaid = those from our paid ads;
-  // cpb = spend / bookingsPaid ("CPB – paid ads"). Older snapshots: bookings = calendar count, cpb = spend / bookings.
+  // Snapshots with bookingsPaid: bookings = Bookings – Total, staff / internal entries left out, each person counted
+  // once per month when the payload has bookingCountRule 'person-month' (else once per person + date: a person booked
+  // on another date counts again); bookingsPaid = those from our paid ads; cpb = spend / bookingsPaid
+  // ("CPB – paid ads"). Older snapshots: bookings = calendar count, cpb = spend / bookings.
   bookings: number | null;
   bookingsPaid?: number | null;
+  // Of the bookingsPaid people, those whose GoHighLevel contact was created this month (location timezone) — the
+  // numerator of the lead → booking rate, so leads from earlier months who booked now don't inflate it. null = no list.
+  bookingsPaidFromMonthLeads?: number | null;
   cpb: number | null;
-  // Starting Point Sessions, counted like bookings: unique person + date, staff / internal entries left out.
+  // Starting Point Sessions, counted like bookings (same person rule), staff / internal entries left out.
   // spsPaid = those from our paid ads, spsTotal = paid + organic. null = N/A (the location records no SPS in GoHighLevel
   // that month); absent = the snapshot predates SPS columns (the page then hides them).
   spsPaid?: number | null;
@@ -104,6 +108,9 @@ export interface GmnReportPayload {
   // The same for each location's SPS numbers (every SPS appointment that month); stripped and fetched the same way.
   spsDetails?: Record<string, GmnBooking[]>;
   spsDetailLocations?: string[];
+  // How Bookings / SPS count a person: 'person-month' = once per month however many days they booked (Bradley,
+  // 2026-12-12). Absent on paid-split snapshots = once per person + date (the Nov 13 rule).
+  bookingCountRule?: 'person-month';
 }
 
 /** Which click-through list a location's number opens: its Bookings entries or its SPS entries. */

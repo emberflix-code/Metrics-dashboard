@@ -21,12 +21,23 @@ type Metric = 'cpl' | 'cpb' | 'bookRate' | 'ctr';
 const METRICS: Record<Metric, { label: string; better: 'low' | 'high'; fmt: (n: number | null) => string; of: (r: GmnMetricRow) => number | null }> = {
   cpl: { label: 'CPL', better: 'low', fmt: n => fmtUsd(n), of: r => r.cpl },
   cpb: { label: 'CPB', better: 'low', fmt: n => fmtUsd(n), of: r => r.cpb },
-  bookRate: { label: 'Booking rate', better: 'high', fmt: n => fmtPct(n), of: r => { const b = paidOf(r); return r.leads && b != null ? (b / r.leads) * 100 : null; } },
+  bookRate: { label: 'Booking rate', better: 'high', fmt: n => fmtPct(n), of: r => bookRateOf(r) },
   ctr: { label: 'CTR', better: 'high', fmt: n => fmtPct(n), of: r => r.ctr },
 };
 // Snapshots with the paid split (Bookings – Paid / CPB – paid ads): rates use paid bookings; older ones use Bookings.
 function paidOf(r: GmnMetricRow): number | null { return r.bookingsPaid !== undefined ? r.bookingsPaid : r.bookings; }
 const hasPaid = (r: GmnMetricRow) => r.bookingsPaid !== undefined;
+// Lead → booking rate. Snapshots with bookingsPaidFromMonthLeads use only this month's leads who booked a paid call
+// (people who became leads in earlier months and booked this month aren't counted against this month's leads), so the
+// rate can't pass 100% on its own (Middleton Nov 2026 showed 110%). Older snapshots fall back to paid bookings / leads.
+// Over 100% means the counts don't line up (e.g. the sheet logged fewer leads than GHL), so no rate is shown.
+function bookersOf(r: GmnMetricRow): number | null { return r.bookingsPaidFromMonthLeads !== undefined ? r.bookingsPaidFromMonthLeads : paidOf(r); }
+function bookRateOf(r: GmnMetricRow): number | null {
+  const b = bookersOf(r);
+  if (!r.leads || b == null) return null;
+  const pct = (b / r.leads) * 100;
+  return pct > 100 ? null : pct;
+}
 const metricLabel = (k: Metric, paid: boolean) => (k === 'cpb' && paid ? 'CPB – paid ads' : METRICS[k].label);
 
 const median = (xs: number[]) => {
@@ -185,8 +196,14 @@ function Spotlights({ report, onOpenLocation }: { report: GmnReportPayload; onOp
     if (bestCpl) out.push({ tone: 'good', icon: '▲', title: 'Most efficient location', value: fmtUsd(bestCpl.cpl), who: short(bestCpl.label), detail: `CPL on ${fmtUsd(bestCpl.spend)} spend · ${fmtInt(bestCpl.leads)} leads`, link: bestCpl.label });
     const vol = pick(L.filter(r => r.leads != null), r => r.leads!, -1);
     if (vol) out.push({ tone: 'info', icon: '◆', title: 'Lead volume leader', value: `${fmtInt(vol.leads)} leads`, who: short(vol.label), detail: `${fmtUsd(vol.spend)} spend · CPL ${fmtUsd(vol.cpl)}`, link: vol.label });
-    const br = pick(L.filter(r => (r.leads ?? 0) >= 20 && paidOf(r) != null), r => paidOf(r)! / r.leads!, -1);
-    if (br) out.push({ tone: 'good', icon: '▲', title: hasPaid(br) ? 'Best lead → paid booking rate' : 'Best lead → booking rate', value: fmtPct((paidOf(br)! / br.leads!) * 100), who: short(br.label), detail: `${fmtInt(paidOf(br))} ${hasPaid(br) ? 'paid ' : ''}bookings from ${fmtInt(br.leads)} leads`, link: br.label });
+    const br = pick(L.filter(r => (r.leads ?? 0) >= 20 && bookRateOf(r) != null), r => bookRateOf(r)!, -1);
+    if (br) out.push({
+      tone: 'good', icon: '▲', title: hasPaid(br) ? 'Best lead → paid booking rate' : 'Best lead → booking rate', value: fmtPct(bookRateOf(br)), who: short(br.label),
+      detail: br.bookingsPaidFromMonthLeads !== undefined
+        ? `${fmtInt(br.bookingsPaidFromMonthLeads)} of ${fmtInt(br.leads)} ${report.monthLabel.split(' ')[0]} leads booked a paid call`
+        : `${fmtInt(paidOf(br))} ${hasPaid(br) ? 'paid ' : ''}bookings from ${fmtInt(br.leads)} leads`,
+      link: br.label,
+    });
     const worst = pick(L.filter(r => r.spend >= 1000 && r.cpl != null), r => r.cpl!, -1);
     if (worst) out.push({ tone: 'warning', icon: '!', title: 'Highest CPL at $1k+ spend', value: fmtUsd(worst.cpl), who: short(worst.label), detail: `${fmtUsd(worst.spend)} spend for ${fmtInt(worst.leads)} leads — worth a creative/offer review`, link: worst.label });
     const offers = report.offers.filter(o => (o.leads ?? 0) >= 20 && o.cpb != null);
