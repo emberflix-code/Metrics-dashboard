@@ -15,7 +15,7 @@
 // every day, it just tops up the last few days plus, if backfill isn't
 // finished yet, one more backfill-chunk's worth of progress per run.
 import { query } from './db';
-import { syncAccount } from './metaSync';
+import { syncAccount, syncAccountRange } from './metaSync';
 import { geocodePendingClients } from './geocode';
 import { syncBookingCalendars } from './bookingCalendars';
 import { getAllGoogleCustomerIds, syncGoogleAdsCustomer } from './googleAds';
@@ -25,6 +25,14 @@ import { syncAllGhlCaches } from './ghlCache';
 const RUN_INTERVAL_MS = 24 * 60 * 60 * 1000; // once a day
 const PAUSE_BETWEEN_ACCOUNTS_MS = 20_000; // same deliberate pacing as the manual backfill queue, to avoid Meta rate limits
 const SCHEDULED_HOUR_ET = 6; // 6:00 AM America/New_York (handles EST/EDT automatically), per 2026-09-12 request
+// Afternoon refresh (2026-12-15): the 6 AM run reads "yesterday" before Meta
+// has finished counting it (late conversions, delayed reporting — Dec 13 2026
+// was ~3% low after Meta's overnight reporting outage). A second, light pass
+// at 3 PM ET re-pulls ONLY yesterday, campaign level, for accounts that spent
+// in the last week, so the dashboard's yesterday is final the same afternoon
+// instead of the next morning's 7-day top-up.
+const AFTERNOON_HOUR_ET = 15;
+const AFTERNOON_ACTIVE_LOOKBACK_DAYS = 7;
 let started = false;
 
 // Finds the UTC instant for a given wall-clock hour in America/New_York by
@@ -61,8 +69,14 @@ function todayEtDate(from: Date): string {
   return `${y}-${mo}-${d}`;
 }
 
-// Next occurrence of SCHEDULED_HOUR_ET:00 in America/New_York, as a UTC Date.
-function nextScheduledRun(from: Date): Date {
+// The ET calendar day before `etDate` (YYYY-MM-DD).
+function previousEtDate(etDate: string): string {
+  const [y, mo, d] = etDate.split('-').map(Number);
+  return new Date(Date.UTC(y, mo - 1, d - 1)).toISOString().slice(0, 10);
+}
+
+// Next occurrence of `hourEt`:00 in America/New_York, as a UTC Date.
+function nextScheduledRun(from: Date, hourEt: number = SCHEDULED_HOUR_ET): Date {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York', hour12: false,
     year: 'numeric', month: '2-digit', day: '2-digit',
@@ -71,7 +85,7 @@ function nextScheduledRun(from: Date): Date {
   const mo = Number(parts.find(p => p.type === 'month')?.value);
   const d = Number(parts.find(p => p.type === 'day')?.value);
 
-  let candidate = etHourToUtc(y, mo, d, SCHEDULED_HOUR_ET);
+  let candidate = etHourToUtc(y, mo, d, hourEt);
   if (candidate.getTime() <= from.getTime()) {
     const tomorrow = new Date(candidate.getTime() + RUN_INTERVAL_MS);
     const tParts = new Intl.DateTimeFormat('en-US', {
@@ -82,7 +96,7 @@ function nextScheduledRun(from: Date): Date {
       Number(tParts.find(p => p.type === 'year')?.value),
       Number(tParts.find(p => p.type === 'month')?.value),
       Number(tParts.find(p => p.type === 'day')?.value),
-      SCHEDULED_HOUR_ET
+      hourEt
     );
   }
   return candidate;
@@ -201,6 +215,79 @@ async function runDailySync() {
   console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'run:complete', startedAt, finishedAt: new Date().toISOString(), runEtDate }));
 }
 
+// Accounts worth re-pulling in the afternoon: in use by a client AND with
+// spend in the cache over the last week. Idle accounts (migrated BMs, paused
+// clients) have nothing for Meta to finish counting, and every skipped
+// account saves rate-limit budget for the ones that matter.
+async function getRecentlySpendingAccountIds(): Promise<string[]> {
+  const inUse = await getAllAccountIds();
+  if (!inUse.length) return [];
+  const rows = await query<{ account_id: string }>(
+    `SELECT DISTINCT account_id FROM meta_daily_insights
+      WHERE level = 'campaign' AND spend > 0 AND account_id = ANY($1)
+        AND date >= (now() AT TIME ZONE 'America/New_York')::date - $2::int`,
+    [inUse, AFTERNOON_ACTIVE_LOOKBACK_DAYS]
+  );
+  const spending = new Set(rows.map(r => r.account_id));
+  return inUse.filter(id => spending.has(id)); // keep the daily run's order
+}
+
+async function readSchedulerDate(id: 'daily' | 'afternoon'): Promise<string | null> {
+  const [state] = await query<{ last_completed_et_date: string | null }>(
+    `SELECT last_completed_et_date FROM sync_scheduler_state WHERE id = $1`, [id]
+  );
+  return state?.last_completed_et_date ?? null;
+}
+
+async function runAfternoonRefresh() {
+  const todayEt = todayEtDate(new Date());
+  // Never overlap the morning run: it re-pulls the same days and would fight
+  // this pass for the same rate-limit budget. If the morning run hasn't
+  // finished today (late deploy, long backfill), it already pulls yesterday
+  // fresh when it does, so skipping is safe.
+  let dailyDone: string | null = null;
+  try { dailyDone = await readSchedulerDate('daily'); } catch (err) {
+    console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:stateReadError', error: err instanceof Error ? err.message : String(err) }));
+    return;
+  }
+  if (dailyDone !== todayEt) {
+    console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:skipped', reason: 'daily run not finished today', todayEt, dailyDone }));
+    return;
+  }
+
+  const day = previousEtDate(todayEt);
+  const startedAt = new Date().toISOString();
+  let accountIds: string[] = [];
+  try {
+    accountIds = await getRecentlySpendingAccountIds();
+  } catch (err) {
+    console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:accountListError', error: err instanceof Error ? err.message : String(err) }));
+    return;
+  }
+  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:start', day, count: accountIds.length, accountIds }));
+
+  for (const accountId of accountIds) {
+    try {
+      // Campaign level only — the same level the daily top-up writes and the
+      // dashboard KPIs read. A held lock ("Sync already in progress", e.g. an
+      // admin "Sync now") just skips that account; the next morning's 7-day
+      // top-up still re-pulls the day.
+      const result = await syncAccountRange(accountId, day, day, { insights: true });
+      console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:account:done', accountId, day, result }));
+    } catch (err) {
+      console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:account:threw', accountId, error: err instanceof Error ? err.message : String(err) }));
+    }
+    await new Promise(r => setTimeout(r, PAUSE_BETWEEN_ACCOUNTS_MS));
+  }
+
+  await query(
+    `INSERT INTO sync_scheduler_state (id, last_completed_et_date, last_run_started_at, updated_at) VALUES ('afternoon', $1, $2, now())
+     ON CONFLICT (id) DO UPDATE SET last_completed_et_date = $1, last_run_started_at = $2, updated_at = now()`,
+    [todayEt, startedAt]
+  ).catch(err => console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:stateWriteError', error: err instanceof Error ? err.message : String(err) })));
+  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:complete', day, startedAt, finishedAt: new Date().toISOString() }));
+}
+
 // setTimeout's delay param is a 32-bit signed int (~24.8 days max) — a wait
 // until tomorrow's 6am ET is always well under that, but this guards against
 // any future SCHEDULED_HOUR_ET/interval change that could exceed it, by
@@ -263,10 +350,43 @@ async function catchUpMissedRunIfNeeded(): Promise<void> {
   await runDailySync().catch(err => console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'catchup:fatal', error: err instanceof Error ? err.message : String(err) })));
 }
 
+function scheduleNextAfternoonRun() {
+  const target = nextScheduledRun(new Date(), AFTERNOON_HOUR_ET);
+  const delay = target.getTime() - Date.now();
+  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:scheduled', nextRunAt: target.toISOString(), delayMs: delay }));
+  if (delay > MAX_TIMEOUT_MS) {
+    setTimeout(scheduleNextAfternoonRun, MAX_TIMEOUT_MS);
+    return;
+  }
+  setTimeout(() => {
+    runAfternoonRefresh()
+      .catch(err => console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:fatal', error: err instanceof Error ? err.message : String(err) })))
+      .finally(scheduleNextAfternoonRun);
+  }, delay);
+}
+
+// Same restart problem as the daily run: a deploy after 3 PM ET would lose
+// that day's afternoon pass. Runs after the daily catch-up on boot, so a
+// late-day deploy does the morning run first and then this one.
+async function catchUpAfternoonIfNeeded(): Promise<void> {
+  const now = new Date();
+  const todayEt = todayEtDate(now);
+  const [y, mo, d] = todayEt.split('-').map(Number);
+  if (now.getTime() < etHourToUtc(y, mo, d, AFTERNOON_HOUR_ET).getTime()) return; // today's 3 PM slot hasn't arrived yet
+  let done: string | null = null;
+  try { done = await readSchedulerDate('afternoon'); } catch { return; }
+  if (done === todayEt) return;
+  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:catchup:triggered', todayEt, lastCompleted: done }));
+  await runAfternoonRefresh().catch(err => console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'afternoon:catchup:fatal', error: err instanceof Error ? err.message : String(err) })));
+}
+
 export function startDailySyncScheduler() {
   if (started) return; // instrumentation.ts's register() can fire more than once per process in some Next.js dev-mode reload scenarios
   started = true;
 
-  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'scheduler:armed', scheduledHourEt: SCHEDULED_HOUR_ET }));
-  catchUpMissedRunIfNeeded().finally(scheduleNextRun);
+  console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'scheduler:armed', scheduledHourEt: SCHEDULED_HOUR_ET, afternoonHourEt: AFTERNOON_HOUR_ET }));
+  catchUpMissedRunIfNeeded()
+    .then(catchUpAfternoonIfNeeded)
+    .catch(err => console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'catchup:chainError', error: err instanceof Error ? err.message : String(err) })))
+    .finally(() => { scheduleNextRun(); scheduleNextAfternoonRun(); });
 }
