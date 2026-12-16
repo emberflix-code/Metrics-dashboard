@@ -50,6 +50,23 @@ function Who({ email, role, actingEmail, clientName, onPick }: { email: string; 
   );
 }
 
+function Where({ ip, place, network, dataCenter }: { ip: string | null; place: string | null; network: string | null; dataCenter: boolean }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-xs text-slate-200">{place ?? (ip ? 'Locating…' : '—')}</div>
+      <div className="font-mono text-[11px] text-slate-500 truncate" title={network ?? undefined}>
+        {ip ?? ''}{network ? ` · ${network}` : ''}
+      </div>
+      {dataCenter && (
+        <span className="mt-0.5 inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300"
+          title="This IP belongs to a cloud / data-center network — usually a link preview (Slack, email) or a server, not a person at a desk.">
+          cloud server
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function ActivityClient({ viewerEmail }: { viewerEmail: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +142,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
                 <th className="px-4 py-2.5 font-semibold">On page</th>
                 <th className="px-4 py-2.5 font-semibold">On it for</th>
                 <th className="px-4 py-2.5 font-semibold">Online for</th>
-                <th className="px-4 py-2.5 font-semibold">IP</th>
+                <th className="px-4 py-2.5 font-semibold">Location (approx.) / IP</th>
                 <th className="px-4 py-2.5 font-semibold">Device</th>
               </tr>
             </thead>
@@ -144,7 +161,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
                   </td>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-300">{ago(r.pathSince, now)}</td>
                   <td className="px-4 py-2.5 font-mono text-xs text-slate-400">{ago(r.firstSeen, now)}</td>
-                  <td className="px-4 py-2.5 font-mono text-xs text-slate-400">{r.ip ?? '—'}</td>
+                  <td className="px-4 py-2.5 max-w-[260px]"><Where {...r} /></td>
                   <td className="px-4 py-2.5 text-xs text-slate-400">{r.device}</td>
                 </tr>
               ))}
@@ -164,7 +181,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
                 <th className="px-4 py-2.5 font-semibold">When</th>
                 <th className="px-4 py-2.5 font-semibold">Person</th>
                 <th className="px-4 py-2.5 font-semibold">Page</th>
-                <th className="px-4 py-2.5 font-semibold">IP</th>
+                <th className="px-4 py-2.5 font-semibold">Location (approx.) / IP</th>
                 <th className="px-4 py-2.5 font-semibold">Device</th>
               </tr>
             </thead>
@@ -178,7 +195,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
                     <div className="text-slate-200">{e.page}</div>
                     <div className="font-mono text-[11px] text-slate-600">{e.path}</div>
                   </td>
-                  <td className="px-4 py-2 font-mono text-xs text-slate-400">{e.ip ?? '—'}</td>
+                  <td className="px-4 py-2 max-w-[260px]"><Where {...e} /></td>
                   <td className="px-4 py-2 text-xs text-slate-400 whitespace-nowrap">{e.device}</td>
                 </tr>
               ))}

@@ -4,6 +4,7 @@
 // user_presence (latest page per person + device). See migration 047.
 import { query } from './db';
 import { pageLabel, deviceLabel } from './activityLabels';
+import { geoForIps, placeLabel, isDataCenter } from './ipGeo';
 
 const RETENTION_DAYS = 30;
 export const ONLINE_WINDOW_SECONDS = 75; // tabs ping every 30s while visible
@@ -55,11 +56,14 @@ export async function recordActivity(actor: ActivityActor, kind: 'view' | 'ping'
   }
 }
 
-export interface OnlineRow {
+/** Where an IP is (approximate) and who runs the network. */
+export interface IpPlace { place: string | null; network: string | null; dataCenter: boolean }
+
+export interface OnlineRow extends IpPlace {
   email: string; role: string; actingEmail: string | null; clientName: string | null;
   page: string; path: string; pathSince: string; firstSeen: string; lastSeen: string; ip: string | null; device: string;
 }
-export interface EventRow {
+export interface EventRow extends IpPlace {
   id: string; at: string; email: string; role: string; actingEmail: string | null; clientName: string | null;
   page: string; path: string; ip: string | null; device: string;
 }
@@ -83,15 +87,23 @@ export async function readActivity(email: string | null, limit = 300): Promise<{
   const names: Record<string, string> = {};
   for (const c of clients) names[c.id.toLowerCase()] = c.name;
   const nameOf = (id: string | null) => (id ? names[id.toLowerCase()] ?? null : null);
+  // Online people first, so their locations are looked up before older feed rows.
+  const geo = await geoForIps([...presence.map(p => p.ip), ...events.map(e => e.ip)]).catch(() => ({} as Awaited<ReturnType<typeof geoForIps>>));
+  const where = (ip: string | null): IpPlace => {
+    const g = ip ? geo[ip] : undefined;
+    return { place: placeLabel(g), network: g?.org || null, dataCenter: isDataCenter(g) };
+  };
   return {
     online: presence.map(p => ({
       email: p.email, role: p.role, actingEmail: p.acting_email, clientName: nameOf(p.client_id),
       page: pageLabel(p.path, nameOf(p.client_id), names), path: p.path,
       pathSince: p.path_since, firstSeen: p.first_seen, lastSeen: p.last_seen, ip: p.ip, device: deviceLabel(p.user_agent),
+      ...where(p.ip),
     })),
     events: events.map(e => ({
       id: String(e.id), at: e.at, email: e.email, role: e.role, actingEmail: e.acting_email, clientName: nameOf(e.client_id),
       page: pageLabel(e.path, nameOf(e.client_id), names), path: e.path, ip: e.ip, device: deviceLabel(e.user_agent),
+      ...where(e.ip),
     })),
     people: people.map(p => ({ email: p.email, role: p.role, views: Number(p.views), lastAt: p.last_at })),
   };

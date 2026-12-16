@@ -691,6 +691,16 @@ pool.query(`CREATE TABLE IF NOT EXISTS user_presence (
   first_seen     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   last_seen      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS user_presence_last_seen_idx ON user_presence (last_seen DESC)`)).catch(() => {});
+pool.query(`CREATE TABLE IF NOT EXISTS ip_geo (
+  ip            TEXT PRIMARY KEY,
+  ok            BOOLEAN NOT NULL DEFAULT false,
+  city          TEXT NOT NULL DEFAULT '',
+  region        TEXT NOT NULL DEFAULT '',
+  country       TEXT NOT NULL DEFAULT '',
+  org           TEXT NOT NULL DEFAULT '',
+  hostname      TEXT NOT NULL DEFAULT '',
+  looked_up_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(() => {});
 
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no

@@ -12,6 +12,7 @@ export default async function ActivityPage() {
         <p className="text-sm text-slate-400 mt-0.5 max-w-3xl">
           Who is signed in right now, which page they are on, and every page they open — clients, coaches and staff.
           Updates every 5 seconds. Kept for 30 days. Only logins that can manage Users &amp; Access see this page.
+          Locations come from the visitor&apos;s IP (internet provider records): usually right on the state, the city can be off.
         </p>
         <ActivityClient viewerEmail={staff.email} />
       </div>
