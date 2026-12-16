@@ -17,6 +17,7 @@ const ICONS = {
   coach: 'M3 10h18M3 14h18M10 3v18M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z',
   marketer: 'M11 3.06A9 9 0 1020.94 13H11V3.06zM20.49 9H15V3.51A9.03 9.03 0 0120.49 9z',
   plus: 'M12 4v16m8-8H4',
+  activity: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.46 12C3.73 7.94 7.52 5 12 5c4.48 0 8.27 2.94 9.54 7-1.27 4.06-5.06 7-9.54 7-4.48 0-8.27-2.94-9.54-7z',
   users: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
 } as const;
 
@@ -27,6 +28,7 @@ const MAIN: NavItem[] = [
   { href: '/admin/previews', label: 'Blurry previews', icon: 'previews', match: p => p.startsWith('/admin/previews'), perm: 'sync.run' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings', match: p => p.startsWith('/admin/settings'), perm: ['settings.tokens', 'users.manage'] },
   { href: '/admin/users', label: 'Users & Access', icon: 'users', match: p => p.startsWith('/admin/users'), perm: 'users.manage' },
+  { href: '/admin/activity', label: 'Activity', icon: 'activity', match: p => p.startsWith('/admin/activity'), perm: 'users.manage' },
 ];
 const OTHER: NavItem[] = [
   { href: '/coach', label: 'Coach board', icon: 'coach', match: () => false, perm: 'coach.view' },

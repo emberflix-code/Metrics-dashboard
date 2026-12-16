@@ -661,6 +661,37 @@ pool.query(`CREATE TABLE IF NOT EXISTS preview_repair_log (
   at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS preview_repair_log_asset_idx ON preview_repair_log (account_id, asset_key, at DESC)`)).catch(() => {});
 
+// Admin "Activity" page: page views + live presence per signed-in person (migration 047, lib/activity.ts).
+pool.query(`CREATE TABLE IF NOT EXISTS user_activity (
+  id            BIGSERIAL PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  email         TEXT NOT NULL,
+  role          TEXT NOT NULL,
+  client_id     TEXT,
+  acting_email  TEXT,
+  path          TEXT NOT NULL,
+  ip            TEXT,
+  user_agent    TEXT,
+  at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).then(() => Promise.all([
+  pool.query(`CREATE INDEX IF NOT EXISTS user_activity_at_idx ON user_activity (at DESC)`),
+  pool.query(`CREATE INDEX IF NOT EXISTS user_activity_email_idx ON user_activity (email, at DESC)`),
+])).catch(() => {});
+pool.query(`CREATE TABLE IF NOT EXISTS user_presence (
+  presence_key   TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  email          TEXT NOT NULL,
+  role           TEXT NOT NULL,
+  client_id      TEXT,
+  acting_email   TEXT,
+  path           TEXT NOT NULL,
+  path_since     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ip             TEXT,
+  user_agent     TEXT,
+  first_seen     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS user_presence_last_seen_idx ON user_presence (last_seen DESC)`)).catch(() => {});
+
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no
 // street address. The marketer location layer (map pins, scorecard rows)

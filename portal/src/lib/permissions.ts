@@ -70,6 +70,7 @@ export const ADMIN_PAGES: { href: string; perm: Permission | Permission[] }[] = 
   { href: '/admin/previews', perm: 'sync.run' },
   { href: '/admin/settings', perm: ['settings.tokens', 'users.manage'] },
   { href: '/admin/users', perm: 'users.manage' },
+  { href: '/admin/activity', perm: 'users.manage' },
 ];
 
 export function hasAny(perms: readonly string[], need: Permission | Permission[]): boolean {
