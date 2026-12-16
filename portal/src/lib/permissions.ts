@@ -67,6 +67,7 @@ export const ADMIN_PAGES: { href: string; perm: Permission | Permission[] }[] = 
   { href: '/admin', perm: 'clients.view' },
   { href: '/admin/overview', perm: 'overview.view' },
   { href: '/admin/monitoring', perm: 'monitoring.view' },
+  { href: '/admin/previews', perm: 'sync.run' },
   { href: '/admin/settings', perm: ['settings.tokens', 'users.manage'] },
   { href: '/admin/users', perm: 'users.manage' },
 ];

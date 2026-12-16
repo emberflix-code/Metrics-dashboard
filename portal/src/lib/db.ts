@@ -648,6 +648,19 @@ pool.query(`CREATE TABLE IF NOT EXISTS access_audit (
   at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS access_audit_at_idx ON access_audit (at DESC)`)).catch(() => {});
 
+// Admin "Blurry previews" page: one row per repair attempt (migration 046, lib/previewRepair.ts).
+pool.query(`CREATE TABLE IF NOT EXISTS preview_repair_log (
+  id            BIGSERIAL PRIMARY KEY,
+  account_id    TEXT NOT NULL,
+  asset_key     TEXT NOT NULL,
+  result        TEXT NOT NULL,
+  width_before  INT,
+  width_after   INT,
+  actor_email   TEXT NOT NULL DEFAULT '',
+  detail        TEXT NOT NULL DEFAULT '',
+  at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS preview_repair_log_asset_idx ON preview_repair_log (account_id, asset_key, at DESC)`)).catch(() => {});
+
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no
 // street address. The marketer location layer (map pins, scorecard rows)

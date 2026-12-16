@@ -80,6 +80,9 @@ const THUMBNAIL_BYTES_STALE_DAYS = 30;
 // time to an account's nightly sync.
 const ACTIVE_PREVIEW_PASS_LIMIT = 200;
 const ACTIVE_PREVIEW_PASS_BUDGET_MS = 60_000;
+// Late pass for preview rows the backfill didn't reach (see
+// storeBackfillLeftovers). Adds at most this much per account per sync.
+const THUMBNAIL_BYTES_LATE_BUDGET_MS = 90_000;
 // Meta's own link-preview/creative thumbnail URLs (link_data.picture, a
 // video's poster `picture` field) are frequently tiny — 64x64 for images,
 // 160-360px for video posters — because they're built for Ads Manager's
@@ -2427,15 +2430,35 @@ async function syncCreatives(
     return { attempted, stored };
   };
 
+  // Rows the backfill below doesn't reach get a second, late pass at the end
+  // of syncCreatives (storeBackfillLeftovers), once the breakdown is done.
+  let thumbnailBytesLeftovers: typeof thumbnailBytesCandidates = [];
   if (thumbnailBytesCandidates.length > 0) {
     const thumbnailBytesStart = Date.now();
     const thumbnailBytesDeadline = Math.min(thumbnailBytesStart + THUMBNAIL_BYTES_BACKFILL_BUDGET_MS, reservedDeadline());
     const { attempted, stored } = await storeThumbnailBytes(thumbnailBytesCandidates, thumbnailBytesDeadline);
+    thumbnailBytesLeftovers = thumbnailBytesCandidates.slice(attempted);
     // msAvailable <= 0 means the earlier steps already used up this step's
     // share of the budget (found 2026-12-04: Canada AF / Omega / Alloy BM2
-    // logged count 500 every night yet stored nothing for 10-15 days).
+    // logged count 500 every night yet stored nothing for 10-15 days;
+    // confirmed again 2026-12-16 on Omega: msAvailable -6770, attempted 0).
     console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:thumbnailBytesBackfill:done', msAvailable: thumbnailBytesDeadline - thumbnailBytesStart, attempted, stored }));
   }
+
+  // Late pass for whatever the backfill above didn't reach. It runs after the
+  // breakdown step, so it can't take time from it, and has its own budget
+  // instead of reservedDeadline() — which on the big accounts has already
+  // passed before the backfill starts, so their previews were never stored
+  // or upgraded (blurry 64px placeholders stayed for weeks).
+  const storeBackfillLeftovers = async () => {
+    if (thumbnailBytesLeftovers.length === 0) return;
+    try {
+      const { attempted, stored } = await storeThumbnailBytes(thumbnailBytesLeftovers, Date.now() + THUMBNAIL_BYTES_LATE_BUDGET_MS);
+      console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:thumbnailBytesBackfill:late:done', candidates: thumbnailBytesLeftovers.length, attempted, stored }));
+    } catch (err) {
+      console.error('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:thumbnailBytesBackfill:late:error', error: err instanceof Error ? err.message : String(err) }));
+    }
+  };
 
   // Running-ads preview pass, run LAST in syncCreatives (after the breakdown
   // step has just refreshed every running creative's preview link). Own small
@@ -2703,6 +2726,7 @@ async function syncCreatives(
     await runBreakdownRange({ since: explicitRange.since, until: explicitRange.until, kind: 'topup' }, syncCreativesStart + budgetMs);
     console.log('[SYNC-DIAG]', JSON.stringify({ accountId, step: 'syncCreatives:breakdown:done' }));
     await storeActivePreviews();
+    await storeBackfillLeftovers();
     return;
   }
 
@@ -2757,6 +2781,7 @@ async function syncCreatives(
   }
 
   await storeActivePreviews();
+  await storeBackfillLeftovers();
 }
 
 // ── Marketer module sync steps ──────────────────────────────────────────
