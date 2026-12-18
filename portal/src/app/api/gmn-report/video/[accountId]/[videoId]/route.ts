@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getClientDbScope, staffSeesAllAccounts } from '@/lib/meta';
+import { getClientDbScope } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { assetVisibleToClient } from '@/lib/assetScope';
@@ -15,18 +15,15 @@ import { assetVisibleToClient } from '@/lib/assetScope';
 // frame with an "open in Ads Manager" link.
 //
 // Same scoping as /api/meta/db/asset-thumbnail: a client may only ask for a
-// video used in its own campaigns (accounts are shared between clients);
-// admin/marketer sessions may ask for any; coaches get nothing here.
+// video used in its own campaigns (accounts are shared between clients).
+// Staff logins get nothing: only the client dashboard plays these, and staff
+// open it as the client. (This calls Meta live, so no agency-wide staff path.)
 const GRAPH = 'https://graph.facebook.com/v22.0';
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
 async function allowedScope(): Promise<{ accountIds: string[]; campaignFilter: string | null }> {
   const session = await getServerSession(authOptions);
   if (!session) throw new Error('Unauthorized');
-  if (await staffSeesAllAccounts(session.user.id)) {
-    const rows = await query<{ account_ids: string[] | null }>(`SELECT account_ids FROM agency_bm_connections`);
-    return { accountIds: Array.from(new Set(rows.flatMap(r => r.account_ids || []))), campaignFilter: null };
-  }
   return getClientDbScope();
 }
 

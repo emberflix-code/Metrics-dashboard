@@ -79,12 +79,16 @@ export async function getClientConnection(): Promise<ClientConnection> {
     [session.user.id]
   );
 
-  let scopedAccounts: AgencyAccount[];
+  // No client row (a staff login) = no accounts. Only the client dashboard
+  // calls these routes, and staff open it as the client ("View dashboard"),
+  // so a staff session asking here is not the app (Dec 2026: an automated
+  // tool in a staff browser pulled live data for every account this way).
+  let scopedAccounts: AgencyAccount[] = [];
   if (client) {
     const allowed = new Set(client.ad_account_ids || []);
     scopedAccounts = allAccounts.filter(a => allowed.has(a.id));
   } else {
-    scopedAccounts = (await staffSeesAllAccounts(session.user.id)) ? allAccounts : [];
+    await noteStaffDataAttempt(session.user.id, 'live');
   }
 
   const tokenForAccount = (accountId: string): string => {
@@ -148,13 +152,11 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
   );
 
   // Empty ad_account_ids = no accounts (default-deny, same as
-  // getClientConnection). Only admin/marketer sessions with no client row
-  // (the /marketer asset library) get every agency account.
-  let accountIds = client?.ad_account_ids ?? [];
-  if (!client && (await staffSeesAllAccounts(session.user.id))) {
-    const rows = await query<{ account_ids: string[] }>(`SELECT account_ids FROM agency_bm_connections`);
-    accountIds = Array.from(new Set(rows.flatMap(r => r.account_ids || [])));
-  }
+  // getClientConnection). Staff logins (no client row) get none either: no
+  // staff page reads these routes; the coach board and /marketer only load
+  // thumbnails, which /api/meta/db/asset-thumbnail scopes on its own.
+  const accountIds = client?.ad_account_ids ?? [];
+  if (!client) await noteStaffDataAttempt(session.user.id, 'cached');
 
   return {
     accountIds,
@@ -172,6 +174,25 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
 export async function staffSeesAllAccounts(userId: string | undefined): Promise<boolean> {
   const staff = await loadStaff(userId);
   return can(staff, ['clients.view', 'marketer.view']);
+}
+
+/**
+ * A staff login asked a client-only Meta data route. The app never does that,
+ * so log it (at most once a minute per login) for the logs and the Activity page.
+ */
+async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | 'cached'): Promise<void> {
+  if (!userId) return;
+  const staff = await loadStaff(userId).catch(() => null);
+  if (!staff) return;
+  console.warn('[SECURITY] staff login called a client-only Meta data route (refused)', JSON.stringify({ user: staff.email, kind }));
+  // Throttle in SQL, not memory: each route bundle has its own module copy.
+  await query(
+    `INSERT INTO access_audit (actor_id, actor_email, target_id, target_email, action, detail)
+     SELECT $1, $2, NULL, '', 'meta_data_refused', $3::jsonb
+     WHERE NOT EXISTS (SELECT 1 FROM access_audit WHERE actor_id = $1 AND action = 'meta_data_refused'
+                       AND detail->>'kind' = $4 AND at > NOW() - INTERVAL '1 minute')`,
+    [staff.id, staff.email, JSON.stringify({ kind }), kind]
+  ).catch(err => console.error('[access_audit] insert failed', err));
 }
 
 /**

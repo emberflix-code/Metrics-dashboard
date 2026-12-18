@@ -175,6 +175,7 @@ function describe(a: AuditRow): string {
     case 'delete': return `deleted the ${String(d.role || '')} login`;
     case 'rename': return `renamed the coach to "${String((a.detail as { coachName?: string }).coachName || '')}"`;
     case 'login_link_rotated': return 'generated a new auto-login link';
+    case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
     default: return a.action;
   }
 }
