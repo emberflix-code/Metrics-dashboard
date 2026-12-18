@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions } from '@/lib/meta';
+import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions, metaErrorResponse } from '@/lib/meta';
 import { isIsoDate, clampToMetaLookback, mapWithConcurrency } from '@/lib/dateGuard';
 
 // One row per ad's insights (raw from Meta).
@@ -727,7 +727,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ data: rows });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

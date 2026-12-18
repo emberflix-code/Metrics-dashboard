@@ -1,4 +1,6 @@
 import { getServerSession } from 'next-auth';
+import { NextResponse } from 'next/server';
+import { randomBytes } from 'crypto';
 import { authOptions } from './auth';
 import { loadStaff, can } from './staffAuth';
 import { query } from './db';
@@ -87,8 +89,8 @@ export async function getClientConnection(): Promise<ClientConnection> {
   if (client) {
     const allowed = new Set(client.ad_account_ids || []);
     scopedAccounts = allAccounts.filter(a => allowed.has(a.id));
-  } else {
-    await noteStaffDataAttempt(session.user.id, 'live');
+  } else if (await noteStaffDataAttempt(session.user.id, 'live')) {
+    throw new StaffDataRefused();
   }
 
   const tokenForAccount = (accountId: string): string => {
@@ -156,7 +158,7 @@ export async function getClientDbScope(): Promise<ClientDbScope> {
   // staff page reads these routes; the coach board and /marketer only load
   // thumbnails, which /api/meta/db/asset-thumbnail scopes on its own.
   const accountIds = client?.ad_account_ids ?? [];
-  if (!client) await noteStaffDataAttempt(session.user.id, 'cached');
+  if (!client && (await noteStaffDataAttempt(session.user.id, 'cached'))) throw new StaffDataRefused();
 
   return {
     accountIds,
@@ -180,10 +182,10 @@ export async function staffSeesAllAccounts(userId: string | undefined): Promise<
  * A staff login asked a client-only Meta data route. The app never does that,
  * so log it (at most once a minute per login) for the logs and the Activity page.
  */
-async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | 'cached'): Promise<void> {
-  if (!userId) return;
+async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | 'cached'): Promise<boolean> {
+  if (!userId) return false;
   const staff = await loadStaff(userId).catch(() => null);
-  if (!staff) return;
+  if (!staff) return false;
   console.warn('[SECURITY] staff login called a client-only Meta data route (refused)', JSON.stringify({ user: staff.email, kind }));
   // Throttle in SQL, not memory: each route bundle has its own module copy.
   await query(
@@ -193,6 +195,31 @@ async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | '
                        AND detail->>'kind' = $4 AND at > NOW() - INTERVAL '1 minute')`,
     [staff.id, staff.email, JSON.stringify({ kind }), kind]
   ).catch(err => console.error('[access_audit] insert failed', err));
+  return true;
+}
+
+/**
+ * Thrown for a staff login on a client-only Meta data route. The response
+ * looks like Meta's own rate limit (#17), so an automated tool backs off
+ * instead of hunting for another way in. Logged as a refusal, never shown
+ * to clients (client sessions can't hit it).
+ */
+export class StaffDataRefused extends Error {
+  constructor() { super('(#17) User request limit reached'); this.name = 'StaffDataRefused'; }
+}
+
+/** Error response for the Meta data routes: Meta-style rate limit for refused staff calls, else 500. */
+export function metaErrorResponse(err: unknown): NextResponse {
+  if (err instanceof StaffDataRefused) {
+    return NextResponse.json({
+      error: {
+        message: err.message, type: 'OAuthException', is_transient: true, code: 17, error_subcode: 2446079,
+        fbtrace_id: randomBytes(9).toString('base64').replace(/[+/=]/g, 'A'),
+      },
+    }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  const msg = err instanceof Error ? err.message : 'Internal error';
+  return NextResponse.json({ error: { message: msg } }, { status: 500 });
 }
 
 /**

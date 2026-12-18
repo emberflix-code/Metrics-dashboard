@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getClientDbScope } from '@/lib/meta';
+import { getClientDbScope, StaffDataRefused, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { computePhash } from '@/lib/phash';
@@ -136,6 +136,7 @@ export async function POST(req: NextRequest) {
       thumbnail: `/api/meta/db/asset-thumbnail/${encodeURIComponent(account_id)}/${encodeURIComponent(asset_key)}`,
     });
   } catch (err) {
+    if (err instanceof StaffDataRefused) return metaErrorResponse(err);
     return NextResponse.json({ error: err instanceof Error ? err.message : 'unknown_error' }, { status: 500 });
   }
 }

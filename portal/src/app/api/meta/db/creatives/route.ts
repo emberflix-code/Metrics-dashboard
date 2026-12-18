@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientDbScope, matchesCampaignFilter } from '@/lib/meta';
+import { getClientDbScope, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { clusterByPerceptualHashCached, hasFreshClusterCache, resolveClusteredThemeAndUgc, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
@@ -285,7 +285,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ data });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

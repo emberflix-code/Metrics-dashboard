@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getClientDbScope, matchesCampaignFilter } from '@/lib/meta';
+import { getClientDbScope, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 import { isSaneDateRange } from '@/lib/dateGuard';
 import { query } from '@/lib/db';
 import { fetchMetaKpiSheetRows } from '@/lib/metaKpiSheet';
@@ -329,7 +329,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ byTheme: themeOut, byUgc: ugcOut, byType: typeOut }, NO_STORE);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
-import { getClientDbScope } from '@/lib/meta';
+import { getClientDbScope, StaffDataRefused, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { assetVisibleToClient } from '@/lib/assetScope';
@@ -80,6 +80,7 @@ export async function GET(
     if (!source) return new NextResponse(null, { status: 404, headers: NO_STORE });
     return NextResponse.redirect(source, { status: 302, headers: NO_STORE });
   } catch (e) {
+    if (e instanceof StaffDataRefused) return metaErrorResponse(e);
     const unauthorized = e instanceof Error && e.message === 'Unauthorized';
     return new NextResponse(null, { status: unauthorized ? 401 : 500, headers: NO_STORE });
   }

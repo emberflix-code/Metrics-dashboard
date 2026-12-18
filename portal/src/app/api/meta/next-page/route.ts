@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter } from '@/lib/meta';
+import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 
 // Follows a Meta paging.next URL on the client's behalf (the browser never
 // holds a Meta token). The URL comes from the browser, so it is untrusted:
@@ -79,7 +79,6 @@ export async function GET(req: NextRequest) {
     }
     return NextResponse.json(sanitizePaging(json), { status: res.status });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

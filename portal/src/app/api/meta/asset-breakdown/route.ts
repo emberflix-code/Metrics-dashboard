@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions } from '@/lib/meta';
+import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions, metaErrorResponse } from '@/lib/meta';
 import { isIsoDate, clampToMetaLookback } from '@/lib/dateGuard';
 import { getOrComputePhashes, clusterByPerceptualHashCached, hasFreshClusterCache, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
@@ -734,7 +734,6 @@ export async function GET(req: NextRequest) {
     if (!breakdownError) _cache.set(cacheKey, { expires: Date.now() + CACHE_TTL_MS, payload });
     return NextResponse.json(payload);
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

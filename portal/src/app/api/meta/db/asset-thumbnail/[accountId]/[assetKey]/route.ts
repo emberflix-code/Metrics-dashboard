@@ -31,9 +31,12 @@ async function allowedScope(): Promise<{ accountIds: string[]; campaignFilter: s
     const rows = await query<{ account_ids: string[] | null }>(`SELECT account_ids FROM agency_bm_connections`);
     return { accountIds: Array.from(new Set(rows.flatMap(r => r.account_ids || []))), campaignFilter: null };
   }
-  // Coach (not impersonating): the ad accounts of their own clients only.
-  if (session.user.role === 'coach') {
-    const ctx = await getCoachSession();
+  // Coach board (not impersonating): a coach gets the ad accounts of their own
+  // clients only; any other staff login with the Coach board permission gets
+  // every client's (same as the board it is looking at).
+  const coachCtx = session.user.role === 'client' ? null : await getCoachSession();
+  if (session.user.role === 'coach' || coachCtx) {
+    const ctx = coachCtx;
     if (!ctx) throw new Error('Unauthorized');
     const clients = await loadCoachClients(ctx);
     return { accountIds: Array.from(new Set(clients.flatMap(c => c.adAccountIds.map(a => a.replace(/^act_/i, ''))))), campaignFilter: null };

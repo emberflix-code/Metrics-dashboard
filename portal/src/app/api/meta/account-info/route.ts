@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection } from '@/lib/meta';
+import { getClientConnection, metaErrorResponse } from '@/lib/meta';
 
 // Lightweight metadata about the ad account (currency, timezone). The dashboard
 // uses timezone_name to make "today / yesterday" line up with the ad account's
@@ -38,7 +38,6 @@ export async function GET(req: NextRequest) {
       name: json.name || null,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientDbScope, matchesCampaignFilter } from '@/lib/meta';
+import { getClientDbScope, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
 
 // DB-backed mirror of /api/meta/adsets — see db/campaigns/route.ts for the
@@ -24,7 +24,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ data, paging: null });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Internal error';
-    return NextResponse.json({ error: { message: msg } }, { status: 500 });
+    return metaErrorResponse(err);
   }
 }
