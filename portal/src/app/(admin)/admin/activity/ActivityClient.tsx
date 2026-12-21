@@ -1,11 +1,141 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { OnlineRow, EventRow, PersonRow } from '@/lib/activity';
+import type { OnlineRow, EventRow, PersonRow, FlagEventRow } from '@/lib/activity';
 
 const REFRESH_MS = 5_000;
 
-interface Data { online: OnlineRow[]; events: EventRow[]; people: PersonRow[] }
+interface Data { online: (OnlineRow & { flagged10m: number })[]; events: EventRow[]; people: PersonRow[]; flags: FlagEventRow[] }
+
+const REASON: Record<string, { title: string; help: string }> = {
+  staff_client_only: {
+    title: 'Pulled client Meta data directly',
+    help: 'Called a Meta data address only the client dashboard uses. No staff page does this. It was refused with a fake Meta rate-limit and got no data.',
+  },
+  unknown_address: {
+    title: 'Guessed an address that doesn’t exist',
+    help: 'Called an /api address the app doesn’t have. The app never does this, so something was guessing.',
+  },
+  permission_denied: {
+    title: 'Tried an action this login isn’t allowed',
+    help: 'Called an admin action outside this login’s permissions. The admin pages hide these, so a person clicking can’t reach them.',
+  },
+};
+
+const AI_HELP = 'The app’s own pages never send these requests, so they came from something else running in this person’s browser — an AI assistant, a browser extension or a script — not from clicking around.';
+
+interface Burst { key: string; email: string; role: string; start: string; end: string; rows: FlagEventRow[] }
+
+/** Same person, gaps of 30s or less = one burst. Newest burst first; rows oldest→newest inside. */
+function toBursts(flags: FlagEventRow[]): Burst[] {
+  const byPerson = new Map<string, FlagEventRow[]>();
+  for (const f of flags) { const a = byPerson.get(f.email) ?? []; a.push(f); byPerson.set(f.email, a); }
+  const out: Burst[] = [];
+  for (const [email, list] of Array.from(byPerson)) {
+    const sorted = [...list].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    let cur: Burst | null = null;
+    for (const f of sorted) {
+      const t = new Date(f.at).getTime();
+      if (!cur || t - new Date(cur.end).getTime() > 30_000) {
+        cur = { key: `${email}|${f.id}`, email, role: f.role, start: f.at, end: f.at, rows: [] };
+        out.push(cur);
+      }
+      cur.rows.push(f);
+      cur.end = f.at;
+    }
+  }
+  return out.sort((a, b) => new Date(b.end).getTime() - new Date(a.end).getTime());
+}
+
+function span(a: string, b: string): string {
+  const s = Math.round((new Date(b).getTime() - new Date(a).getTime()) / 1000);
+  if (s < 1) return 'under a second';
+  if (s < 60) return `${s}s`;
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+function AiTag() {
+  return (
+    <span title={AI_HELP} className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30 whitespace-nowrap">
+      🤖 looks like AI / automated
+    </span>
+  );
+}
+
+function FlagsSection({ flags, onPick }: { flags: FlagEventRow[]; onPick: (e: string) => void }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const bursts = toBursts(flags);
+  if (bursts.length === 0) return null;
+  return (
+    <section>
+      <h2 className="text-sm font-semibold text-red-300 mb-1 flex items-center gap-2">
+        Requests the app didn’t make <AiTag />
+        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-red-500/15 text-red-300">{flags.length}</span>
+      </h2>
+      <p className="text-xs text-slate-400 mb-2 max-w-3xl">{AI_HELP} Every request is listed, retries included, with exactly what the browser was shown. Last 30 days.</p>
+      <div className="space-y-2">
+        {bursts.map(b => {
+          const first = b.rows[0];
+          const isOpen = open[b.key] ?? false;
+          const paths = new Map<string, number>();
+          for (const r of b.rows) paths.set(`${r.method} ${r.path}`, (paths.get(`${r.method} ${r.path}`) ?? 0) + 1);
+          const shown = new Map<string, number>();
+          for (const r of b.rows) shown.set(`${r.shownStatus} · ${r.shownMessage}`, (shown.get(`${r.shownStatus} · ${r.shownMessage}`) ?? 0) + 1);
+          const reasons = Array.from(new Set(b.rows.map(r => r.reason)));
+          return (
+            <div key={b.key} className="bg-red-950/30 border border-red-500/25 rounded-xl">
+              <button type="button" onClick={() => setOpen(o => ({ ...o, [b.key]: !isOpen }))} className="w-full text-left px-4 py-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-mono text-xs text-slate-300" title={new Date(b.start).toLocaleString()}>{when(b.start)}</span>
+                  <span role="link" tabIndex={0} onClick={e => { e.stopPropagation(); onPick(b.email); }} onKeyDown={e => { if (e.key === 'Enter') { e.stopPropagation(); onPick(b.email); } }}
+                    className="text-white hover:text-blue-300 font-medium cursor-pointer" title="Show only this person">{b.email}</span>
+                  <AiTag />
+                  <span className="text-sm text-red-200 font-semibold">{b.rows.length} request{b.rows.length === 1 ? '' : 's'} in {span(b.start, b.end)}</span>
+                  <span className="ml-auto text-xs text-blue-300">{isOpen ? 'Hide requests ▲' : 'Show every request ▼'}</span>
+                </div>
+                <div className="mt-1.5 grid gap-1 text-xs text-slate-300 md:grid-cols-2">
+                  <div><span className="text-slate-500">What it did: </span>{reasons.map(r => REASON[r]?.title ?? r).join('; ')}</div>
+                  <div><span className="text-slate-500">Page open at the time: </span>{first.onPageLabel ?? 'none (no app page open)'}</div>
+                  <div><span className="text-slate-500">Addresses: </span>{Array.from(paths).map(([p, n]) => `${p}${n > 1 ? ` ×${n}` : ''}`).join(', ')}</div>
+                  <div><span className="text-slate-500">What it was shown: </span>{Array.from(shown).map(([m, n]) => `${m}${n > 1 ? ` ×${n}` : ''}`).join(', ')}</div>
+                  <div><span className="text-slate-500">From: </span>{first.place ?? '—'} · <span className="font-mono">{first.ip ?? ''}</span>{first.dataCenter ? ' · cloud server' : ''}</div>
+                  <div><span className="text-slate-500">Device: </span>{first.device}</div>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">{reasons.map(r => REASON[r]?.help).filter(Boolean).join(' ')}</div>
+              </button>
+              {isOpen && (
+                <div className="border-t border-red-500/20 overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left uppercase tracking-wider text-slate-500">
+                        <th className="px-4 py-1.5 font-semibold">#</th>
+                        <th className="px-4 py-1.5 font-semibold">Time</th>
+                        <th className="px-4 py-1.5 font-semibold">Address called</th>
+                        <th className="px-4 py-1.5 font-semibold">Ad account asked for</th>
+                        <th className="px-4 py-1.5 font-semibold">Shown to the browser</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {b.rows.map((r, i) => (
+                        <tr key={r.id} className="border-t border-red-500/10">
+                          <td className="px-4 py-1 text-slate-500">{i + 1}</td>
+                          <td className="px-4 py-1 font-mono text-slate-300 whitespace-nowrap">{new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</td>
+                          <td className="px-4 py-1 font-mono text-slate-200">{r.method} {r.path}</td>
+                          <td className="px-4 py-1 font-mono text-slate-400">{r.accountId ?? '—'}</td>
+                          <td className="px-4 py-1 font-mono text-red-200">{r.shownStatus} · {r.shownMessage}{r.source !== 'live' ? <span className="ml-2 text-slate-500 font-sans">(from request logs)</span> : null}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function ago(iso: string, now: number): string {
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
@@ -105,6 +235,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
   const online = (data?.online ?? []).filter(r => !(hideMe && !person && mine(r)) && (!person || (r.actingEmail ?? r.email) === person));
   const events = (data?.events ?? []).filter(r => !(hideMe && !person && mine(r)));
   const people = data?.people ?? [];
+  const flags = (data?.flags ?? []).filter(f => !(hideMe && !person && f.email === viewerEmail));
 
   return (
     <div className="mt-5 space-y-6">
@@ -130,6 +261,8 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
         {error && <span className="text-sm text-red-400">{error}</span>}
       </div>
 
+      <FlagsSection flags={flags} onPick={setPerson} />
+
       <section>
         <h2 className="text-sm font-semibold text-white mb-2">
           Online now <span className="ml-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">{online.length}</span>
@@ -151,7 +284,12 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
               {data && online.length === 0 && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Nobody is online right now.</td></tr>}
               {online.map(r => (
                 <tr key={`${r.email}|${r.actingEmail}|${r.ip}`} className="border-b border-slate-800/50">
-                  <td className="px-4 py-2.5 max-w-[260px]"><Who {...r} onPick={setPerson} /></td>
+                  <td className="px-4 py-2.5 max-w-[260px]">
+                    <Who {...r} onPick={setPerson} />
+                    {r.flagged10m > 0 && (
+                      <div className="mt-1 flex items-center gap-1.5"><AiTag /><span className="text-[11px] text-red-300">{r.flagged10m} request{r.flagged10m === 1 ? '' : 's'} in the last 10 min</span></div>
+                    )}
+                  </td>
                   <td className="px-4 py-2.5">
                     <div className="flex items-center gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse shrink-0" />

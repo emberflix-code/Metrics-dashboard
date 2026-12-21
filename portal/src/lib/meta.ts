@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { authOptions } from './auth';
 import { loadStaff, can } from './staffAuth';
+import { recordApiFlag } from './apiFlags';
 import { query } from './db';
 import { decrypt } from './crypto';
 
@@ -187,6 +188,8 @@ async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | '
   const staff = await loadStaff(userId).catch(() => null);
   if (!staff) return false;
   console.warn('[SECURITY] staff login called a client-only Meta data route (refused)', JSON.stringify({ user: staff.email, kind }));
+  // Every call (retries included) + what it was shown, for the Activity page.
+  await recordApiFlag(staff, 'staff_client_only', { status: 400, message: STAFF_REFUSED_MESSAGE });
   // Throttle in SQL, not memory: each route bundle has its own module copy.
   await query(
     `INSERT INTO access_audit (actor_id, actor_email, target_id, target_email, action, detail)
@@ -204,8 +207,9 @@ async function noteStaffDataAttempt(userId: string | undefined, kind: 'live' | '
  * instead of hunting for another way in. Logged as a refusal, never shown
  * to clients (client sessions can't hit it).
  */
+const STAFF_REFUSED_MESSAGE = '(#17) User request limit reached';
 export class StaffDataRefused extends Error {
-  constructor() { super('(#17) User request limit reached'); this.name = 'StaffDataRefused'; }
+  constructor() { super(STAFF_REFUSED_MESSAGE); this.name = 'StaffDataRefused'; }
 }
 
 /** Error response for the Meta data routes: Meta-style rate limit for refused staff calls, else 500. */

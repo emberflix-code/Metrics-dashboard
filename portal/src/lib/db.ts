@@ -701,6 +701,27 @@ pool.query(`CREATE TABLE IF NOT EXISTS ip_geo (
   hostname      TEXT NOT NULL DEFAULT '',
   looked_up_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).catch(() => {});
+// Requests the app never makes, one row each (lib/apiFlags.ts, migration 049).
+pool.query(`CREATE TABLE IF NOT EXISTS api_flags (
+  id          BIGSERIAL PRIMARY KEY,
+  at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  user_id     TEXT NOT NULL,
+  email       TEXT NOT NULL,
+  role        TEXT NOT NULL DEFAULT '',
+  method      TEXT NOT NULL DEFAULT 'GET',
+  path        TEXT NOT NULL,
+  account_id  TEXT,
+  reason      TEXT NOT NULL,
+  shown_status INT NOT NULL,
+  shown_message TEXT NOT NULL DEFAULT '',
+  on_page     TEXT,
+  ip          TEXT,
+  user_agent  TEXT,
+  source      TEXT NOT NULL DEFAULT 'live'
+)`).then(() => Promise.all([
+  pool.query(`CREATE INDEX IF NOT EXISTS api_flags_at_idx ON api_flags (at DESC)`),
+  pool.query(`CREATE INDEX IF NOT EXISTS api_flags_email_idx ON api_flags (email, at DESC)`),
+])).catch(() => {});
 
 // Rollup clients (Alloy Ops, AF Regional Omega, Omega - *, Anytime Fitness
 // Corporate) share ad accounts with the per-location clients and have no

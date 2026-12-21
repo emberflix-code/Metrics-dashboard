@@ -84,7 +84,17 @@ function csrfReject(req: NextRequest): NextResponse | null {
 
 export default function middleware(req: NextRequest, event: NextFetchEvent) {
   if (req.nextUrl.pathname.startsWith('/api/')) {
-    return csrfReject(req) ?? NextResponse.next();
+    const blocked = csrfReject(req);
+    if (blocked) return blocked;
+    // Tell route code which address was called (route handlers can't see the
+    // URL from lib code), for the Activity page's "looks automated" log
+    // (lib/apiFlags.ts). Always overwritten, so a client can't forge them.
+    const h = new Headers(req.headers);
+    h.set('x-app-path', req.nextUrl.pathname.slice(0, 300));
+    h.set('x-app-method', req.method);
+    const acct = (req.nextUrl.searchParams.get('account_id') || '').replace(/^act_/i, '');
+    if (/^\d{1,20}$/.test(acct)) h.set('x-app-account', acct); else h.delete('x-app-account');
+    return NextResponse.next({ request: { headers: h } });
   }
   return authMiddleware(req as NextRequestWithAuth, event);
 }

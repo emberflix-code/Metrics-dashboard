@@ -8,6 +8,7 @@ import { redirect } from 'next/navigation';
 import { NextResponse } from 'next/server';
 import { authOptions } from './auth';
 import { query } from './db';
+import { recordApiFlag } from './apiFlags';
 import { effectivePermissions, hasAny, homeFor, STAFF_ROLES, type Permission, type StaffRole } from './permissions';
 
 export interface Staff {
@@ -67,7 +68,9 @@ export async function requireStaffApi(need: Permission | Permission[]): Promise<
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!can(ctx.staff, need)) {
     console.warn('[SECURITY] permission denied', JSON.stringify({ user: ctx.staff.email, need }));
-    return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
+    const message = 'You don’t have permission to do that.';
+    await recordApiFlag(ctx.staff, 'permission_denied', { status: 403, message });
+    return NextResponse.json({ error: message }, { status: 403 });
   }
   return ctx.staff;
 }
