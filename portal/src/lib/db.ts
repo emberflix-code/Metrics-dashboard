@@ -1099,6 +1099,26 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_name T
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_platform TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_link TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_synced_at TIMESTAMPTZ`).catch(() => {});
+// Calendars that count as bookings (migration 051, lib/bookingCalendarDetect.ts):
+// GHL calendar IDs + where the pick came from (sheet / detected / manual /
+// skipped). Alloy rows are backfilled from the tracker link once.
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TEXT[] NOT NULL DEFAULT '{}'`)
+  .then(() => pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_source TEXT NOT NULL DEFAULT ''`))
+  .then(() => pool.query(
+    `UPDATE clients
+        SET booking_calendar_ids = ARRAY[substring(booking_calendar_link from '/booking/([A-Za-z0-9]+)')],
+            booking_calendar_source = 'sheet'
+      WHERE booking_calendar_source = ''
+        AND cardinality(booking_calendar_ids) = 0
+        AND booking_calendar_link ~ '/booking/[A-Za-z0-9]+'`))
+  // Slug links (".../widget/bookings/<slug>") resolve through the GHL cache.
+  .then(() => pool.query(`UPDATE clients c
+        SET booking_calendar_ids = ARRAY[g.calendar_id], booking_calendar_source = 'sheet'
+       FROM ghl_calendars g
+      WHERE c.booking_calendar_source = '' AND cardinality(c.booking_calendar_ids) = 0
+        AND g.location_id = c.ghl_location_id AND g.missing_in_ghl_at IS NULL
+        AND g.widget_slug <> '' AND g.widget_slug = substring(c.booking_calendar_link from '/bookings/([^/?#]+)')`))
+  .catch(() => {});
 
 // Phase 3 — alert dismissals (marketer UI).
 pool.query(`CREATE TABLE IF NOT EXISTS marketer_alert_dismissals (

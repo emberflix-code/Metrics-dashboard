@@ -81,23 +81,47 @@ export interface CalendarSyncReport {
   matched: { client: string; location: string; calendar: string; platform: string }[];
   unmatched: string[];
   ambiguous: { location: string; candidates: string[] }[];
+  /** Matched clients left alone because their calendars were confirmed in admin. */
+  protected: string[];
   updated: number;
+}
+
+const PROTECTED_SOURCES = new Set(['detected', 'manual', 'skipped']);
+
+/** GHL calendar ID at the end of a booking widget link (".../widget/booking/<id>"), or ''. */
+export function calendarIdFromLink(link: string): string {
+  return /\/booking\/([A-Za-z0-9]+)/.exec(link || '')?.[1] ?? '';
+}
+
+/** Calendar ID for a tracker link: ".../widget/booking/<id>", or ".../widget/bookings/<slug>" looked up in the GHL cache. */
+async function resolveCalendarId(clientId: string, link: string): Promise<string> {
+  const id = calendarIdFromLink(link);
+  if (id) return id;
+  const slug = /\/bookings\/([^/?#]+)/.exec(link || '')?.[1] ?? '';
+  if (!slug) return '';
+  const [row] = await query<{ calendar_id: string }>(
+    `SELECT g.calendar_id FROM ghl_calendars g JOIN clients c ON c.ghl_location_id = g.location_id
+      WHERE c.id = $1 AND g.widget_slug = $2 AND g.missing_in_ghl_at IS NULL LIMIT 1`, [clientId, slug]);
+  return row?.calendar_id ?? '';
 }
 
 /** Matches sheet rows to active non-rollup clients and (unless dry) writes the calendar columns. */
 export async function syncBookingCalendars(opts: { dry?: boolean } = {}): Promise<CalendarSyncReport> {
   const [sheet, clients] = await Promise.all([
     fetchBookingCalendarSheet(),
-    query<{ id: string; name: string }>(`SELECT id, name FROM clients WHERE active = true AND is_rollup = false`),
+    // Alloy only: the tracker sheet lists Alloy locations, and its loose name
+    // match could otherwise land on another brand's club in the same city.
+    query<{ id: string; name: string; booking_calendar_source: string }>(
+      `SELECT id, name, booking_calendar_source FROM clients WHERE active = true AND is_rollup = false AND name ILIKE 'alloy%'`),
   ]);
-  const byKey = new Map<string, { id: string; name: string }[]>();
+  const byKey = new Map<string, { id: string; name: string; booking_calendar_source: string }[]>();
   for (const c of clients) {
     const k = locationKey(c.name);
     const arr = byKey.get(k) ?? [];
     arr.push(c);
     byKey.set(k, arr);
   }
-  const report: CalendarSyncReport = { matched: [], unmatched: [], ambiguous: [], updated: 0 };
+  const report: CalendarSyncReport = { matched: [], unmatched: [], ambiguous: [], protected: [], updated: 0 };
   const seenClient = new Set<string>();
 
   for (const row of sheet) {
@@ -121,11 +145,16 @@ export async function syncBookingCalendars(opts: { dry?: boolean } = {}): Promis
     const c = candidates[0];
     if (seenClient.has(c.id)) { report.ambiguous.push({ location: row.location, candidates: [`${c.name} (already matched by another row)`] }); continue; }
     seenClient.add(c.id);
+    // A pick confirmed in admin (Booking calendars page) wins over the sheet.
+    if (PROTECTED_SOURCES.has(c.booking_calendar_source)) { report.protected.push(c.name); continue; }
     report.matched.push({ client: c.name, location: row.location, calendar: row.calendarName, platform: row.platform });
     if (!opts.dry) {
+      const calId = await resolveCalendarId(c.id, row.link);
       await query(
-        `UPDATE clients SET booking_calendar_name = $2, booking_platform = $3, booking_calendar_link = $4, booking_calendar_synced_at = now() WHERE id = $1`,
-        [c.id, row.calendarName, row.platform, row.link]
+        `UPDATE clients SET booking_calendar_name = $2, booking_platform = $3, booking_calendar_link = $4, booking_calendar_synced_at = now(),
+                booking_calendar_ids = CASE WHEN $5 = '' THEN '{}'::text[] ELSE ARRAY[$5] END, booking_calendar_source = 'sheet'
+          WHERE id = $1`,
+        [c.id, row.calendarName, row.platform, row.link, calId]
       );
       report.updated++;
     }

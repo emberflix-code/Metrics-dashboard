@@ -21,6 +21,7 @@ import { listCoachNames } from '@/lib/coach/scope';
 import SheetConfigForm from './SheetConfigForm';
 import GoogleAdsConfigForm from './GoogleAdsConfigForm';
 import GhlConfigForm from './GhlConfigForm';
+import BookingCalendarsBox from './BookingCalendarsBox';
 import CpaConfigForm from './CpaConfigForm';
 import LtvConfigForm from './LtvConfigForm';
 import MetaKpiSheetConfigForm from './MetaKpiSheetConfigForm';
@@ -443,6 +444,9 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                 currentShowBookings={client.show_bookings ?? false}
                 currentShowBookRate={client.show_book_rate ?? false}
               />
+              <Divider />
+              <SubHead title="Booking calendars" desc={<>Which GHL calendar(s) count as bookings: one per person per month, cancelled excluded. Also on the <a href="/admin/booking-calendars" className="text-blue-400 hover:underline">Booking calendars</a> page.</>} />
+              {canEdit ? <BookingCalendarsBox clientId={client.id} /> : <p className="text-sm text-slate-500">Needs the Edit client settings permission.</p>}
               <Divider />
               <SubHead title="Meta KPI sheet" desc="The Apps-Script Account sheet: adds Bookings and Joins cards, filterable by Campaign Type, Offer, Location, State and Landing Page." />
               {metaKpiSheetWarnings.length > 0 && (
