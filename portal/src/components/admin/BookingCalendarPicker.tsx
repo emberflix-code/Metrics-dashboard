@@ -2,8 +2,8 @@
 
 // Calendar table with checkboxes for one client (Booking calendars page and the
 // client settings page). Suggested calendars are pre-ticked when nothing is saved.
-import { useMemo, useState } from 'react';
-import type { BookingCalendarOverview, CalendarScore } from '@/lib/bookingCalendarDetect';
+import { Fragment, useMemo, useState } from 'react';
+import type { BookingCalendarOverview, CalendarScore, DetectionResult } from '@/lib/bookingCalendarDetect';
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
@@ -22,12 +22,66 @@ export function StatusPill({ status }: { status: BookingCalendarOverview['status
   return <span className={`inline-flex whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${cls}`}>{label}</span>;
 }
 
+const Chip = ({ tag, n, tone }: { tag: string; n: number; tone: 'good' | 'muted' }) => (
+  <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${tone === 'good' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-slate-700 bg-slate-800/60 text-slate-300'}`}>
+    {tag}<span className="text-slate-500">{n}</span>
+  </span>
+);
+
+/** Plain-language breakdown of a calendar's "X% of N people are our ad leads". */
+function LeadDetails({ c, d }: { c: CalendarScore; d: DetectionResult }) {
+  const b = c.breakdown;
+  const tags = (d.leadsTag || '').split('|').map(t => t.trim()).filter(Boolean);
+  return (
+    <div className="grid gap-3 text-xs text-slate-400 md:grid-cols-2">
+      <div className="space-y-1.5">
+        <p>
+          <span className="text-slate-200 font-medium">{c.people} people</span> booked on this calendar in the last {d.days} days ({c.events} appointments, cancelled ones left out).
+          {' '}<span className="text-emerald-300">{c.leadPeople} are counted as our ad leads</span> ({pct(c.leadShare)}).
+        </p>
+        {b.rule === 'tag' ? (
+          <p>
+            Ad lead = the GHL contact carries this club&apos;s <span className="text-slate-200">Leads Tag</span>:{' '}
+            {tags.map((t, i) => <span key={t}>{i > 0 && ' | '}<span className={`font-mono ${t.startsWith('!') ? 'text-red-300' : 'text-slate-200'}`}>{t}</span></span>)}
+            {tags.some(t => t.startsWith('!')) && <> (tags starting with <span className="font-mono">!</span> exclude)</>}.
+            It&apos;s set under GoHighLevel on the client&apos;s settings page.
+          </p>
+        ) : (
+          <p>This club has <span className="text-amber-300">no Leads Tag set</span>, so ad lead = GHL recorded an ad/campaign touch on the contact. Set the Leads Tag for a stricter count.</p>
+        )}
+        {b.matchedTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1">Matched by:</span>
+            {b.matchedTags.map(t => <Chip key={t.tag} tag={t.tag} n={t.people} tone="good" />)}
+          </div>
+        )}
+        {b.excluded > 0 && <p className="text-red-300">{b.excluded} carried the Leads Tag but also an excluded tag, so they don&apos;t count.</p>}
+      </div>
+      <div className="space-y-1.5">
+        <p><span className="text-slate-200 font-medium">{b.notLead} not counted as ad leads</span> — usually walk-ins, members, referrals or another source&apos;s leads.</p>
+        <ul className="list-disc pl-4 space-y-0.5">
+          {b.notLeadWithCampaign > 0 && <li>{b.notLeadWithCampaign} have an ad/campaign touch in GHL but not our tag — another agency&apos;s ads, or our leads the club didn&apos;t tag (check the Leads Tag spelling).</li>}
+          {b.notLeadNoTags > 0 && <li>{b.notLeadNoTags} have no tags at all.</li>}
+          {b.notInCache > 0 && <li>{b.notInCache} aren&apos;t in the GHL cache (deleted in GHL, or added since last night&apos;s sync).</li>}
+        </ul>
+        {b.notLeadTopTags.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1">Their most common tags:</span>
+            {b.notLeadTopTags.map(t => <Chip key={t.tag} tag={t.tag} n={t.people} tone="muted" />)}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function BookingCalendarPicker({ row, onSaved }: { row: BookingCalendarOverview; onSaved: (row: BookingCalendarOverview) => void }) {
   const d = row.detection;
   const initial = useMemo(() => new Set(row.saved.ids.length ? row.saved.ids : d?.suggestedIds ?? []), [row, d]);
   const [picked, setPicked] = useState<Set<string>>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
 
   async function save(body: { calendarIds?: string[]; skip?: boolean }) {
     setBusy(true); setError(null);
@@ -81,7 +135,8 @@ export default function BookingCalendarPicker({ row, onSaved }: { row: BookingCa
           </thead>
           <tbody>
             {shown.map(c => (
-              <tr key={c.calendarId} className={`border-t border-slate-800/70 ${c.suggested ? 'bg-emerald-500/5' : ''}`}>
+              <Fragment key={c.calendarId}>
+              <tr className={`border-t border-slate-800/70 ${c.suggested ? 'bg-emerald-500/5' : ''}`}>
                 <td className="px-2 py-1.5 text-center">
                   <input type="checkbox" checked={picked.has(c.calendarId)} onChange={() => toggle(c.calendarId)} disabled={busy}
                     aria-label={`Count bookings from ${c.name}`} className="accent-emerald-500" />
@@ -92,12 +147,27 @@ export default function BookingCalendarPicker({ row, onSaved }: { row: BookingCa
                 </td>
                 <td className="px-2 py-1.5 text-right text-slate-300">{c.events}</td>
                 <td className="px-2 py-1.5 text-right text-slate-300">{c.people}</td>
-                <td className="px-2 py-1.5 text-right text-slate-300">{c.leadPeople} <span className="text-slate-500">({pct(c.leadShare)})</span></td>
+                <td className="px-2 py-1.5 text-right text-slate-300 whitespace-nowrap">
+                  {c.leadPeople} <span className="text-slate-500">({pct(c.leadShare)})</span>
+                  {c.people > 0 && (
+                    <button type="button" onClick={() => setDetails(x => (x === c.calendarId ? null : c.calendarId))}
+                      className="ml-1.5 text-[11px] text-blue-400 hover:underline" aria-expanded={details === c.calendarId}>
+                      {details === c.calendarId ? 'hide' : 'why?'}
+                    </button>
+                  )}
+                </td>
                 <td className="px-2 py-1.5 text-right text-slate-400">{c.medianMinutes ?? '—'}</td>
                 <td className="px-2 py-1.5 text-right text-slate-400">{day(c.lastEvent)}</td>
                 <td className={`px-2 py-1.5 ${c.suggested ? 'text-emerald-300' : 'text-slate-400'}`}>{c.reason}</td>
                 <td className="px-2 py-1.5 text-slate-500 max-w-[260px] truncate" title={c.sampleTitles.join(' · ')}>{c.sampleTitles.join(' · ') || '—'}</td>
               </tr>
+              {details === c.calendarId && (
+                <tr className="bg-slate-900/50">
+                  <td></td>
+                  <td colSpan={8} className="px-2 py-2.5"><LeadDetails c={c} d={d} /></td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

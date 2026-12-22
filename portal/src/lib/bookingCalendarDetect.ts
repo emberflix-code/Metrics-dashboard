@@ -12,11 +12,11 @@
 // person per month across the client's calendars; cancelled and invalid
 // appointments don't count, no-shows do.
 import { query } from './db';
-import { leadRule, isOurLead, scoreCalendars, scopeStatus, SCOPE_LABEL, type DetectionResult, type CalendarRow, type EventRow, type ScopeStatus } from './bookingCalendarScore';
+import { leadRule, classifyLead, scoreCalendars, type LeadInfo, scopeStatus, SCOPE_LABEL, type DetectionResult, type CalendarRow, type EventRow, type ScopeStatus } from './bookingCalendarScore';
 export * from './bookingCalendarScore';
 
-async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag: string): Promise<Map<string, boolean>> {
-  const out = new Map<string, boolean>();
+async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag: string): Promise<Map<string, LeadInfo>> {
+  const out = new Map<string, LeadInfo>();
   if (!contactIds.length) return out;
   const rule = leadRule(leadsTag);
   const rows = await query<{ contact_id: string; tags: string[]; has_campaign: boolean }>(
@@ -25,7 +25,7 @@ async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag:
              OR COALESCE(attribution->>'campaignId', '') <> '' OR COALESCE(last_attribution->>'campaignId', '') <> '') AS has_campaign
        FROM ghl_contacts WHERE location_id = $1 AND contact_id = ANY($2)`,
     [locationId, contactIds]);
-  for (const r of rows) out.set(r.contact_id, isOurLead(rule, r.tags || [], r.has_campaign));
+  for (const r of rows) out.set(r.contact_id, classifyLead(rule, r.tags || [], r.has_campaign));
   return out;
 }
 
@@ -35,7 +35,7 @@ export async function detectBookingCalendars(
 ): Promise<DetectionResult> {
   const days = opts.days ?? 90;
   const locationId = (client.ghl_location_id || '').trim();
-  const empty: DetectionResult = { locationId, days, calendars: [], suggestedIds: [], confidence: 'low', note: '' };
+  const empty: DetectionResult = { locationId, days, calendars: [], suggestedIds: [], confidence: 'low', note: '', leadsTag: client.ghl_leads_tag || '' };
   if (!locationId) return { ...empty, note: 'No GHL location connected.' };
 
   const [cals, events] = await Promise.all([
@@ -52,7 +52,7 @@ export async function detectBookingCalendars(
   if (!cals.length) return { ...empty, note: 'The GHL cache has no calendars for this location yet (token may lack the Calendars scope).' };
 
   const lead = await loadLeadFlags(locationId, Array.from(new Set(events.map(e => e.contact_id).filter(Boolean))), client.ghl_leads_tag);
-  return scoreCalendars(locationId, days, cals, events, lead);
+  return scoreCalendars(locationId, days, cals, events, lead, client.ghl_leads_tag || '');
 }
 
 // ── Counting ────────────────────────────────────────────────────────────────
@@ -82,7 +82,7 @@ export async function countCalendarBookings(
   const months = new Map<string, { total: number; paid: number }>();
   for (const r of rows) {
     const m = months.get(r.month) ?? { total: 0, paid: 0 };
-    m.total++; if (lead.get(r.contact_id)) m.paid++;
+    m.total++; if (lead.get(r.contact_id)?.lead) m.paid++;
     months.set(r.month, m);
   }
   const byMonth = Array.from(months.entries()).sort().map(([month, v]) => ({ month, ...v }));

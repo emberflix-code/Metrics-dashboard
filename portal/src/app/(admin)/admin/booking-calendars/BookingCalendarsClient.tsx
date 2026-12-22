@@ -37,6 +37,7 @@ export default function BookingCalendarsClient() {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [showOut, setShowOut] = useState(false);
+  const [activeOnly, setActiveOnly] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -63,11 +64,15 @@ export default function BookingCalendarsClient() {
   const visibleClubs = clubs
     .filter(r => filter === 'all' || (filter === 'review' ? REVIEW.includes(r.status) : r.status === 'confirmed' || r.status === 'skipped'))
     .filter(r => match(r.name));
-  const visibleSheet = (tracker?.rows ?? []).filter(t => match(t.location) || match(t.clientName) || match(t.calendarName));
+  const visibleSheet = (tracker?.rows ?? [])
+    .filter(t => !activeOnly || t.clientActive === true)
+    .filter(t => match(t.location) || match(t.clientName) || match(t.calendarName));
   const visibleOffSheet = alloyOffSheet.filter(r => match(r.name));
 
   const count = (list: BookingCalendarOverview[], pred: (r: BookingCalendarOverview) => boolean) => list.filter(pred).length;
-  const sheetProblems = (tracker?.rows ?? []).filter(t => t.status === 'unmatched' || t.status === 'ambiguous' || t.status === 'duplicate').length;
+  // Rows that only point at inactive dashboards aren't problems to fix.
+  const sheetProblems = (tracker?.rows ?? []).filter(t => t.clientActive !== false && (t.status === 'unmatched' || t.status === 'ambiguous' || t.status === 'duplicate')).length;
+  const sheetInactive = (tracker?.rows ?? []).filter(t => t.clientActive === false).length;
   const tiles = group === 'clubs'
     ? [
         { label: 'Confirmed', n: count(clubs, r => r.status === 'confirmed'), cls: 'text-emerald-300' },
@@ -78,9 +83,9 @@ export default function BookingCalendarsClient() {
       ]
     : [
         { label: 'Rows on tracker sheet', n: tracker?.rows.length ?? 0, cls: 'text-white' },
-        { label: 'Synced from sheet', n: (tracker?.rows ?? []).filter(t => t.status === 'matched').length, cls: 'text-emerald-300' },
+        { label: 'Active clients synced', n: (tracker?.rows ?? []).filter(t => t.status === 'matched' && t.clientActive).length, cls: 'text-emerald-300' },
+        { label: 'Inactive clients on sheet', n: sheetInactive, cls: 'text-slate-300' },
         { label: 'Sheet rows to fix', n: sheetProblems, cls: sheetProblems ? 'text-red-300' : 'text-slate-300' },
-        { label: 'Calendar went stale', n: count(alloy, r => r.status === 'stale'), cls: 'text-red-300' },
         { label: 'Alloy not on sheet', n: alloyOffSheet.length, cls: alloyOffSheet.length ? 'text-amber-300' : 'text-slate-300' },
       ];
 
@@ -168,6 +173,12 @@ export default function BookingCalendarsClient() {
             {f === 'review' ? 'Needs review' : f === 'confirmed' ? 'Confirmed / skipped' : 'All'}
           </button>
         ))}
+        {group === 'alloy' && (
+          <label className="flex items-center gap-1.5 text-xs text-slate-400">
+            <input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} className="accent-blue-500" />
+            Active clients only
+          </label>
+        )}
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder={group === 'alloy' ? 'Search locations or calendars' : 'Search clubs'}
           className="w-64 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white placeholder:text-slate-500" />
         <button type="button" onClick={load} disabled={loading}
@@ -237,9 +248,14 @@ export default function BookingCalendarsClient() {
                         </td>
                         <td className="px-3 py-2 text-slate-300">
                           {t.clientName ?? (t.candidates.length ? <span className="text-amber-300">{t.candidates.join(' / ')}</span> : <span className="text-slate-500">—</span>)}
+                          {t.clientActive !== null && (
+                            <span className={`ml-2 inline-flex whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] font-medium align-middle ${t.clientActive ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-slate-600 bg-slate-700/40 text-slate-400'}`}>
+                              {t.clientActive ? 'Active client' : 'Inactive client'}
+                            </span>
+                          )}
                         </td>
-                        <td className={`px-3 py-2 text-xs ${cls}`}>
-                          {label}
+                        <td className={`px-3 py-2 text-xs ${t.clientActive === false ? 'text-slate-400' : cls}`}>
+                          {t.clientActive === false ? 'Not synced (inactive client)' : label}
                           {r?.tracker?.syncedAt && t.status === 'matched' && <span className="block text-[11px] text-slate-500">last synced {dateLabel(r.tracker.syncedAt)}</span>}
                           {t.status === 'matched' && r && !r.saved.ids.length && <span className="block text-[11px] text-amber-300">calendar not found in GHL cache</span>}
                           {stale && <span className="block text-[11px] text-red-300">{r!.health!.problems.join(' · ')}</span>}
