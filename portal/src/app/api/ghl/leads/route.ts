@@ -32,6 +32,10 @@ export async function GET(req: NextRequest) {
   const since = url.searchParams.get('since') ?? '';
   const until = url.searchParams.get('until') ?? '';
   if (!since || !until) return NextResponse.json({ error: 'since and until are required', enabled: true }, { status: 400 });
+  // channel=google: the Google dashboard's Leads card (google_leads_source =
+  // 'ghl') — the same leads, narrowed to contacts whose first or last touch
+  // came from Google Ads (lib/ghl.ts isGoogleAttribution).
+  const googleOnly = url.searchParams.get('channel') === 'google';
 
   const [client] = await query<ClientConfig>(
     `SELECT c.id, c.ghl_token_enc, c.ghl_location_id, c.ghl_leads_tag
@@ -75,7 +79,7 @@ export async function GET(req: NextRequest) {
     const leads = collectGhlLeads({
       leads: result.rows, submissions: submissionsResult.rows,
       leadsTag: client.ghl_leads_tag || '', timezone, since, until, ...untagged,
-    }).map(e => ({
+    }).filter(e => !googleOnly || !!e.contact?.fromGoogle).map(e => ({
       contactId: e.contactId,
       name: e.name,
       email: e.email,

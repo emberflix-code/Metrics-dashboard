@@ -92,8 +92,25 @@ interface GhlContact {
   lastName?: string;
   email?: string;
   phone?: string;
-  attributionSource?: { campaign?: string; fbc?: string };
-  lastAttributionSource?: { campaign?: string; fbc?: string };
+  attributionSource?: GhlAttribution;
+  lastAttributionSource?: GhlAttribution;
+}
+
+interface GhlAttribution {
+  campaign?: string; fbc?: string;
+  gclid?: string; gbraid?: string; wbraid?: string;
+  utmSource?: string; sessionSource?: string;
+}
+
+// A touch came from Google Ads when it carries a Google click id (gclid, or
+// gbraid/wbraid on iOS) or a utm_source naming Google. GHL's "Paid Search"
+// session source alone is not enough: Bing is Paid Search too. Beyond Measure
+// 2026-12: all 8 Google leads Nov 29–Dec 21 carry a gclid, sessionSource
+// "Paid Search", no utm_source.
+export function isGoogleAttribution(a: GhlAttribution | null | undefined): boolean {
+  if (!a) return false;
+  if (a.gclid || a.gbraid || a.wbraid) return true;
+  return /\bgoogle\b|adwords/i.test(a.utmSource || '');
 }
 
 interface SearchResponse {
@@ -390,6 +407,9 @@ export interface GhlLeadRow {
   // first + last attribution campaigns (ids or names); only filled by
   // fetchUntaggedAdFormContacts, where it decides whether the lead is ours
   attributionCampaigns?: string[];
+  // first OR last touch came from Google Ads (isGoogleAttribution) — the
+  // Google dashboard's Leads card counts only these when google_leads_source = 'ghl'
+  fromGoogle?: boolean;
 }
 
 export interface GhlLeadsFetchResult {
@@ -479,6 +499,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
         phone: c.phone?.trim() || '',
         tags: Array.isArray(c.tags) ? c.tags : [],
         hasAttribution: campaignId.length > 0,
+        fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
       });
     }
 
@@ -543,6 +564,7 @@ export async function fetchUntaggedAdFormContacts(opts: {
             email: c.email?.trim() || '', phone: c.phone?.trim() || '',
             tags: Array.isArray(c.tags) ? c.tags : [], hasAttribution: camps.length > 0,
             attributionCampaigns: camps,
+            fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
           };
         }
       } catch { /* skipped */ }

@@ -15,6 +15,8 @@ interface ClientRow {
   google_ads_customer_ids: string[];
   ad_account_ids: string[] | null;
   has_chatgpt: boolean;
+  google_leads_source: string;
+  has_ghl: boolean;
 }
 
 export default async function DashboardGooglePage({
@@ -32,7 +34,8 @@ export default async function DashboardGooglePage({
   const [client] = await query<ClientRow>(
     `SELECT c.name, c.show_account, c.sheet_id, c.google_sheet_tab,
             c.google_data_source, c.google_ads_customer_ids, c.ad_account_ids,
-            (c.chatgpt_ads_key_enc <> '' AND c.chatgpt_ads_account_id <> '') AS has_chatgpt
+            (c.chatgpt_ads_key_enc <> '' AND c.chatgpt_ads_account_id <> '') AS has_chatgpt,
+            c.google_leads_source, (c.ghl_token_enc <> '') AS has_ghl
      FROM clients c
      JOIN client_users cu ON cu.client_id = c.id
      WHERE cu.user_id = $1
@@ -78,6 +81,7 @@ export default async function DashboardGooglePage({
         showAccount={false}
         platform="google"
         googleDataSource={googleDataSource}
+        googleLeadsSource={client.google_leads_source === 'ghl' && client.has_ghl ? 'ghl' : 'google'}
         hasGoogleAds={true}
         hasMeta={!isGoogleOnlyClient(client)}
         metaUrl="/dashboard"

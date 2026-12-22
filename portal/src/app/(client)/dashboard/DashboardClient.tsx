@@ -23,7 +23,8 @@ interface Props {
   hasGoogleAds?: boolean;       // is the Google Ads view available for this client?
   hasMeta?: boolean;            // false for Google-only clients — hides the Meta/Google switch
   googleDataSource?: 'sheet' | 'api'; // Google view source: google_sheet_tab, or the Google Ads API cache (adds Joins/Bookings)
-  metaUrl?: string;             // link target for "View Meta" switch (on /dashboard/google)
+  googleLeadsSource?: 'google' | 'ghl'; // Google view Leads card: Google's conversions, or GHL leads from Google clicks
+  metaUrl?: string;            // link target for "View Meta" switch (on /dashboard/google)
   googleUrl?: string;           // link target for "View Google Ads" switch (on /dashboard)
   hasChatgptAds?: boolean;      // ChatGPT Ads (OpenAI Ads Manager) connected → adds a ChatGPT pill (/dashboard/chatgpt)
   useSheetForLeads?: boolean;   // when true, Meta dashboard KPI reads leads from sheet_tab
@@ -150,6 +151,11 @@ let _platform: 'meta' | 'google' = 'meta';
 // Google view source — 'api' rows (/api/google-ads/daily) also carry Google's
 // join and book-a-tour conversions, shown as Joins / Bookings cards.
 let _googleDataSource: 'sheet' | 'api' = 'sheet';
+// Google view Leads card (google_leads_source): 'ghl' swaps Google's own
+// conversions for GHL leads whose first/last touch was a Google ad click
+// (/api/ghl/leads?channel=google), loaded into _ghlLeadsByDay / _ghlLeadRows
+// by loadGoogleSheetData. Any failure there keeps Google's numbers.
+let _googleLeadsSource: 'google' | 'ghl' = 'google';
 // When true (set from server config), the Meta dashboard's "Leads" KPI total
 // is sourced from the client's sheet_tab via /api/sheets/meta instead of
 // Meta's pixel actions. Per-row data stays Meta-attributed.
@@ -989,6 +995,15 @@ function renderCards(t: any, selCount=0) {
         t = { ...t, results: sum };
       }
     } catch { /* keep Meta value on any error */ }
+  } else if (_platform === 'google' && _googleLeadsSource === 'ghl' && _ghlLeadsByDay) {
+    // GHL leads from Google ad clicks (google_leads_source = 'ghl'), whole range —
+    // the campaign table keeps Google's own per-campaign conversions.
+    try {
+      const { since, until } = getDateRange();
+      let sum = 0;
+      for (const [day, count] of Object.entries(_ghlLeadsByDay)) if (day >= since && day <= until) sum += count;
+      t = { ...t, results: sum };
+    } catch { /* keep Google's value on any error */ }
   }
   // Filter-bar override: when any of the 5 Campaign Type/Offer/Location/
   // State/Landing Page dropdowns is active, Amount Spent/Leads/CPL switch
@@ -1079,7 +1094,7 @@ function renderCards(t: any, selCount=0) {
   }
   // GHL-sourced Leads card opens the list of those GHL contacts (names,
   // contact details, tags, date) — rows arrive with the KPI fetch.
-  if (_leadsSource === 'ghl' && _ghlLeadsByDay && _platform === 'meta') {
+  if (_ghlLeadsByDay && ((_leadsSource === 'ghl' && _platform === 'meta') || (_googleLeadsSource === 'ghl' && _platform === 'google'))) {
     const leadsCard = cards.find(c => c.label === leadsLabel);
     const leadsCount = typeof t.results === 'number' ? t.results : 0;
     if (leadsCard && leadsCount > 0) {
@@ -4512,7 +4527,29 @@ function renderGoogleBreakdowns() {
 // client's Google Ads sheet tab, or (googleDataSource='api') the Google Ads API
 // cache, whose rows also carry joins/bookings and the campaign's real status.
 const GOOGLE_STATUS: Record<string, string> = { ENABLED: 'ACTIVE', PAUSED: 'PAUSED', REMOVED: 'ARCHIVED' };
+// GHL leads from Google ad clicks for the Google view's Leads card
+// (google_leads_source = 'ghl'), fetched once over [from, until] so the
+// comparison period is covered too. null on any failure → Google's numbers stay.
+async function fetchGoogleGhlLeads(from: string, until: string): Promise<Record<string, number> | null> {
+  _ghlLeadRows = [];
+  if (_googleLeadsSource !== 'ghl') return null;
+  try {
+    const res = await fetch(`/api/ghl/leads?channel=google&since=${encodeURIComponent(from)}&until=${encodeURIComponent(until)}`);
+    const json = await res.json() as { leads?: typeof _ghlLeadRows; enabled?: boolean; timezone?: string };
+    if (!res.ok || !json.enabled || !json.leads) return null;
+    if (json.timezone) _ghlTimezone = json.timezone;
+    const byDay: Record<string, number> = {};
+    for (const l of json.leads) byDay[l.day] = (byDay[l.day] || 0) + 1;
+    _ghlLeadRows = json.leads;
+    return byDay;
+  } catch {
+    return null;
+  }
+}
+
 async function loadGoogleSheetData(since: string, until: string) {
+  const compRange = _comparisonPeriod !== 'none' ? getComparisonDateRange(since, until, _comparisonPeriod) : null;
+  const ghlLeadsPromise = fetchGoogleGhlLeads(compRange && compRange.since < since ? compRange.since : since, until);
   const res = await fetch(_googleDataSource === 'api' ? '/api/google-ads/daily' : '/api/sheets/google');
   const json = await res.json();
   if (json.error) throw new Error(json.error);
@@ -4595,6 +4632,19 @@ async function loadGoogleSheetData(since: string, until: string) {
         cCur.setDate(cCur.getDate() + 1);
       }
       _comparisonTrendData = Object.values(cByDay).sort((a:any, b:any) => a.date.localeCompare(b.date));
+    }
+  }
+
+  // GHL Leads (google_leads_source = 'ghl'): the trend chart and the
+  // comparison's leads follow the Leads card, so CPL lines up everywhere.
+  _ghlLeadsByDay = await ghlLeadsPromise;
+  if (_ghlLeadsByDay) {
+    const ghl = _ghlLeadsByDay;
+    for (const d of _trendData) d.results = ghl[d.date] || 0;
+    if (_comparisonTotals && _comparisonRange) {
+      const cr = _comparisonRange;
+      for (const d of _comparisonTrendData) d.results = ghl[d.date] || 0;
+      _comparisonTotals.results = Object.entries(ghl).reduce((s, [day, n]) => (day >= cr.since && day <= cr.until ? s + n : s), 0);
     }
   }
 
@@ -5374,10 +5424,11 @@ if (typeof window !== 'undefined') {
 }
 
 // ── React component ───────────────────────────────────────────────────────────
-export default function DashboardClient({ accountIds, clientName, campaignFilter, showAccount, platform = 'meta', hasGoogleAds = false, hasMeta = true, googleDataSource = 'sheet', metaUrl, googleUrl, hasChatgptAds = false, useSheetForLeads = false, leadsSource = 'meta', showBookings = false, showBookRate = false, showCpa = false, showLtv = false, ltvValue = 0, showMetaLeadNames = false, dataSourceByAccount = {}, isAdminView = false, autoLoginToken, showCreativeCampaignBreakdown = false, showCreativesV3 = false, hideAdsetAdTabs = true, enablePageImageFallback = false, showMetaKpiSheet = false, enableCrossAccountCreativeTagging = false, showThemeBreakdown = false, showInsights = false, showGmnReport = false, hideCreativeTagging = false }: Props) {
+export default function DashboardClient({ accountIds, clientName, campaignFilter, showAccount, platform = 'meta', hasGoogleAds = false, hasMeta = true, googleDataSource = 'sheet', googleLeadsSource = 'google', metaUrl, googleUrl, hasChatgptAds = false, useSheetForLeads = false, leadsSource = 'meta', showBookings = false, showBookRate = false, showCpa = false, showLtv = false, ltvValue = 0, showMetaLeadNames = false, dataSourceByAccount = {}, isAdminView = false, autoLoginToken, showCreativeCampaignBreakdown = false, showCreativesV3 = false, hideAdsetAdTabs = true, enablePageImageFallback = false, showMetaKpiSheet = false, enableCrossAccountCreativeTagging = false, showThemeBreakdown = false, showInsights = false, showGmnReport = false, hideCreativeTagging = false }: Props) {
   const [ready, setReady] = useState(0);
   _platform = platform;
   _googleDataSource = googleDataSource;
+  _googleLeadsSource = googleLeadsSource;
   _useSheetForLeads = useSheetForLeads;
   _leadsSource = leadsSource;
   _showBookings = showBookings;

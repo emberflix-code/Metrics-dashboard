@@ -773,6 +773,9 @@ pool.query(`CREATE INDEX IF NOT EXISTS idx_mcc_client ON marketer_campaign_clien
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_data_source TEXT NOT NULL DEFAULT 'sheet'`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_ads_customer_ids TEXT[] NOT NULL DEFAULT '{}'`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_campaign_filter TEXT NOT NULL DEFAULT ''`).catch(() => {});
+// Google dashboard Leads card: 'google' (Google's conversions) | 'ghl' (GHL
+// leads from Google clicks) — migration 050.
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS google_leads_source TEXT NOT NULL DEFAULT 'google'`).catch(() => {});
 pool.query(`CREATE TABLE IF NOT EXISTS google_ads_campaigns (
   customer_id    TEXT NOT NULL,
   campaign_id    TEXT NOT NULL,

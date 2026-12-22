@@ -48,6 +48,7 @@ interface ClientDetail {
   google_data_source: 'sheet' | 'api';
   google_ads_customer_ids: string[];
   google_campaign_filter: string;
+  google_leads_source: 'google' | 'ghl';
   use_sheet_for_leads: boolean;
   leads_source: 'meta' | 'sheet' | 'ghl';
   show_bookings: boolean;
@@ -126,7 +127,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
   const [client] = await query<ClientDetail>(`
     SELECT c.id, c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
            c.sheet_id, c.sheet_tab, c.google_sheet_tab, c.use_sheet_for_leads,
-           c.google_data_source, c.google_ads_customer_ids, c.google_campaign_filter,
+           c.google_data_source, c.google_ads_customer_ids, c.google_campaign_filter, c.google_leads_source,
            c.leads_source, c.show_bookings, c.show_book_rate, c.ghl_location_id, c.ghl_leads_tag,
            (length(c.ghl_token_enc) > 0) AS has_ghl_token, c.data_source,
            c.cpa_sheet_id, c.cpa_sheet_tab, c.show_cpa, c.retainer_mode, c.retainer_flat_amount,
@@ -413,6 +414,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                 currentDataSource={client.google_data_source ?? 'sheet'}
                 currentCustomerIds={client.google_ads_customer_ids ?? []}
                 currentCampaignFilter={client.google_campaign_filter ?? ''}
+                currentLeadsSource={client.google_leads_source === 'ghl' ? 'ghl' : 'google'}
+                hasGhl={!!client.has_ghl_token && !!client.ghl_location_id}
                 syncedThrough={googleSyncedThrough}
                 lastError={googleLastError}
               />

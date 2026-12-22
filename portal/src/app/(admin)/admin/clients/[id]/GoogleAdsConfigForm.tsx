@@ -10,6 +10,8 @@ interface Props {
   currentDataSource: GoogleDataSource;
   currentCustomerIds: string[];
   currentCampaignFilter: string;
+  currentLeadsSource: 'google' | 'ghl';
+  hasGhl: boolean;
   syncedThrough: string | null;
   lastError: string | null;
 }
@@ -18,8 +20,9 @@ interface Props {
 // daily at 6 AM ET from the accounts below), with Leads / Joins / Bookings
 // from Google's own conversion tracking; "Google Sheet" keeps the Google Ads
 // tab configured in the Google Sheet section.
-export default function GoogleAdsConfigForm({ clientId, currentDataSource, currentCustomerIds, currentCampaignFilter, syncedThrough, lastError }: Props) {
+export default function GoogleAdsConfigForm({ clientId, currentDataSource, currentCustomerIds, currentCampaignFilter, currentLeadsSource, hasGhl, syncedThrough, lastError }: Props) {
   const [dataSource, setDataSource] = useState<GoogleDataSource>(currentDataSource);
+  const [leadsSource, setLeadsSource] = useState<'google' | 'ghl'>(currentLeadsSource);
   const [customerIds, setCustomerIds] = useState(currentCustomerIds.join(', '));
   const [campaignFilter, setCampaignFilter] = useState(currentCampaignFilter);
   const [saving, setSaving] = useState(false);
@@ -38,6 +41,7 @@ export default function GoogleAdsConfigForm({ clientId, currentDataSource, curre
         google_data_source: dataSource,
         google_ads_customer_ids: customerIds.split(/[,\s]+/).map(s => s.trim()).filter(Boolean),
         google_campaign_filter: campaignFilter.trim(),
+        google_leads_source: leadsSource,
       }),
     });
     setSaving(false);
@@ -102,6 +106,24 @@ export default function GoogleAdsConfigForm({ clientId, currentDataSource, curre
         <p className="mt-1 text-xs text-slate-500">
           Use the club number (<code className="text-slate-400">#1433</code>), not the city — other clubs share city names. Leave empty to include every campaign in the accounts.
         </p>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-slate-400 mb-1.5">Google Leads card counts from</label>
+        <select
+          value={leadsSource}
+          onChange={e => setLeadsSource(e.target.value as 'google' | 'ghl')}
+          className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+        >
+          <option value="google">Google Ads conversions (default)</option>
+          <option value="ghl">GoHighLevel: leads who came from a Google ad click</option>
+        </select>
+        <p className="mt-1 text-xs text-slate-500">
+          GoHighLevel uses the same Leads Tag / Ad Form rule as the Meta Leads card, counting only contacts whose first or last visit came from a Google ad (a Google click ID or utm_source=google). Use it when the club&apos;s funnel doesn&apos;t send conversions to Google. CPL follows the Leads card; the campaign table keeps Google&apos;s own conversions.
+        </p>
+        {leadsSource === 'ghl' && !hasGhl && (
+          <p className="mt-1 text-xs text-amber-400">This client has no GHL token + location ID yet (Leads &amp; Bookings section), so the card falls back to Google&apos;s conversions.</p>
+        )}
       </div>
 
       <div className="text-xs text-slate-500">

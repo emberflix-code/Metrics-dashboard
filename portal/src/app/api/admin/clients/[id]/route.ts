@@ -191,6 +191,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     await query('UPDATE clients SET google_campaign_filter = $1 WHERE id = $2', [String(body.google_campaign_filter).trim(), params.id]);
   }
 
+  if (body.google_leads_source !== undefined) {
+    if (body.google_leads_source !== 'google' && body.google_leads_source !== 'ghl') {
+      return NextResponse.json({ error: 'google_leads_source must be google or ghl' }, { status: 400 });
+    }
+    await query('UPDATE clients SET google_leads_source = $1 WHERE id = $2', [body.google_leads_source, params.id]);
+  }
+
   if (body.use_sheet_for_leads !== undefined) {
     await query('UPDATE clients SET use_sheet_for_leads = $1 WHERE id = $2', [!!body.use_sheet_for_leads, params.id]);
   }
