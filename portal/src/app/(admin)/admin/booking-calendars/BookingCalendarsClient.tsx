@@ -5,11 +5,22 @@ import type { BookingCalendarOverview } from '@/lib/bookingCalendarDetect';
 import type { TrackerRowMatch } from '@/lib/bookingCalendars';
 import BookingCalendarPicker, { StatusPill } from '@/components/admin/BookingCalendarPicker';
 
-type Group = 'clubs' | 'alloy';
+type Group = 'clubs' | 'tracker';
 type Filter = 'review' | 'confirmed' | 'all';
-interface Tracker { rows: TrackerRowMatch[]; error: string | null }
+type SheetGroup = 'active' | 'inactive' | 'nomatch';
+const SHEET_GROUPS: { key: SheetGroup; label: string; hint: string }[] = [
+  { key: 'active', label: 'Active clients', hint: 'synced daily from the sheet' },
+  { key: 'inactive', label: 'Inactive clients', hint: 'shown for reference, never synced' },
+  { key: 'nomatch', label: 'No dashboard match', hint: 'fix the location name in the sheet' },
+];
+const sheetGroupOf = (t: TrackerRowMatch): SheetGroup => (t.clientActive === true ? 'active' : t.clientActive === false ? 'inactive' : 'nomatch');
+/** The sheet's Status column says the opposite of the dashboard's active flag. */
+const statusMismatch = (t: TrackerRowMatch) =>
+  t.clientActive !== null && ((t.sheetStatus === 'ACTIVE' && !t.clientActive) || (t.sheetStatus === 'INACTIVE' && t.clientActive));
+interface Tracker { rows: TrackerRowMatch[]; error: string | null; url?: string }
 
 const REVIEW: BookingCalendarOverview['status'][] = ['needs_review', 'low_confidence', 'stale'];
+const SET: BookingCalendarOverview['status'][] = ['confirmed', 'skipped', 'sheet'];
 const monthLabel = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const dateLabel = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
 const shortLink = (link: string) => link.replace(/^https?:\/\//, '').replace(/^([^/]+)\/widget\/bookings?\//, '$1/…/');
@@ -25,6 +36,7 @@ const TRACKER_STATUS: Record<TrackerRowMatch['status'], [string, string]> = {
   unmatched: ['No dashboard location matches', 'text-red-300'],
   ambiguous: ['Matches several locations', 'text-amber-300'],
   duplicate: ['Another sheet row already matched', 'text-amber-300'],
+  nocalendar: ['No calendar on the sheet yet', 'text-amber-300'],
 };
 
 export default function BookingCalendarsClient() {
@@ -37,7 +49,8 @@ export default function BookingCalendarsClient() {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [showOut, setShowOut] = useState(false);
-  const [activeOnly, setActiveOnly] = useState(false);
+  // Tracker-table sections the admin collapsed (Inactive starts collapsed).
+  const [collapsed, setCollapsed] = useState<Set<SheetGroup>>(() => new Set<SheetGroup>(['inactive']));
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -54,6 +67,7 @@ export default function BookingCalendarsClient() {
   const all = useMemo(() => rows ?? [], [rows]);
   const byId = useMemo(() => new Map(all.map(r => [r.id, r])), [all]);
   const clubs = all.filter(r => r.status !== 'out_of_scope' && r.scope !== 'alloy');
+  const trackerRows = tracker?.rows ?? [];
   const alloy = all.filter(r => r.scope === 'alloy');
   const outOfScope = all.filter(r => r.status === 'out_of_scope' && r.scope !== 'alloy');
   const trackerClientIds = new Set((tracker?.rows ?? []).map(t => t.clientId).filter(Boolean) as string[]);
@@ -62,29 +76,33 @@ export default function BookingCalendarsClient() {
   const q = search.trim().toLowerCase();
   const match = (s: string | null | undefined) => !q || (s || '').toLowerCase().includes(q);
   const visibleClubs = clubs
-    .filter(r => filter === 'all' || (filter === 'review' ? REVIEW.includes(r.status) : r.status === 'confirmed' || r.status === 'skipped'))
+    .filter(r => filter === 'all' || (filter === 'review' ? REVIEW.includes(r.status) || r.sheetDisagrees : SET.includes(r.status)))
     .filter(r => match(r.name));
-  const visibleSheet = (tracker?.rows ?? [])
-    .filter(t => !activeOnly || t.clientActive === true)
-    .filter(t => match(t.location) || match(t.clientName) || match(t.calendarName));
+  const visibleSheet = trackerRows
+    .filter(t => match(t.location) || match(t.clientName) || match(t.calendarName) || match(t.owner))
+    .sort((a, b) => a.location.localeCompare(b.location));
+  const sheetGroups = SHEET_GROUPS
+    .map(g => ({ ...g, rows: visibleSheet.filter(t => sheetGroupOf(t) === g.key) }))
+    .filter(g => g.rows.length > 0);
+  const toggleGroup = (g: SheetGroup) => setCollapsed(c => { const n = new Set(c); if (n.has(g)) n.delete(g); else n.add(g); return n; });
   const visibleOffSheet = alloyOffSheet.filter(r => match(r.name));
 
   const count = (list: BookingCalendarOverview[], pred: (r: BookingCalendarOverview) => boolean) => list.filter(pred).length;
   // Rows that only point at inactive dashboards aren't problems to fix.
-  const sheetProblems = (tracker?.rows ?? []).filter(t => t.clientActive !== false && (t.status === 'unmatched' || t.status === 'ambiguous' || t.status === 'duplicate')).length;
-  const sheetInactive = (tracker?.rows ?? []).filter(t => t.clientActive === false).length;
+  const sheetProblems = trackerRows.filter(t => t.clientActive !== false && (t.status === 'unmatched' || t.status === 'ambiguous' || t.status === 'duplicate' || t.status === 'nocalendar')).length;
+  const sheetMismatch = trackerRows.filter(statusMismatch).length;
   const tiles = group === 'clubs'
     ? [
-        { label: 'Confirmed', n: count(clubs, r => r.status === 'confirmed'), cls: 'text-emerald-300' },
+        { label: 'Confirmed or from sheet', n: count(clubs, r => r.status === 'confirmed' || r.status === 'sheet'), cls: 'text-emerald-300' },
         { label: 'Needs review', n: count(clubs, r => r.status === 'needs_review'), cls: 'text-amber-300' },
         { label: 'Low confidence', n: count(clubs, r => r.status === 'low_confidence'), cls: 'text-orange-300' },
         { label: 'Calendar went stale', n: count(clubs, r => r.status === 'stale'), cls: 'text-red-300' },
         { label: 'Not reviewed here', n: outOfScope.length, cls: 'text-slate-300' },
       ]
     : [
-        { label: 'Rows on tracker sheet', n: tracker?.rows.length ?? 0, cls: 'text-white' },
-        { label: 'Active clients synced', n: (tracker?.rows ?? []).filter(t => t.status === 'matched' && t.clientActive).length, cls: 'text-emerald-300' },
-        { label: 'Inactive clients on sheet', n: sheetInactive, cls: 'text-slate-300' },
+        { label: 'Rows on tracker sheet', n: trackerRows.length, cls: 'text-white' },
+        { label: 'Active clients synced', n: trackerRows.filter(t => t.status === 'matched' && t.clientActive).length, cls: 'text-emerald-300' },
+        { label: 'Sheet status ≠ dashboard', n: sheetMismatch, cls: sheetMismatch ? 'text-amber-300' : 'text-slate-300' },
         { label: 'Sheet rows to fix', n: sheetProblems, cls: sheetProblems ? 'text-red-300' : 'text-slate-300' },
         { label: 'Alloy not on sheet', n: alloyOffSheet.length, cls: alloyOffSheet.length ? 'text-amber-300' : 'text-slate-300' },
       ];
@@ -118,6 +136,8 @@ export default function BookingCalendarsClient() {
                   <td className="px-3 py-2 text-slate-300">
                     {names.length ? names.join(' + ') : <span className="text-slate-500">—</span>}
                     {!r.saved.ids.length && sugNames.length > 0 && <span className="ml-1.5 text-[10px] text-slate-500">(suggested)</span>}
+                    {r.fromSheet && <span className="ml-1.5 text-[10px] text-slate-500">(tracker sheet)</span>}
+                    {r.sheetDisagrees && <span className="block text-[11px] text-amber-300">GHL cache suggests {sugNames.join(' + ')}</span>}
                   </td>
                   <td className="px-3 py-2 text-xs text-slate-400">
                     {r.detection ? (r.detection.confidence === 'high' ? 'High' : 'Low') : '—'}
@@ -149,7 +169,7 @@ export default function BookingCalendarsClient() {
   return (
     <div className="mt-5 space-y-4">
       <div className="flex gap-1 border-b border-slate-800">
-        {([['clubs', `Other clubs${rows ? ` (${clubs.length})` : ''}`], ['alloy', `Alloy${rows ? ` (${alloy.length})` : ''}`]] as [Group, string][]).map(([g, label]) => (
+        {([['clubs', `Other clubs${rows ? ` (${clubs.length})` : ''}`], ['tracker', `Tracker sheet${tracker ? ` (${trackerRows.length})` : ''}`]] as [Group, string][]).map(([g, label]) => (
           <button key={g} type="button" onClick={() => { setGroup(g); setOpen(null); }}
             className={`-mb-px border-b-2 px-4 py-2 text-sm ${group === g ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
             {label}
@@ -173,17 +193,11 @@ export default function BookingCalendarsClient() {
             {f === 'review' ? 'Needs review' : f === 'confirmed' ? 'Confirmed / skipped' : 'All'}
           </button>
         ))}
-        {group === 'alloy' && (
-          <label className="flex items-center gap-1.5 text-xs text-slate-400">
-            <input type="checkbox" checked={activeOnly} onChange={e => setActiveOnly(e.target.checked)} className="accent-blue-500" />
-            Active clients only
-          </label>
-        )}
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder={group === 'alloy' ? 'Search locations or calendars' : 'Search clubs'}
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder={group === 'tracker' ? 'Search accounts, calendars, owners' : 'Search clubs'}
           className="w-64 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white placeholder:text-slate-500" />
         <button type="button" onClick={load} disabled={loading}
           className="ml-auto rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50">
-          {loading ? 'Loading…' : group === 'alloy' ? 'Re-read sheet' : 'Re-detect all'}
+          {loading ? 'Loading…' : group === 'tracker' ? 'Re-read sheet' : 'Re-detect all'}
         </button>
       </div>
 
@@ -208,13 +222,17 @@ export default function BookingCalendarsClient() {
         </>
       )}
 
-      {rows && group === 'alloy' && (
+      {rows && group === 'tracker' && (
         <>
           <div>
-            <h2 className="text-sm font-semibold text-white">Tracker sheet</h2>
+            <h2 className="text-sm font-semibold text-white">
+              Tracker sheet
+              {tracker?.url && <a href={tracker.url} target="_blank" rel="noopener noreferrer" className="ml-2 text-xs font-normal text-blue-400 hover:underline">Open sheet ↗</a>}
+            </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Every row of the marketing team&apos;s booking-calendar sheet as it is now, and the dashboard location it updates. The daily sync copies
-              the calendar onto the matched location; a location confirmed here in admin keeps its own pick. Fix names in the sheet when a row doesn&apos;t match.
+              Every row of the Lead Nurture Playbook Reference sheet as it is now, and the dashboard it updates (Alloy and other clubs). The daily sync copies
+              the calendar onto the matched active dashboard (rows without a link are found by calendar name in GHL); a club confirmed here in admin keeps its
+              own pick. Fix account names in the sheet when a row doesn&apos;t match.
             </p>
           </div>
           {tracker?.error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">Couldn&apos;t read the tracker sheet: {tracker.error}</p>}
@@ -222,7 +240,7 @@ export default function BookingCalendarsClient() {
             <table className="w-full text-sm">
               <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th className="px-3 py-2 text-left">Sheet location</th>
+                  <th className="px-3 py-2 text-left">Sheet account</th>
                   <th className="px-3 py-2 text-left">Calendar name</th>
                   <th className="px-3 py-2 text-left">Platform</th>
                   <th className="px-3 py-2 text-left">Calendar link</th>
@@ -233,14 +251,43 @@ export default function BookingCalendarsClient() {
               </thead>
               <tbody>
                 {visibleSheet.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-slate-500">{tracker?.rows.length ? 'No rows match the search.' : 'No rows.'}</td></tr>}
-                {visibleSheet.map((t, i) => {
+                {sheetGroups.map(g => (
+                  <Fragment key={g.key}>
+                    <tr className="border-t border-slate-800 bg-slate-900/80">
+                      <td colSpan={7} className="px-3 py-1.5">
+                        <button type="button" onClick={() => toggleGroup(g.key)} aria-expanded={!collapsed.has(g.key)}
+                          className="flex w-full items-center gap-2 text-left text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-white">
+                          <span className="w-3 text-slate-500">{collapsed.has(g.key) ? '▸' : '▾'}</span>
+                          {g.label}
+                          <span className={`rounded-full px-1.5 text-[10px] ${g.key === 'active' ? 'bg-emerald-500/15 text-emerald-300' : g.key === 'nomatch' ? 'bg-red-500/15 text-red-300' : 'bg-slate-700/60 text-slate-300'}`}>{g.rows.length}</span>
+                          <span className="font-normal normal-case tracking-normal text-slate-500">{g.hint}</span>
+                        </button>
+                      </td>
+                    </tr>
+                    {!collapsed.has(g.key) && g.rows.map((t, i) => {
                   const r = t.clientId ? byId.get(t.clientId) : undefined;
                   const [label, cls] = TRACKER_STATUS[t.status];
                   const stale = r?.health && !r.health.ok;
                   return (
-                    <Fragment key={`${t.location}-${i}`}>
+                    <Fragment key={`${g.key}-${t.location}-${i}`}>
                       <tr className="border-t border-slate-800/70 hover:bg-slate-900/40">
-                        <td className="px-3 py-2 text-white">{t.location}</td>
+                        <td className="px-3 py-2 text-white">
+                          {t.location}
+                          {t.sheetStatus && (
+                            <span title="Status column on the sheet"
+                              className={`ml-2 inline-flex rounded-full border px-1.5 py-px text-[10px] align-middle ${statusMismatch(t) ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-slate-600 text-slate-400'}`}>
+                              sheet: {t.sheetStatus.toLowerCase()}
+                            </span>
+                          )}
+                          {(t.owner || t.lastUpdated) && (
+                            <span className="block text-[11px] text-slate-500">{[t.owner, t.lastUpdated && `updated ${t.lastUpdated}`].filter(Boolean).join(' · ')}</span>
+                          )}
+                          {(t.instructions || t.notes) && (
+                            <button type="button" onClick={() => toggleOpen(`sheet:${g.key}:${i}`)} className="text-[11px] text-blue-400 hover:underline">
+                              {open === `sheet:${g.key}:${i}` ? 'hide notes' : 'booking notes'}
+                            </button>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-slate-300">{t.calendarName}</td>
                         <td className="px-3 py-2 text-slate-400">{t.platform || '—'}</td>
                         <td className="px-3 py-2 text-xs max-w-[260px] truncate">
@@ -257,8 +304,18 @@ export default function BookingCalendarsClient() {
                         <td className={`px-3 py-2 text-xs ${t.clientActive === false ? 'text-slate-400' : cls}`}>
                           {t.clientActive === false ? 'Not synced (inactive client)' : label}
                           {r?.tracker?.syncedAt && t.status === 'matched' && <span className="block text-[11px] text-slate-500">last synced {dateLabel(r.tracker.syncedAt)}</span>}
-                          {t.status === 'matched' && r && !r.saved.ids.length && <span className="block text-[11px] text-amber-300">calendar not found in GHL cache</span>}
+                          {t.status === 'matched' && r && r.source === 'sheet' && !r.saved.ids.length && <span className="block text-[11px] text-amber-300">calendar not found in GHL cache</span>}
                           {stale && <span className="block text-[11px] text-red-300">{r!.health!.problems.join(' · ')}</span>}
+                          {r?.sheetDisagrees && (
+                            <span className="block text-[11px] text-amber-300">
+                              GHL cache suggests {(r.detection?.calendars ?? []).filter(c => c.suggested).map(c => c.name).join(' + ')}
+                            </span>
+                          )}
+                          {statusMismatch(t) && (
+                            <span className="block text-[11px] text-amber-300">
+                              {t.clientActive ? 'sheet says inactive, dashboard is active' : 'sheet says active, dashboard is inactive'}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-right text-slate-300 whitespace-nowrap">
                           <LastMonth r={r} />
@@ -267,6 +324,17 @@ export default function BookingCalendarsClient() {
                           )}
                         </td>
                       </tr>
+                      {open === `sheet:${g.key}:${i}` && (
+                        <tr className="bg-slate-950/60">
+                          <td colSpan={7} className="px-3 py-3 text-xs text-slate-300">
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              {t.instructions && <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Special booking instructions</div><p className="mt-0.5 whitespace-pre-line">{t.instructions}</p></div>}
+                              {t.notes && <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Lead nurture notes</div><p className="mt-0.5 whitespace-pre-line">{t.notes}</p></div>}
+                            </div>
+                            {t.timeZone && <p className="mt-2 text-[11px] text-slate-500">Time zone: {t.timeZone}</p>}
+                          </td>
+                        </tr>
+                      )}
                       {r && open === r.id && (
                         <tr className="bg-slate-950/60">
                           <td colSpan={7} className="px-3 py-3">
@@ -276,7 +344,9 @@ export default function BookingCalendarsClient() {
                       )}
                     </Fragment>
                   );
-                })}
+                    })}
+                  </Fragment>
+                ))}
               </tbody>
             </table>
           </div>

@@ -127,8 +127,10 @@ export interface BookingCalendarClientRow {
 export interface BookingCalendarOverview {
   id: string; name: string; scope: ScopeStatus; scopeLabel: string;
   source: string;
-  /** Alloy row whose calendar comes from the tracker sheet: shown, not editable here. */
+  /** Calendar comes from the tracker sheet (Lead Nurture Playbook Reference): shown, not editable here. */
   fromSheet: boolean;
+  /** Sheet row whose calendar isn't among what detection would pick from the GHL cache (worth a look). */
+  sheetDisagrees: boolean;
   editable: boolean;
   saved: { ids: string[]; names: string[] };
   health: SavedHealth | null;
@@ -136,7 +138,7 @@ export interface BookingCalendarOverview {
   status: 'confirmed' | 'needs_review' | 'low_confidence' | 'stale' | 'skipped' | 'sheet' | 'out_of_scope';
   lastMonth: { month: string; total: number; paid: number; basis: 'saved' | 'suggested' } | null;
   timezone: string | null;
-  /** What the Alloy tracker sheet last wrote to this client (empty when it isn't on the sheet). */
+  /** What the tracker sheet last wrote to this client (empty when it isn't on the sheet). */
   tracker: { calendarName: string; platform: string; link: string; syncedAt: string | null } | null;
 }
 
@@ -170,18 +172,19 @@ function previousMonth(tz: string): { month: string; since: string; until: strin
 export async function buildBookingCalendarOverview(
   c: BookingCalendarClientRow, resolveTz: (c: BookingCalendarClientRow) => Promise<string | null>,
 ): Promise<BookingCalendarOverview> {
-  const tracker = c.scope === 'alloy' && (c.booking_calendar_name || c.booking_calendar_link)
+  const tracker = c.booking_calendar_source === 'sheet' || (c.scope === 'alloy' && (c.booking_calendar_name || c.booking_calendar_link))
     ? { calendarName: c.booking_calendar_name, platform: c.booking_platform, link: c.booking_calendar_link, syncedAt: c.booking_calendar_synced_at }
     : null;
   const base = { id: c.id, name: c.name, scope: c.scope, scopeLabel: SCOPE_LABEL[c.scope], source: c.booking_calendar_source || '', tracker };
   const reviewable = c.scope === 'in_scope' || (c.scope === 'alloy' && !!c.ghl_location_id);
   if (!reviewable) {
-    return { ...base, fromSheet: false, editable: false, saved: { ids: [], names: [] }, health: null, detection: null, status: 'out_of_scope', lastMonth: null, timezone: null };
+    return { ...base, fromSheet: false, sheetDisagrees: false, editable: false, saved: { ids: [], names: [] }, health: null, detection: null, status: 'out_of_scope', lastMonth: null, timezone: null };
   }
   const fromSheet = c.booking_calendar_source === 'sheet' && c.booking_calendar_ids.length > 0;
   const savedIds = c.booking_calendar_ids || [];
   const [detection, health] = await Promise.all([
-    fromSheet ? Promise.resolve(null) : detectBookingCalendars(c),
+    // Sheet rows too, so a sheet calendar the cache says isn't the booking one gets flagged.
+    detectBookingCalendars(c),
     savedIds.length ? savedCalendarHealth(c.ghl_location_id, savedIds) : Promise.resolve(null),
   ]);
   let status: BookingCalendarOverview['status'];
@@ -201,6 +204,7 @@ export async function buildBookingCalendarOverview(
   }
   return {
     ...base, fromSheet, editable: !fromSheet,
+    sheetDisagrees: fromSheet && !!detection?.suggestedIds.length && !savedIds.some(id => detection.suggestedIds.includes(id)),
     saved: { ids: savedIds, names: health?.names ?? (fromSheet ? [c.booking_calendar_name] : []) },
     health, detection, status, lastMonth, timezone,
   };
@@ -216,7 +220,7 @@ export async function saveBookingCalendars(
   c: BookingCalendarClientRow, input: { calendarIds: string[]; skip?: boolean },
 ): Promise<{ ok: true; source: string; ids: string[] } | { ok: false; error: string }> {
   if (c.booking_calendar_source === 'sheet' && c.booking_calendar_ids.length) {
-    return { ok: false, error: 'This location takes its calendar from the Alloy tracker sheet. Change it in the sheet.' };
+    return { ok: false, error: 'This location takes its calendar from the tracker sheet (Lead Nurture Playbook Reference). Change it in the sheet.' };
   }
   if (!(c.scope === 'in_scope' || c.scope === 'alloy')) return { ok: false, error: `Not reviewed here: ${SCOPE_LABEL[c.scope]}.` };
   const ids = Array.from(new Set((input.calendarIds || []).map(s => String(s).trim()).filter(Boolean))).slice(0, 20);

@@ -99,8 +99,13 @@ export default function BookingCalendarPicker({ row, onSaved }: { row: BookingCa
   if (row.fromSheet) {
     return (
       <p className="text-sm text-slate-400">
-        From the Alloy tracker sheet: <span className="text-white">{row.saved.names.join(', ') || row.saved.ids.join(', ')}</span>. Change it in the sheet; the daily sync copies it here.
+        From the tracker sheet: <span className="text-white">{row.saved.names.join(', ') || row.saved.ids.join(', ')}</span>. Change it in the sheet; the daily sync copies it here.
         {row.health && !row.health.ok && <span className="block mt-1 text-red-300">{row.health.problems.join(' · ')}</span>}
+        {row.sheetDisagrees && d && (
+          <span className="block mt-1 text-amber-300">
+            The GHL cache points at {d.calendars.filter(c => c.suggested).map(c => c.name).join(' + ')} instead ({d.note}). Check the sheet with the nurture team.
+          </span>
+        )}
       </p>
     );
   }
