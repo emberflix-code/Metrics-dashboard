@@ -87,6 +87,7 @@ export async function GET(req: NextRequest) {
       day: e.day,
       tags: e.contact?.tags || [],
       booked: (e.contact?.tags || []).some(t => t.toLowerCase() === bookingTag),
+      googleCampaignId: e.googleCampaignId,
     }));
     leads.sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0));
 

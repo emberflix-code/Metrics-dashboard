@@ -100,6 +100,19 @@ interface GhlAttribution {
   campaign?: string; fbc?: string;
   gclid?: string; gbraid?: string; wbraid?: string;
   utmSource?: string; sessionSource?: string;
+  url?: string;
+}
+
+// Google auto-tagging appends gad_campaignid=<Google campaign id> to the ad's
+// landing URL; GHL keeps that URL on the contact's attribution and in the form
+// submission's url_params (Beyond Measure Dec 2026: all 8 Google leads carry
+// 24494788951). It's how a GHL Google lead lands on its campaign row.
+export function googleCampaignIdFromUrl(url: string | undefined): string {
+  const m = /[?&]gad_campaignid=(\d+)/.exec(url || '');
+  return m ? m[1] : '';
+}
+function contactGoogleCampaignId(c: GhlContact): string {
+  return googleCampaignIdFromUrl(c.attributionSource?.url) || googleCampaignIdFromUrl(c.lastAttributionSource?.url);
 }
 
 // A touch came from Google Ads when it carries a Google click id (gclid, or
@@ -410,6 +423,8 @@ export interface GhlLeadRow {
   // first OR last touch came from Google Ads (isGoogleAttribution) — the
   // Google dashboard's Leads card counts only these when google_leads_source = 'ghl'
   fromGoogle?: boolean;
+  // Google campaign id from the attribution landing URL (googleCampaignIdFromUrl), '' if none
+  googleCampaignId?: string;
 }
 
 export interface GhlLeadsFetchResult {
@@ -500,6 +515,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
         tags: Array.isArray(c.tags) ? c.tags : [],
         hasAttribution: campaignId.length > 0,
         fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
+        googleCampaignId: contactGoogleCampaignId(c),
       });
     }
 
@@ -565,6 +581,7 @@ export async function fetchUntaggedAdFormContacts(opts: {
             tags: Array.isArray(c.tags) ? c.tags : [], hasAttribution: camps.length > 0,
             attributionCampaigns: camps,
             fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
+            googleCampaignId: contactGoogleCampaignId(c),
           };
         }
       } catch { /* skipped */ }
@@ -597,6 +614,7 @@ export interface GhlFormSubmissionRow {
   formName: string;      // '' when the form isn't in the location's /forms list (e.g. Meta instant forms "fb-…")
   isAdForm: boolean;     // see isAdFormSubmission
   submittedName: string; // the name typed into this submission — a family can submit several people on one contact
+  googleCampaignId?: string; // gad_campaignid in the submitted page's url_params, '' if none
 }
 
 export interface GhlFormSubmissionsFetchResult {
@@ -609,7 +627,7 @@ interface GhlFormSubmission {
   createdAt?: string;
   formId?: string;
   name?: string;
-  others?: { first_name?: string; last_name?: string; eventData?: { url_params?: { utm_campaign?: string } } };
+  others?: { first_name?: string; last_name?: string; eventData?: { url_params?: { utm_campaign?: string; gad_campaignid?: string } } };
 }
 
 // Our ads' GHL forms are all named "… Ad Form …" in every location (survey of
@@ -735,6 +753,7 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
         formName,
         isAdForm: isAdFormSubmission(formId, formName, formNames !== null, campaignId),
         submittedName,
+        googleCampaignId: String(s.others?.eventData?.url_params?.gad_campaignid || '').replace(/\D/g, ''),
       });
     }
 
@@ -794,6 +813,7 @@ async function fetchGhlAdSurveySubmissions(token: string, locationId: string): P
         formName: name,
         isAdForm: true,
         submittedName: (s.name || [s.others?.first_name, s.others?.last_name].filter(Boolean).join(' ')).trim(),
+        googleCampaignId: String(s.others?.eventData?.url_params?.gad_campaignid || '').replace(/\D/g, ''),
       });
     }
     if (!json.meta?.nextPage || subs.length < SUBMISSIONS_PAGE_LIMIT) break;
@@ -851,6 +871,9 @@ export interface GhlLeadEntry {
   email: string;
   day: string;
   via: 'tag' | 'ad_form';
+  // Google campaign this lead came from: the counted submission's own
+  // gad_campaignid, else the contact's attribution URL; '' if unknown
+  googleCampaignId: string;
 }
 
 export function collectGhlLeads(opts: {
@@ -905,7 +928,8 @@ export function collectGhlLeads(opts: {
     known.push(words);
     peopleByContact.set(s.contactId, known);
     countedContacts.add(s.contactId);
-    out.push({ contactId: s.contactId, contact, name: s.submittedName || contact?.name || '', email: contact?.email || '', day, via: 'ad_form' });
+    out.push({ contactId: s.contactId, contact, name: s.submittedName || contact?.name || '', email: contact?.email || '', day, via: 'ad_form',
+      googleCampaignId: s.googleCampaignId || contact?.googleCampaignId || '' });
   }
   for (const r of leads) {
     if (countedContacts.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
@@ -913,7 +937,7 @@ export function collectGhlLeads(opts: {
     const day = dayInTimezone(r.date, timezone);
     if (day < since || day > until) continue;
     countedContacts.add(r.contactId);
-    out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag' });
+    out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag', googleCampaignId: r.googleCampaignId || '' });
   }
   return out;
 }

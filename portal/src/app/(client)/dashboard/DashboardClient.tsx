@@ -250,7 +250,7 @@ let _cpaWonLeads: { day: string; name: string }[] = [];
 // booked-appointment set the Bookings card uses. Null = not in GHL mode or
 // the fetch failed, in which case the Leads card keeps Meta's own number.
 let _ghlLeadsByDay: Record<string, number> | null = null;
-let _ghlLeadRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; booked: boolean }[] = [];
+let _ghlLeadRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; booked: boolean; googleCampaignId?: string }[] = [];
 // Booked GHL contacts for the current range — feeds the clickable Bookings
 // card's modal. Same rows the card's count is summed from.
 let _ghlBookingRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; cancelled: boolean }[] = [];
@@ -4579,6 +4579,40 @@ async function loadGoogleSheetData(since: string, until: string) {
     c.impressions += r.impressions;
     c.linkClicks += r.linkClicks;
   }
+
+  // GHL Leads (google_leads_source = 'ghl'): each campaign row's Leads = the GHL
+  // Google leads whose gad_campaignid is that campaign (API rows carry the id;
+  // a campaign with a lead but no spend row in range still gets a row). Leads
+  // with no id, or an id outside this client's campaigns, go to one "not matched"
+  // row so the column adds up to the Leads card.
+  _ghlLeadsByDay = await ghlLeadsPromise;
+  if (_ghlLeadsByDay) {
+    const nameById = new Map<string, { name: string; status?: string }>();
+    for (const r of allRows) if (r.campaignId && !nameById.has(r.campaignId)) nameById.set(r.campaignId, { name: r.campaign, status: r.status });
+    for (const c of Object.values(byCampaign)) c.results = 0;
+    let unmatched = 0;
+    for (const l of _ghlLeadRows) {
+      if (l.day < since || l.day > until) continue;
+      const camp = l.googleCampaignId ? nameById.get(l.googleCampaignId) : undefined;
+      if (!camp) { unmatched++; continue; }
+      if (!byCampaign[camp.name]) {
+        byCampaign[camp.name] = {
+          id: camp.name, name: camp.name, campaignId: camp.name, campaignName: camp.name, adsetName: '', adName: '',
+          adsetId: '', account: 'google', status: camp.status ? (GOOGLE_STATUS[camp.status] || camp.status) : 'ACTIVE',
+          reach: 0, impressions: 0, spent: 0, linkClicks: 0, results: 0, joins: 0, bookings: 0,
+        };
+      }
+      byCampaign[camp.name].results += 1;
+    }
+    if (unmatched > 0) {
+      const label = 'GHL leads not matched to a campaign';
+      byCampaign[label] = {
+        id: label, name: label, campaignId: label, campaignName: label, adsetName: '', adName: '',
+        adsetId: '', account: 'google', status: 'ACTIVE',
+        reach: 0, impressions: 0, spent: 0, linkClicks: 0, results: unmatched, joins: 0, bookings: 0,
+      };
+    }
+  }
   const allMapped = Object.values(byCampaign);
 
   _campaigns.splice(0, _campaigns.length, ...allMapped);
@@ -4637,7 +4671,6 @@ async function loadGoogleSheetData(since: string, until: string) {
 
   // GHL Leads (google_leads_source = 'ghl'): the trend chart and the
   // comparison's leads follow the Leads card, so CPL lines up everywhere.
-  _ghlLeadsByDay = await ghlLeadsPromise;
   if (_ghlLeadsByDay) {
     const ghl = _ghlLeadsByDay;
     for (const d of _trendData) d.results = ghl[d.date] || 0;
