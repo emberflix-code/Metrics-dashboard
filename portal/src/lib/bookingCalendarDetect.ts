@@ -121,6 +121,7 @@ export interface BookingCalendarClientRow {
   ghl_location_id: string; ghl_leads_tag: string; ghl_token_enc: string;
   booking_calendar_ids: string[]; booking_calendar_source: string;
   booking_calendar_name: string; booking_calendar_link: string;
+  booking_platform: string; booking_calendar_synced_at: string | null;
 }
 
 export interface BookingCalendarOverview {
@@ -135,6 +136,8 @@ export interface BookingCalendarOverview {
   status: 'confirmed' | 'needs_review' | 'low_confidence' | 'stale' | 'skipped' | 'sheet' | 'out_of_scope';
   lastMonth: { month: string; total: number; paid: number; basis: 'saved' | 'suggested' } | null;
   timezone: string | null;
+  /** What the Alloy tracker sheet last wrote to this client (empty when it isn't on the sheet). */
+  tracker: { calendarName: string; platform: string; link: string; syncedAt: string | null } | null;
 }
 
 const SCOPE_STATUSES: ScopeStatus[] = ['in_scope', 'alloy', 'no_ghl', 'us_af', 'workout_anytime', 'cyclebar', 'omega', 'rollup'];
@@ -143,7 +146,8 @@ export async function loadBookingCalendarClients(clientId?: string): Promise<Boo
   const rows = await query<Omit<BookingCalendarClientRow, 'scope'> & { is_rollup: boolean }>(
     `SELECT id, name, is_rollup, COALESCE(ghl_location_id, '') AS ghl_location_id, COALESCE(ghl_leads_tag, '') AS ghl_leads_tag,
             COALESCE(ghl_token_enc, '') AS ghl_token_enc, booking_calendar_ids, booking_calendar_source,
-            booking_calendar_name, booking_calendar_link
+            booking_calendar_name, booking_calendar_link, booking_platform,
+            to_char(booking_calendar_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS booking_calendar_synced_at
        FROM clients WHERE active = true ${clientId ? 'AND id = $1' : ''} ORDER BY name`,
     clientId ? [clientId] : []);
   return rows.map(r => ({ ...r, scope: scopeStatus(r) }));
@@ -166,7 +170,10 @@ function previousMonth(tz: string): { month: string; since: string; until: strin
 export async function buildBookingCalendarOverview(
   c: BookingCalendarClientRow, resolveTz: (c: BookingCalendarClientRow) => Promise<string | null>,
 ): Promise<BookingCalendarOverview> {
-  const base = { id: c.id, name: c.name, scope: c.scope, scopeLabel: SCOPE_LABEL[c.scope], source: c.booking_calendar_source || '' };
+  const tracker = c.scope === 'alloy' && (c.booking_calendar_name || c.booking_calendar_link)
+    ? { calendarName: c.booking_calendar_name, platform: c.booking_platform, link: c.booking_calendar_link, syncedAt: c.booking_calendar_synced_at }
+    : null;
+  const base = { id: c.id, name: c.name, scope: c.scope, scopeLabel: SCOPE_LABEL[c.scope], source: c.booking_calendar_source || '', tracker };
   const reviewable = c.scope === 'in_scope' || (c.scope === 'alloy' && !!c.ghl_location_id);
   if (!reviewable) {
     return { ...base, fromSheet: false, editable: false, saved: { ids: [], names: [] }, health: null, detection: null, status: 'out_of_scope', lastMonth: null, timezone: null };

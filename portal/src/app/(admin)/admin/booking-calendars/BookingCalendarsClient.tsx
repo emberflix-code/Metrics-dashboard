@@ -1,17 +1,38 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type { BookingCalendarOverview } from '@/lib/bookingCalendarDetect';
+import type { TrackerRowMatch } from '@/lib/bookingCalendars';
 import BookingCalendarPicker, { StatusPill } from '@/components/admin/BookingCalendarPicker';
 
+type Group = 'clubs' | 'alloy';
 type Filter = 'review' | 'confirmed' | 'all';
+interface Tracker { rows: TrackerRowMatch[]; error: string | null }
+
 const REVIEW: BookingCalendarOverview['status'][] = ['needs_review', 'low_confidence', 'stale'];
 const monthLabel = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const dateLabel = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—');
+const shortLink = (link: string) => link.replace(/^https?:\/\//, '').replace(/^([^/]+)\/widget\/bookings?\//, '$1/…/');
+
+function LastMonth({ r }: { r: BookingCalendarOverview | undefined }) {
+  if (!r?.lastMonth) return <>—</>;
+  return <>{r.lastMonth.total} <span className="text-slate-500">({r.lastMonth.paid} paid) · {monthLabel(r.lastMonth.month)}</span></>;
+}
+
+const TRACKER_STATUS: Record<TrackerRowMatch['status'], [string, string]> = {
+  matched: ['Synced', 'text-emerald-300'],
+  protected: ['Confirmed in admin (sheet ignored)', 'text-sky-300'],
+  unmatched: ['No dashboard location matches', 'text-red-300'],
+  ambiguous: ['Matches several locations', 'text-amber-300'],
+  duplicate: ['Another sheet row already matched', 'text-amber-300'],
+};
 
 export default function BookingCalendarsClient() {
   const [rows, setRows] = useState<BookingCalendarOverview[] | null>(null);
+  const [tracker, setTracker] = useState<Tracker | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [group, setGroup] = useState<Group>('clubs');
   const [filter, setFilter] = useState<Filter>('review');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
@@ -23,31 +44,114 @@ export default function BookingCalendarsClient() {
       const res = await fetch('/api/admin/booking-calendars', { cache: 'no-store' });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
-      setRows(j.rows);
+      setRows(j.rows); setTracker(j.tracker ?? null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const reviewable = useMemo(() => (rows ?? []).filter(r => r.status !== 'out_of_scope'), [rows]);
-  const outOfScope = useMemo(() => (rows ?? []).filter(r => r.status === 'out_of_scope'), [rows]);
-  const count = (pred: (r: BookingCalendarOverview) => boolean) => reviewable.filter(pred).length;
-  const tiles = [
-    { label: 'Confirmed', n: count(r => r.status === 'confirmed' || r.status === 'sheet'), cls: 'text-emerald-300' },
-    { label: 'Needs review', n: count(r => r.status === 'needs_review'), cls: 'text-amber-300' },
-    { label: 'Low confidence', n: count(r => r.status === 'low_confidence'), cls: 'text-orange-300' },
-    { label: 'Calendar went stale', n: count(r => r.status === 'stale'), cls: 'text-red-300' },
-    { label: 'Not reviewed here', n: outOfScope.length, cls: 'text-slate-300' },
-  ];
+  const all = useMemo(() => rows ?? [], [rows]);
+  const byId = useMemo(() => new Map(all.map(r => [r.id, r])), [all]);
+  const clubs = all.filter(r => r.status !== 'out_of_scope' && r.scope !== 'alloy');
+  const alloy = all.filter(r => r.scope === 'alloy');
+  const outOfScope = all.filter(r => r.status === 'out_of_scope' && r.scope !== 'alloy');
+  const trackerClientIds = new Set((tracker?.rows ?? []).map(t => t.clientId).filter(Boolean) as string[]);
+  const alloyOffSheet = alloy.filter(r => !trackerClientIds.has(r.id));
+
   const q = search.trim().toLowerCase();
-  const visible = reviewable
-    .filter(r => filter === 'all' || (filter === 'review' ? REVIEW.includes(r.status) : r.status === 'confirmed' || r.status === 'sheet' || r.status === 'skipped'))
-    .filter(r => !q || r.name.toLowerCase().includes(q));
+  const match = (s: string | null | undefined) => !q || (s || '').toLowerCase().includes(q);
+  const visibleClubs = clubs
+    .filter(r => filter === 'all' || (filter === 'review' ? REVIEW.includes(r.status) : r.status === 'confirmed' || r.status === 'skipped'))
+    .filter(r => match(r.name));
+  const visibleSheet = (tracker?.rows ?? []).filter(t => match(t.location) || match(t.clientName) || match(t.calendarName));
+  const visibleOffSheet = alloyOffSheet.filter(r => match(r.name));
+
+  const count = (list: BookingCalendarOverview[], pred: (r: BookingCalendarOverview) => boolean) => list.filter(pred).length;
+  const sheetProblems = (tracker?.rows ?? []).filter(t => t.status === 'unmatched' || t.status === 'ambiguous' || t.status === 'duplicate').length;
+  const tiles = group === 'clubs'
+    ? [
+        { label: 'Confirmed', n: count(clubs, r => r.status === 'confirmed'), cls: 'text-emerald-300' },
+        { label: 'Needs review', n: count(clubs, r => r.status === 'needs_review'), cls: 'text-amber-300' },
+        { label: 'Low confidence', n: count(clubs, r => r.status === 'low_confidence'), cls: 'text-orange-300' },
+        { label: 'Calendar went stale', n: count(clubs, r => r.status === 'stale'), cls: 'text-red-300' },
+        { label: 'Not reviewed here', n: outOfScope.length, cls: 'text-slate-300' },
+      ]
+    : [
+        { label: 'Rows on tracker sheet', n: tracker?.rows.length ?? 0, cls: 'text-white' },
+        { label: 'Synced from sheet', n: (tracker?.rows ?? []).filter(t => t.status === 'matched').length, cls: 'text-emerald-300' },
+        { label: 'Sheet rows to fix', n: sheetProblems, cls: sheetProblems ? 'text-red-300' : 'text-slate-300' },
+        { label: 'Calendar went stale', n: count(alloy, r => r.status === 'stale'), cls: 'text-red-300' },
+        { label: 'Alloy not on sheet', n: alloyOffSheet.length, cls: alloyOffSheet.length ? 'text-amber-300' : 'text-slate-300' },
+      ];
 
   const replace = (row: BookingCalendarOverview) => setRows(rs => (rs ?? []).map(r => (r.id === row.id ? row : r)));
+  const toggleOpen = (id: string) => setOpen(o => (o === id ? null : id));
+
+  const reviewRows = (list: BookingCalendarOverview[], empty: string) => (
+    <div className="overflow-x-auto rounded-xl border border-slate-800">
+      <table className="w-full text-sm">
+        <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
+          <tr>
+            <th className="px-3 py-2 text-left">Club</th>
+            <th className="px-3 py-2 text-left">Status</th>
+            <th className="px-3 py-2 text-left">Calendar(s)</th>
+            <th className="px-3 py-2 text-left">Confidence</th>
+            <th className="px-3 py-2 text-right">Bookings last month</th>
+            <th className="px-3 py-2"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">{empty}</td></tr>}
+          {list.map(r => {
+            const sugNames = (r.detection?.calendars ?? []).filter(c => c.suggested).map(c => c.name);
+            const names = r.saved.ids.length ? r.saved.names : sugNames;
+            return (
+              <Fragment key={r.id}>
+                <tr className="border-t border-slate-800/70 hover:bg-slate-900/40">
+                  <td className="px-3 py-2 text-white">{r.name}</td>
+                  <td className="px-3 py-2"><StatusPill status={r.status} /></td>
+                  <td className="px-3 py-2 text-slate-300">
+                    {names.length ? names.join(' + ') : <span className="text-slate-500">—</span>}
+                    {!r.saved.ids.length && sugNames.length > 0 && <span className="ml-1.5 text-[10px] text-slate-500">(suggested)</span>}
+                  </td>
+                  <td className="px-3 py-2 text-xs text-slate-400">
+                    {r.detection ? (r.detection.confidence === 'high' ? 'High' : 'Low') : '—'}
+                    {r.detection?.note && <span className="block text-[11px] text-slate-500">{r.detection.note}</span>}
+                  </td>
+                  <td className="px-3 py-2 text-right text-slate-300 whitespace-nowrap"><LastMonth r={r} /></td>
+                  <td className="px-3 py-2 text-right">
+                    <button type="button" onClick={() => toggleOpen(r.id)}
+                      className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white hover:border-slate-500">
+                      {open === r.id ? 'Close' : r.editable ? 'Review' : 'View'}
+                    </button>
+                  </td>
+                </tr>
+                {open === r.id && (
+                  <tr className="bg-slate-950/60">
+                    <td colSpan={6} className="px-3 py-3">
+                      <BookingCalendarPicker key={`${r.source}:${r.saved.ids.join(',')}`} row={r} onSaved={replace} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
     <div className="mt-5 space-y-4">
+      <div className="flex gap-1 border-b border-slate-800">
+        {([['clubs', `Other clubs${rows ? ` (${clubs.length})` : ''}`], ['alloy', `Alloy${rows ? ` (${alloy.length})` : ''}`]] as [Group, string][]).map(([g, label]) => (
+          <button key={g} type="button" onClick={() => { setGroup(g); setOpen(null); }}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm ${group === g ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {tiles.map(t => (
           <div key={t.label} className="rounded-xl border border-slate-800 bg-slate-900/60 px-4 py-3">
@@ -58,88 +162,117 @@ export default function BookingCalendarsClient() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
-        {(['review', 'confirmed', 'all'] as Filter[]).map(f => (
+        {group === 'clubs' && (['review', 'confirmed', 'all'] as Filter[]).map(f => (
           <button key={f} type="button" onClick={() => setFilter(f)}
             className={`rounded-lg px-3 py-1.5 text-xs ${filter === f ? 'bg-blue-600 text-white' : 'border border-slate-700 text-slate-300 hover:text-white'}`}>
             {f === 'review' ? 'Needs review' : f === 'confirmed' ? 'Confirmed / skipped' : 'All'}
           </button>
         ))}
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search clubs"
-          className="ml-2 w-56 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white placeholder:text-slate-500" />
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder={group === 'alloy' ? 'Search locations or calendars' : 'Search clubs'}
+          className="w-64 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white placeholder:text-slate-500" />
         <button type="button" onClick={load} disabled={loading}
           className="ml-auto rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:text-white disabled:opacity-50">
-          {loading ? 'Detecting…' : 'Re-detect all'}
+          {loading ? 'Loading…' : group === 'alloy' ? 'Re-read sheet' : 'Re-detect all'}
         </button>
       </div>
 
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
-      {!rows && loading && <p className="py-10 text-center text-sm text-slate-500">Reading the GHL cache for every club…</p>}
+      {!rows && loading && <p className="py-10 text-center text-sm text-slate-500">Reading the GHL cache and the tracker sheet…</p>}
 
-      {rows && (
-        <div className="overflow-x-auto rounded-xl border border-slate-800">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
-              <tr>
-                <th className="px-3 py-2 text-left">Club</th>
-                <th className="px-3 py-2 text-left">Status</th>
-                <th className="px-3 py-2 text-left">Calendar(s)</th>
-                <th className="px-3 py-2 text-left">Confidence</th>
-                <th className="px-3 py-2 text-right">Bookings last month</th>
-                <th className="px-3 py-2"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-slate-500">Nothing here.</td></tr>}
-              {visible.map(r => {
-                const sugNames = (r.detection?.calendars ?? []).filter(c => c.suggested).map(c => c.name);
-                const names = r.saved.ids.length ? r.saved.names : sugNames;
-                return [
-                  <tr key={r.id} className="border-t border-slate-800/70 hover:bg-slate-900/40">
-                    <td className="px-3 py-2 text-white">{r.name}</td>
-                    <td className="px-3 py-2"><StatusPill status={r.status} /></td>
-                    <td className="px-3 py-2 text-slate-300">
-                      {names.length ? names.join(' + ') : <span className="text-slate-500">—</span>}
-                      {!r.saved.ids.length && sugNames.length > 0 && <span className="ml-1.5 text-[10px] text-slate-500">(suggested)</span>}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-slate-400">
-                      {r.fromSheet ? 'Tracker sheet' : r.detection ? (r.detection.confidence === 'high' ? 'High' : 'Low') : '—'}
-                      {r.detection?.note && <span className="block text-[11px] text-slate-500">{r.detection.note}</span>}
-                    </td>
-                    <td className="px-3 py-2 text-right text-slate-300 whitespace-nowrap">
-                      {r.lastMonth ? <>{r.lastMonth.total} <span className="text-slate-500">({r.lastMonth.paid} paid) · {monthLabel(r.lastMonth.month)}</span></> : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <button type="button" onClick={() => setOpen(open === r.id ? null : r.id)}
-                        className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white hover:border-slate-500">
-                        {open === r.id ? 'Close' : r.editable ? 'Review' : 'View'}
-                      </button>
-                    </td>
-                  </tr>,
-                  open === r.id && (
-                    <tr key={`${r.id}-open`} className="bg-slate-950/60">
-                      <td colSpan={6} className="px-3 py-3">
-                        <BookingCalendarPicker key={`${r.source}:${r.saved.ids.join(',')}`} row={r} onSaved={replace} />
-                      </td>
-                    </tr>
-                  ),
-                ];
-              })}
-            </tbody>
-          </table>
-        </div>
+      {rows && group === 'clubs' && (
+        <>
+          {reviewRows(visibleClubs, 'Nothing here.')}
+          {outOfScope.length > 0 && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+              <button type="button" onClick={() => setShowOut(s => !s)} className="text-xs text-slate-400 hover:text-white">
+                {showOut ? '▾' : '▸'} {outOfScope.length} clients not reviewed here (no CRM access, no GHL, or rollups)
+              </button>
+              {showOut && (
+                <ul className="mt-2 grid gap-x-6 gap-y-0.5 text-xs text-slate-400 sm:grid-cols-2 lg:grid-cols-3">
+                  {outOfScope.map(r => <li key={r.id}><span className="text-slate-300">{r.name}</span> — {r.scopeLabel}</li>)}
+                </ul>
+              )}
+            </div>
+          )}
+        </>
       )}
 
-      {rows && outOfScope.length > 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-          <button type="button" onClick={() => setShowOut(s => !s)} className="text-xs text-slate-400 hover:text-white">
-            {showOut ? '▾' : '▸'} {outOfScope.length} clients not reviewed here (no CRM access, no GHL, or rollups)
-          </button>
-          {showOut && (
-            <ul className="mt-2 grid gap-x-6 gap-y-0.5 text-xs text-slate-400 sm:grid-cols-2 lg:grid-cols-3">
-              {outOfScope.map(r => <li key={r.id}><span className="text-slate-300">{r.name}</span> — {r.scopeLabel}</li>)}
-            </ul>
-          )}
-        </div>
+      {rows && group === 'alloy' && (
+        <>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Tracker sheet</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Every row of the marketing team&apos;s booking-calendar sheet as it is now, and the dashboard location it updates. The daily sync copies
+              the calendar onto the matched location; a location confirmed here in admin keeps its own pick. Fix names in the sheet when a row doesn&apos;t match.
+            </p>
+          </div>
+          {tracker?.error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">Couldn&apos;t read the tracker sheet: {tracker.error}</p>}
+          <div className="overflow-x-auto rounded-xl border border-slate-800">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 text-left">Sheet location</th>
+                  <th className="px-3 py-2 text-left">Calendar name</th>
+                  <th className="px-3 py-2 text-left">Platform</th>
+                  <th className="px-3 py-2 text-left">Calendar link</th>
+                  <th className="px-3 py-2 text-left">Dashboard location</th>
+                  <th className="px-3 py-2 text-left">Sync</th>
+                  <th className="px-3 py-2 text-right">Bookings last month</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleSheet.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-slate-500">{tracker?.rows.length ? 'No rows match the search.' : 'No rows.'}</td></tr>}
+                {visibleSheet.map((t, i) => {
+                  const r = t.clientId ? byId.get(t.clientId) : undefined;
+                  const [label, cls] = TRACKER_STATUS[t.status];
+                  const stale = r?.health && !r.health.ok;
+                  return (
+                    <Fragment key={`${t.location}-${i}`}>
+                      <tr className="border-t border-slate-800/70 hover:bg-slate-900/40">
+                        <td className="px-3 py-2 text-white">{t.location}</td>
+                        <td className="px-3 py-2 text-slate-300">{t.calendarName}</td>
+                        <td className="px-3 py-2 text-slate-400">{t.platform || '—'}</td>
+                        <td className="px-3 py-2 text-xs max-w-[260px] truncate">
+                          {t.link ? <a href={t.link} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline" title={t.link}>{shortLink(t.link)}</a> : <span className="text-slate-500">—</span>}
+                        </td>
+                        <td className="px-3 py-2 text-slate-300">
+                          {t.clientName ?? (t.candidates.length ? <span className="text-amber-300">{t.candidates.join(' / ')}</span> : <span className="text-slate-500">—</span>)}
+                        </td>
+                        <td className={`px-3 py-2 text-xs ${cls}`}>
+                          {label}
+                          {r?.tracker?.syncedAt && t.status === 'matched' && <span className="block text-[11px] text-slate-500">last synced {dateLabel(r.tracker.syncedAt)}</span>}
+                          {t.status === 'matched' && r && !r.saved.ids.length && <span className="block text-[11px] text-amber-300">calendar not found in GHL cache</span>}
+                          {stale && <span className="block text-[11px] text-red-300">{r!.health!.problems.join(' · ')}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right text-slate-300 whitespace-nowrap">
+                          <LastMonth r={r} />
+                          {r && t.status === 'protected' && (
+                            <button type="button" onClick={() => toggleOpen(r.id)} className="ml-2 text-xs text-blue-400 hover:underline">{open === r.id ? 'close' : 'view'}</button>
+                          )}
+                        </td>
+                      </tr>
+                      {r && open === r.id && (
+                        <tr className="bg-slate-950/60">
+                          <td colSpan={7} className="px-3 py-3">
+                            <BookingCalendarPicker key={`${r.source}:${r.saved.ids.join(',')}`} row={r} onSaved={replace} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="pt-2">
+            <h2 className="text-sm font-semibold text-white">Alloy locations not on the tracker sheet</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Active Alloy dashboards no sheet row matches. Add them to the sheet, or confirm a calendar here from the GHL cache suggestion.
+            </p>
+          </div>
+          {reviewRows(visibleOffSheet, 'Every Alloy location is on the tracker sheet.')}
+        </>
       )}
     </div>
   );
