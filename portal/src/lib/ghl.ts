@@ -425,6 +425,10 @@ export interface GhlLeadRow {
   fromGoogle?: boolean;
   // Google campaign id from the attribution landing URL (googleCampaignIdFromUrl), '' if none
   googleCampaignId?: string;
+  // contact no longer exists in GHL (the club deleted it) — from the nightly
+  // cache (lib/ghlOurCampaigns.ts loadDeletedLeadContacts) or a "not found"
+  // lookup in fetchUntaggedAdFormContacts. Still counts (user decision 2026-12-22).
+  deleted?: boolean;
 }
 
 export interface GhlLeadsFetchResult {
@@ -583,6 +587,14 @@ export async function fetchUntaggedAdFormContacts(opts: {
             fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
             googleCampaignId: contactGoogleCampaignId(c),
           };
+        } else if (res.status === 400 || res.status === 404) {
+          // GHL: 400 "Contact not found for id" — the club deleted the contact
+          // after the submission (Alloy Southlake Dec 19 2026). collectGhlLeads
+          // then judges the submission by its own utm_campaign.
+          const msg = await res.text().catch(() => '');
+          if (/not\s*found/i.test(msg)) {
+            row = { campaignId: '', date: '', contactId: id, name: '', email: '', phone: '', tags: [], hasAttribution: false, attributionCampaigns: [], deleted: true };
+          }
         }
       } catch { /* skipped */ }
       _untaggedContactCache.set(key, { expires: Date.now() + TTL_MS, row });
@@ -864,6 +876,12 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 //      submitters from another agency's "KISS - PRESALE" ads stay out. Their
 //      contacts come from fetchUntaggedAdFormContacts (untaggedContacts).
 // Test entries (isTestSubmission) never count.
+//   4. (user decision 2026-12-22, Alloy Southlake Dec 19: an Ad Form lead from
+//      our campaign whose contact the club deleted) DELETED contacts still count.
+//      deletedContacts = contacts the nightly cache saw before they vanished from
+//      GHL, with their last-seen tags; they go through rules 1–2 like live ones.
+//      A deleted contact the cache never saw (untaggedContacts row with deleted)
+//      counts under rule 3, judged by the submission's own utm_campaign.
 export interface GhlLeadEntry {
   contactId: string;
   contact: GhlLeadRow | undefined;
@@ -885,8 +903,11 @@ export function collectGhlLeads(opts: {
   until: string;
   untaggedContacts?: GhlLeadRow[];
   isOurCampaign?: (campaign: string) => boolean;
+  deletedContacts?: GhlLeadRow[];
 }): GhlLeadEntry[] {
-  const { leads, submissions, leadsTag, timezone, since, until, isOurCampaign } = opts;
+  const { submissions, leadsTag, timezone, since, until, isOurCampaign } = opts;
+  const liveIds = new Set(opts.leads.map(r => r.contactId));
+  const leads = [...opts.leads, ...(opts.deletedContacts || []).filter(r => !liveIds.has(r.contactId))];
   const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
   const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
   const excludedTags = parseExcludedLeadsTags(leadsTag);
@@ -913,7 +934,9 @@ export function collectGhlLeads(opts: {
       const u = untaggedById.get(s.contactId);
       if (!tagConfigured || !s.formName || !u || !isOurCampaign) continue;
       if (excludedTags.length && u.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
-      if (!(u.attributionCampaigns || []).some(c => isOurCampaign(c))) continue;
+      // a deleted contact has no attribution left to read: the submission's own utm_campaign decides (rule 4)
+      const camps = u.deleted ? [s.campaignId].filter(Boolean) : (u.attributionCampaigns || []);
+      if (!camps.some(c => isOurCampaign(c))) continue;
       contact = u;
     }
     if (isTestSubmission(s.submittedName || contact?.name || '', contact?.email || '')) continue;

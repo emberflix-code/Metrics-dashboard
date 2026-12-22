@@ -250,7 +250,7 @@ let _cpaWonLeads: { day: string; name: string }[] = [];
 // booked-appointment set the Bookings card uses. Null = not in GHL mode or
 // the fetch failed, in which case the Leads card keeps Meta's own number.
 let _ghlLeadsByDay: Record<string, number> | null = null;
-let _ghlLeadRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; booked: boolean; googleCampaignId?: string }[] = [];
+let _ghlLeadRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; booked: boolean; googleCampaignId?: string; deleted?: boolean }[] = [];
 // Booked GHL contacts for the current range — feeds the clickable Bookings
 // card's modal. Same rows the card's count is summed from.
 let _ghlBookingRows: { day: string; contactId: string; name: string; email: string; phone: string; tags: string[]; cancelled: boolean }[] = [];
@@ -3776,7 +3776,7 @@ async function fetchGhlLeadsForClient(since: string, until: string): Promise<voi
   try {
     const res = await fetch(`/api/ghl/leads?since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`);
     const json = await res.json() as {
-      leads?: { contactId: string; name: string; email: string; phone: string; day: string; tags: string[]; booked: boolean }[];
+      leads?: { contactId: string; name: string; email: string; phone: string; day: string; tags: string[]; booked: boolean; deleted?: boolean }[];
       enabled?: boolean;
       error?: string;
       timezone?: string;
@@ -5341,7 +5341,7 @@ if (typeof window !== 'undefined') {
               <span class="w-6 shrink-0 text-right text-xs text-slate-500 font-mono pt-0.5">${i + 1}.</span>
               <div class="min-w-0 flex-1">
               <div class="flex items-start justify-between gap-3">
-                <span class="text-sm text-white font-medium">${esc(r.name || '(no name)')}${r.booked ? ' <span class="text-[10px] text-teal-300">booked</span>' : ''}</span>
+                <span class="text-sm text-white font-medium">${esc(r.name || '(no name)')}${r.booked ? ' <span class="text-[10px] text-teal-300">booked</span>' : ''}${r.deleted ? ' <span class="text-[10px] text-slate-500" title="This contact was deleted in GoHighLevel after the lead came in. It still counts: the lead came from your ads.">deleted in GHL</span>' : ''}</span>
                 <span class="text-xs text-slate-500 font-mono whitespace-nowrap">${_dpDisplay(r.day)}</span>
               </div>
               ${contact ? `<div class="mt-0.5 text-xs text-slate-400">${contact}</div>` : ''}
