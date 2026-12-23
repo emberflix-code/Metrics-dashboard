@@ -21,6 +21,7 @@ import { syncBookingCalendars } from './bookingCalendars';
 import { getAllGoogleCustomerIds, syncGoogleAdsCustomer } from './googleAds';
 import { getChatgptAdsClientIds, syncChatgptAdsClient } from './chatgptAds';
 import { syncAllGhlCaches } from './ghlCache';
+import { syncAccountActivity } from './metaActivity';
 
 const RUN_INTERVAL_MS = 24 * 60 * 60 * 1000; // once a day
 const PAUSE_BETWEEN_ACCOUNTS_MS = 20_000; // same deliberate pacing as the manual backfill queue, to avoid Meta rate limits
@@ -166,6 +167,18 @@ async function runDailySync() {
       console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'run:account:threw', accountId, error: err instanceof Error ? err.message : String(err) }));
     }
     await new Promise(r => setTimeout(r, PAUSE_BETWEEN_ACCOUNTS_MS));
+  }
+
+  // Marketing log: each account's Meta activity log since the last run (one or
+  // a few requests per account; people's changes only, see lib/metaActivity.ts).
+  for (const accountId of accountIds) {
+    try {
+      const r = await syncAccountActivity(accountId);
+      console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: r.error ? 'run:metaActivity:error' : 'run:metaActivity:done', ...r }));
+    } catch (err) {
+      console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'run:metaActivity:threw', accountId, error: err instanceof Error ? err.message : String(err) }));
+    }
+    await new Promise(r => setTimeout(r, 2_000));
   }
 
   // Google Ads accounts for clients whose Google dashboard reads from the API

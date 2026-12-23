@@ -5,6 +5,8 @@ import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import DashboardClient from './DashboardClient';
+import WhatWeChanged from './WhatWeChanged';
+import { approvedChangesForClient } from '@/lib/marketingLog';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
 
 interface BmConnectionRow {
@@ -32,6 +34,8 @@ interface ClientRow {
   cpa_sheet_tab: string;
   show_ltv: boolean;
   show_meta_lead_names: boolean;
+  id: string;
+  show_marketing_changes: boolean;
   ltv_value: number;
   show_creative_campaign_breakdown: boolean;
   show_creatives_v3: boolean;
@@ -88,7 +92,7 @@ export default async function DashboardPage({
   void decrypt(connections[0].token_enc);
 
   const [client] = await query<ClientRow>(
-    `SELECT c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
+    `SELECT c.id, c.show_marketing_changes, c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
             c.sheet_id, c.sheet_tab, c.google_sheet_tab, c.use_sheet_for_leads,
             c.google_data_source, c.google_ads_customer_ids,
             c.leads_source, c.show_bookings, c.show_book_rate,
@@ -150,6 +154,8 @@ export default async function DashboardPage({
   }
 
   const impersonatedBy = session.user.impersonatedBy;
+  // Admin-approved changes only, and only when the client's switch is on (lib/marketingLog.ts).
+  const marketingChanges = client?.show_marketing_changes ? await approvedChangesForClient(client.id, { limit: 12 }).catch(() => []) : [];
 
   return (
     <>
@@ -205,6 +211,7 @@ export default async function DashboardPage({
         isAdminView={!!impersonatedBy && impersonatedBy.role !== 'coach'}
         autoLoginToken={autoLoginToken}
       />
+      {marketingChanges.length > 0 && <WhatWeChanged changes={marketingChanges} />}
     </>
   );
 }

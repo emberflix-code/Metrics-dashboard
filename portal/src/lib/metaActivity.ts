@@ -1,0 +1,276 @@
+// Marketing log sync: copies each ad account's Meta activity log
+// (GET /act_<id>/activities) into meta_activity_events, people's changes only
+// (see keepEvent). Nightly from syncScheduler.ts; a one-off backfill passes an
+// explicit window. Idempotent: events are keyed by a hash of their content
+// (Meta gives activities no id), so overlapping windows never duplicate.
+import crypto from 'crypto';
+import { query } from './db';
+import { decrypt } from './crypto';
+import { keepEvent } from './metaActivityFormat';
+
+const GRAPH = 'https://graph.facebook.com/v22.0';
+const FIELDS = 'event_type,translated_event_type,event_time,actor_id,actor_name,application_name,object_id,object_name,object_type,extra_data';
+const FETCH_TIMEOUT_MS = 30_000;
+/** First nightly run for an account with no state: this far back (the backfill script goes further). */
+const FIRST_RUN_DAYS = 30;
+/** Re-read this much before the last stored event, for events Meta records late. */
+const OVERLAP_MS = 24 * 60 * 60 * 1000;
+
+interface RawActivity {
+  event_type?: string; translated_event_type?: string; event_time?: string;
+  actor_id?: string; actor_name?: string; application_name?: string;
+  object_id?: string; object_name?: string; object_type?: string; extra_data?: string;
+}
+
+async function tokenFor(accountId: string): Promise<string> {
+  const [row] = await query<{ token_enc: string }>(
+    `SELECT token_enc FROM agency_bm_connections WHERE $1 = ANY(account_ids) OR ('act_' || $1) = ANY(account_ids) LIMIT 1`, [accountId]);
+  if (!row) throw new Error(`No Meta connection found for ad account ${accountId}`);
+  return decrypt(row.token_enc);
+}
+
+/** One page, with the rate-limit patience of the main sync (codes 4 / 17 / 80004). Throws on failure. */
+async function fetchPage(url: string): Promise<{ data: RawActivity[]; next: string | null }> {
+  let lastErr = 'Meta API error';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      const j = await res.json() as { data?: RawActivity[]; paging?: { next?: string }; error?: { code?: number; message?: string } };
+      if (!j.error) return { data: j.data ?? [], next: j.paging?.next ?? null };
+      lastErr = j.error.message || lastErr;
+      const rateLimited = j.error.code === 4 || j.error.code === 17 || j.error.code === 80004;
+      const transient = rateLimited || j.error.code === 1 || j.error.code === 2;
+      if (!transient) break;
+      await new Promise(r => setTimeout(r, rateLimited ? 20_000 * (attempt + 1) : 1_000 * (attempt + 1)));
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : String(e);
+      await new Promise(r => setTimeout(r, 1_000 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error(lastErr);
+}
+
+/**
+ * Ad set id from the raw extra_data TEXT. The activity log uses Meta's legacy
+ * names: its "campaign_id" is the AD SET (and object_type CAMPAIGN = ad set,
+ * CAMPAIGN_GROUP = campaign). Meta ids exceed 2^53, so they are read from the
+ * string, never from JSON.parse'd numbers.
+ */
+export function adsetIdFromExtra(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const m = /"campaign_id"\s*:\s*(?:\{[^}]*?"new"\s*:\s*)?"?(\d{6,})/.exec(raw);
+  return m ? m[1] : null;
+}
+
+/**
+ * Stable id for an event. Image/creative events carry signed CDN URLs whose
+ * query string (tokens, expiry, gid) changes on every fetch, so URL query
+ * strings are dropped before hashing — otherwise each run re-inserts them.
+ */
+export function eventKey(e: RawActivity): string {
+  const extra = (e.extra_data ?? '').replace(/(https?:[^"?\s]*)\?[^"\s]*/g, '$1');
+  return crypto.createHash('sha1')
+    .update([e.event_time, e.event_type, e.object_id, e.actor_id, extra].map(v => v ?? '').join('|'))
+    .digest('hex');
+}
+
+export interface ActivitySyncResult { accountId: string; fetched: number; kept: number; inserted: number; pages: number; complete: boolean; error?: string }
+
+/**
+ * Sync one account's activity log. Without `since`, continues from the stored
+ * watermark (minus a day of overlap) or the last FIRST_RUN_DAYS. The watermark
+ * only advances when the whole window was read.
+ */
+export async function syncAccountActivity(
+  accountId: string,
+  opts: { since?: Date; until?: Date; deadlineMs?: number; dry?: boolean } = {},
+): Promise<ActivitySyncResult> {
+  const id = accountId.replace(/^act_/, '');
+  const result: ActivitySyncResult = { accountId: id, fetched: 0, kept: 0, inserted: 0, pages: 0, complete: false };
+  const runStart = new Date();
+  const deadline = Date.now() + (opts.deadlineMs ?? 4 * 60_000);
+  try {
+    const token = await tokenFor(id);
+    let since = opts.since;
+    if (!since) {
+      const [st] = await query<{ synced_until: string | null }>(`SELECT synced_until FROM meta_activity_state WHERE account_id = $1`, [id]);
+      since = st?.synced_until ? new Date(new Date(st.synced_until).getTime() - OVERLAP_MS) : new Date(Date.now() - FIRST_RUN_DAYS * 86_400_000);
+    }
+    const until = opts.until ?? runStart;
+    const url = new URL(`${GRAPH}/act_${id}/activities`);
+    url.searchParams.set('fields', FIELDS);
+    url.searchParams.set('since', String(Math.floor(since.getTime() / 1000)));
+    url.searchParams.set('until', String(Math.floor(until.getTime() / 1000)));
+    url.searchParams.set('limit', '500');
+    url.searchParams.set('access_token', token);
+
+    let next: string | null = url.toString();
+    while (next) {
+      if (Date.now() > deadline) break;
+      const page: { data: RawActivity[]; next: string | null } = await fetchPage(next);
+      result.pages++;
+      result.fetched += page.data.length;
+      const keep = page.data.filter(e => e.event_time && keepEvent(e));
+      result.kept += keep.length;
+      if (keep.length && !opts.dry) result.inserted += await insertEvents(id, keep);
+      next = page.next;
+    }
+    result.complete = !next;
+    if (!opts.dry) {
+      // Every run, so rows for objects the entity sync hadn't seen yet fill in later.
+      await resolveCampaigns(id, token, deadline + 60_000);
+      // A partial read keeps the old watermark so the next run re-reads the gap.
+      await query(
+        `INSERT INTO meta_activity_state (account_id, synced_until, backfilled_from, last_run_at, last_error, updated_at)
+         VALUES ($1, $2, $3, now(), NULL, now())
+         ON CONFLICT (account_id) DO UPDATE SET
+           synced_until = CASE WHEN $4 AND (meta_activity_state.synced_until IS NULL OR $2 > meta_activity_state.synced_until) THEN $2 ELSE meta_activity_state.synced_until END,
+           backfilled_from = CASE WHEN $4 AND (meta_activity_state.backfilled_from IS NULL OR $3 < meta_activity_state.backfilled_from) THEN $3 ELSE meta_activity_state.backfilled_from END,
+           last_run_at = now(), last_error = NULL, updated_at = now()`,
+        [id, result.complete ? until.toISOString() : null, result.complete ? since.toISOString() : null, result.complete]);
+    }
+  } catch (err) {
+    result.error = err instanceof Error ? err.message : String(err);
+    if (!opts.dry) {
+      await query(
+        `INSERT INTO meta_activity_state (account_id, last_run_at, last_error, updated_at) VALUES ($1, now(), $2, now())
+         ON CONFLICT (account_id) DO UPDATE SET last_run_at = now(), last_error = $2, updated_at = now()`, [id, result.error]).catch(() => {});
+    }
+  }
+  return result;
+}
+
+async function insertEvents(accountId: string, events: RawActivity[]): Promise<number> {
+  const keys: string[] = [], times: string[] = [], types: string[] = [], ttypes: string[] = [], actorIds: string[] = [], actorNames: string[] = [];
+  const apps: string[] = [], objTypes: string[] = [], objIds: string[] = [], objNames: string[] = [], camps: (string | null)[] = [], extras: (string | null)[] = [];
+  const adsets: (string | null)[] = [];
+  for (const e of events) {
+    keys.push(eventKey(e));
+    times.push(new Date(e.event_time!).toISOString());
+    types.push(e.event_type ?? ''); ttypes.push(e.translated_event_type ?? '');
+    actorIds.push(String(e.actor_id ?? '')); actorNames.push(e.actor_name ?? '');
+    apps.push(e.application_name ?? '');
+    objTypes.push(e.object_type ?? ''); objIds.push(String(e.object_id ?? '')); objNames.push(e.object_name ?? '');
+    camps.push(e.object_type === 'CAMPAIGN_GROUP' && e.object_id ? String(e.object_id) : null);
+    adsets.push(e.object_type === 'CAMPAIGN' && e.object_id ? String(e.object_id) : e.object_type === 'ADGROUP' ? adsetIdFromExtra(e.extra_data) : null);
+    // Keep the raw text: jsonb keeps big numbers exactly.
+    let extra: string | null = e.extra_data ?? null;
+    if (extra) { try { JSON.parse(extra); } catch { extra = JSON.stringify({ raw: extra }); } }
+    extras.push(extra);
+  }
+  const rows = await query<{ event_key: string }>(
+    `INSERT INTO meta_activity_events (account_id, event_key, event_time, event_type, translated_event_type, actor_id, actor_name,
+            application_name, object_type, object_id, object_name, campaign_id, extra_data, adset_id)
+     SELECT $1, t.k, t.tm, t.ty, t.tt, t.ai, t.an, t.ap, t.ot, t.oi, t.onm, t.ci, t.ex::jsonb, t.asid
+       FROM unnest($2::text[], $3::timestamptz[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[], $14::text[])
+            AS t(k, tm, ty, tt, ai, an, ap, ot, oi, onm, ci, ex, asid)
+     ON CONFLICT (account_id, event_key) DO NOTHING
+     RETURNING event_key`,
+    [accountId, keys, times, types, ttypes, actorIds, actorNames, apps, objTypes, objIds, objNames, camps, extras, adsets]);
+  // Every person/tool seen, for the admin "Meta people" mapping (name kept current).
+  const seen = new Map<string, string>();
+  for (const e of events) if (e.actor_id && e.actor_name) seen.set(String(e.actor_id), e.actor_name);
+  if (seen.size) {
+    await query(
+      `INSERT INTO marketer_meta_actors (actor_id, actor_name)
+       SELECT * FROM unnest($1::text[], $2::text[])
+       ON CONFLICT (actor_id) DO UPDATE SET actor_name = EXCLUDED.actor_name`,
+      [Array.from(seen.keys()), Array.from(seen.values())]);
+  }
+  return rows.length;
+}
+
+/** GET /?ids=a,b,c (max 50) — one call per batch. A batch that errors (e.g. one deleted id) is skipped. */
+async function lookupIds<T>(ids: string[], fields: string, token: string, deadline: number): Promise<Map<string, T>> {
+  const out = new Map<string, T>();
+  for (let i = 0; i < ids.length && Date.now() < deadline; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    try {
+      const u = `${GRAPH}/?ids=${batch.join(',')}&fields=${encodeURIComponent(fields)}&access_token=${token}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      const j = await fetch(u, { signal: controller.signal }).then(r => r.json()).finally(() => clearTimeout(timer)) as Record<string, T> & { error?: { message?: string } };
+      if (j.error) { console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'lookupIds', error: j.error.message, ids: batch.length })); continue; }
+      for (const [k, v] of Object.entries(j)) out.set(k, v as T);
+    } catch (err) {
+      console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'lookupIds', error: err instanceof Error ? err.message : String(err) }));
+    }
+  }
+  return out;
+}
+
+/** Max ids looked up from Meta per account per run (the rest wait for the next run). */
+const MAX_LOOKUPS_PER_RUN = 500;
+
+/**
+ * Fill campaign_id / campaign_name: from the entity cache first, then a
+ * batched Meta lookup for ad sets, ads and campaigns the cache doesn't have
+ * (deleted or never-delivered builds are missing from the cache).
+ */
+async function resolveCampaigns(accountId: string, token: string, deadline: number): Promise<void> {
+  // 1. Ad set / ad -> campaign from the entity cache.
+  await query(
+    `UPDATE meta_activity_events e SET campaign_id = m.campaign_id
+       FROM meta_entities m
+      WHERE e.account_id = $1 AND e.campaign_id IS NULL AND e.adset_id IS NOT NULL
+        AND m.account_id = e.account_id AND m.level = 'adset' AND m.entity_id = e.adset_id AND m.campaign_id IS NOT NULL`, [accountId]);
+  await query(
+    `UPDATE meta_activity_events e SET campaign_id = m.campaign_id, adset_id = COALESCE(e.adset_id, m.adset_id)
+       FROM meta_entities m
+      WHERE e.account_id = $1 AND e.campaign_id IS NULL AND e.object_type = 'ADGROUP' AND e.object_id <> ''
+        AND m.account_id = e.account_id AND m.level = 'ad' AND m.entity_id = e.object_id AND m.campaign_id IS NOT NULL`, [accountId]);
+  // 2. Ad sets still unresolved: ask Meta which campaign each belongs to.
+  const missingAdsets = await query<{ adset_id: string }>(
+    `SELECT DISTINCT adset_id FROM meta_activity_events WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NOT NULL LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
+  if (missingAdsets.length) {
+    const found = await lookupIds<{ campaign?: { id: string; name?: string } }>(missingAdsets.map(r => r.adset_id), 'campaign{id,name}', token, deadline);
+    const ids: string[] = [], camps: string[] = [], names: string[] = [];
+    found.forEach((v, k) => { if (v.campaign?.id) { ids.push(k); camps.push(v.campaign.id); names.push(v.campaign.name ?? ''); } });
+    if (ids.length) {
+      await query(
+        `UPDATE meta_activity_events e SET campaign_id = t.c, campaign_name = NULLIF(t.n, '')
+           FROM unnest($2::text[], $3::text[], $4::text[]) AS t(a, c, n)
+          WHERE e.account_id = $1 AND e.campaign_id IS NULL AND e.adset_id = t.a`, [accountId, ids, camps, names]);
+    }
+  }
+  // 2b. Ads with no ad set in their data and unknown to the cache: ask Meta.
+  const missingAds = await query<{ object_id: string }>(
+    `SELECT DISTINCT object_id FROM meta_activity_events
+      WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NULL AND object_type = 'ADGROUP' AND object_id <> '' LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
+  if (missingAds.length && Date.now() < deadline) {
+    const found = await lookupIds<{ adset_id?: string; campaign?: { id: string; name?: string } }>(missingAds.map(r => r.object_id), 'adset_id,campaign{id,name}', token, deadline);
+    const ids: string[] = [], adsets: string[] = [], camps: string[] = [], names: string[] = [];
+    found.forEach((v, k) => { if (v.campaign?.id) { ids.push(k); adsets.push(v.adset_id ?? ''); camps.push(v.campaign.id); names.push(v.campaign.name ?? ''); } });
+    if (ids.length) {
+      await query(
+        `UPDATE meta_activity_events e SET campaign_id = t.c, campaign_name = NULLIF(t.n, ''), adset_id = NULLIF(t.s, '')
+           FROM unnest($2::text[], $3::text[], $4::text[], $5::text[]) AS t(o, s, c, n)
+          WHERE e.account_id = $1 AND e.campaign_id IS NULL AND e.object_type = 'ADGROUP' AND e.object_id = t.o`, [accountId, ids, adsets, camps, names]);
+    }
+  }
+  // 3. Campaign names: entity cache, then Meta for the rest.
+  await query(
+    `UPDATE meta_activity_events e SET campaign_name = m.name
+       FROM meta_entities m
+      WHERE e.account_id = $1 AND e.campaign_id IS NOT NULL AND e.campaign_name IS NULL
+        AND m.account_id = e.account_id AND m.level = 'campaign' AND m.entity_id = e.campaign_id`, [accountId]);
+  await query(
+    `UPDATE meta_activity_events SET campaign_name = object_name
+      WHERE account_id = $1 AND campaign_name IS NULL AND object_type = 'CAMPAIGN_GROUP' AND object_name <> ''`, [accountId]);
+  const missingNames = await query<{ campaign_id: string }>(
+    `SELECT DISTINCT campaign_id FROM meta_activity_events WHERE account_id = $1 AND campaign_id IS NOT NULL AND campaign_name IS NULL LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
+  if (missingNames.length) {
+    const found = await lookupIds<{ name?: string }>(missingNames.map(r => r.campaign_id), 'name', token, deadline);
+    const ids: string[] = [], names: string[] = [];
+    found.forEach((v, k) => { if (v.name) { ids.push(k); names.push(v.name); } });
+    if (ids.length) {
+      await query(
+        `UPDATE meta_activity_events e SET campaign_name = t.n FROM unnest($2::text[], $3::text[]) AS t(c, n)
+          WHERE e.account_id = $1 AND e.campaign_id = t.c AND e.campaign_name IS NULL`, [accountId, ids, names]);
+    }
+  }
+}

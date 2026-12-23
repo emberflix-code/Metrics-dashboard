@@ -19,6 +19,7 @@ export const PERMISSIONS = [
   { key: 'settings.tokens', group: 'Admin pages', label: 'BM & page tokens', help: 'Add/change Business Manager connections and the Page token.' },
   { key: 'coach.view', group: 'Other areas', label: 'Coach board', help: 'Coach logins see their own clients; anyone else sees every client.' },
   { key: 'marketer.view', group: 'Other areas', label: 'Marketer module', help: '/marketer pages and their data.' },
+  { key: 'marketing_log.publish', group: 'Other areas', label: 'Approve changes for clients', help: 'In the marketing log, approve which Meta changes a client may see (with the wording they see) or keep them internal. Nothing reaches a client without this.' },
   { key: 'creative_tags.edit', group: 'Other areas', label: 'Tag creatives', help: 'Set theme / UGC tags on creatives (from a dashboard opened as the client, or the marketer module).' },
   { key: 'users.manage', group: 'Users', label: 'Manage users & access', help: 'This page, plus coach and marketer logins in Settings. Can grant any permission, including to themselves.' },
 ] as const;

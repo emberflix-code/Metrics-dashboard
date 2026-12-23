@@ -9,6 +9,7 @@ const ITEMS: { href: string; label: string; exact?: boolean }[] = [
   { href: '/marketer/assets', label: 'Assets' },
   { href: '/marketer/fatigue', label: 'Fatigue' },
   { href: '/marketer/offers', label: 'Offers' },
+  { href: '/marketer/log', label: 'Log' },
 ];
 
 // The date range (and the live toggle) follow the marketer from tab to tab
