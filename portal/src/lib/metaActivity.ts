@@ -10,7 +10,10 @@ import { keepEvent } from './metaActivityFormat';
 
 const GRAPH = 'https://graph.facebook.com/v22.0';
 const FIELDS = 'event_type,translated_event_type,event_time,actor_id,actor_name,application_name,object_id,object_name,object_type,extra_data';
-const FETCH_TIMEOUT_MS = 30_000;
+// The activity endpoint is slow on busy accounts (500-event pages can take
+// over 30 s): wait longer, and shrink the page when a request times out.
+const FETCH_TIMEOUT_MS = 60_000;
+const MIN_PAGE = 25;
 /** First nightly run for an account with no state: this far back (the backfill script goes further). */
 const FIRST_RUN_DAYS = 30;
 /** Re-read this much before the last stored event, for events Meta records late. */
@@ -29,23 +32,45 @@ async function tokenFor(accountId: string): Promise<string> {
   return decrypt(row.token_enc);
 }
 
-/** One page, with the rate-limit patience of the main sync (codes 4 / 17 / 80004). Throws on failure. */
-async function fetchPage(url: string): Promise<{ data: RawActivity[]; next: string | null }> {
+/** Same URL with a smaller `limit` (cursor paging keeps working with a different page size). */
+function shrinkPage(url: string): string | null {
+  const u = new URL(url);
+  const cur = Number(u.searchParams.get('limit') || 500);
+  if (cur <= MIN_PAGE) return null;
+  u.searchParams.set('limit', String(Math.max(MIN_PAGE, Math.floor(cur / 2))));
+  return u.toString();
+}
+
+/**
+ * One page, with the rate-limit patience of the main sync (codes 4 / 17 / 80004).
+ * A timeout or "reduce the amount of data" halves the page size and retries.
+ * Returns the URL actually used so the caller keeps the smaller size. Throws on failure.
+ */
+async function fetchPage(url: string): Promise<{ data: RawActivity[]; next: string | null; used: string }> {
   let lastErr = 'Meta API error';
-  for (let attempt = 0; attempt < 5; attempt++) {
+  let cur = url;
+  for (let attempt = 0; attempt < 8; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { signal: controller.signal });
+      const res = await fetch(cur, { signal: controller.signal });
       const j = await res.json() as { data?: RawActivity[]; paging?: { next?: string }; error?: { code?: number; message?: string } };
-      if (!j.error) return { data: j.data ?? [], next: j.paging?.next ?? null };
+      if (!j.error) return { data: j.data ?? [], next: j.paging?.next ?? null, used: cur };
       lastErr = j.error.message || lastErr;
+      if (j.error.code === 1 && /reduce the amount of data/i.test(j.error.message || '')) {
+        const smaller = shrinkPage(cur);
+        if (!smaller) break;
+        cur = smaller;
+        continue;
+      }
       const rateLimited = j.error.code === 4 || j.error.code === 17 || j.error.code === 80004;
       const transient = rateLimited || j.error.code === 1 || j.error.code === 2;
       if (!transient) break;
       await new Promise(r => setTimeout(r, rateLimited ? 20_000 * (attempt + 1) : 1_000 * (attempt + 1)));
     } catch (e) {
       lastErr = e instanceof Error ? e.message : String(e);
+      // Timeout / dropped connection: ask for less next time.
+      cur = shrinkPage(cur) ?? cur;
       await new Promise(r => setTimeout(r, 1_000 * (attempt + 1)));
     } finally {
       clearTimeout(timer);
@@ -111,13 +136,16 @@ export async function syncAccountActivity(
     let next: string | null = url.toString();
     while (next) {
       if (Date.now() > deadline) break;
-      const page: { data: RawActivity[]; next: string | null } = await fetchPage(next);
+      const page: { data: RawActivity[]; next: string | null; used: string } = await fetchPage(next);
       result.pages++;
       result.fetched += page.data.length;
       const keep = page.data.filter(e => e.event_time && keepEvent(e));
       result.kept += keep.length;
       if (keep.length && !opts.dry) result.inserted += await insertEvents(id, keep);
-      next = page.next;
+      // Keep a page size that worked (Meta's next link carries the original limit).
+      const usedLimit = new URL(page.used).searchParams.get('limit');
+      if (page.next && usedLimit) { const n = new URL(page.next); n.searchParams.set('limit', usedLimit); next = n.toString(); }
+      else next = page.next;
     }
     result.complete = !next;
     if (!opts.dry) {
