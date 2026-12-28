@@ -18,6 +18,9 @@ import ActiveToggle from './ActiveToggle';
 import IsRollupToggle from './IsRollupToggle';
 import CoachSelect from './CoachSelect';
 import BudgetInput from './BudgetInput';
+import ClientDetailsForm from './ClientDetailsForm';
+import HideCreativeTaggingToggle from './HideCreativeTaggingToggle';
+import ChatgptAdsConfigForm from './ChatgptAdsConfigForm';
 import { listCoachNames } from '@/lib/coach/scope';
 import SheetConfigForm from './SheetConfigForm';
 import GoogleAdsConfigForm from './GoogleAdsConfigForm';
@@ -91,6 +94,21 @@ interface ClientDetail {
   location_lat: number | null;
   location_lng: number | null;
   geocode_error: string | null;
+  marketing_type: string;
+  offer: string;
+  offer_details: string;
+  launch_date: string | null;
+  client_contact_name: string;
+  owner_email: string;
+  owner_phone: string;
+  gym_email: string;
+  gym_phone: string;
+  sheet_retainer: string | null;
+  next_invoice_amount: string | null;
+  next_invoice_date: string | null;
+  hide_creative_tagging: boolean;
+  has_chatgpt_key: boolean;
+  chatgpt_ads_account_id: string;
 }
 
 interface RetainerRow {
@@ -143,6 +161,10 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
            c.enable_page_image_fallback, c.show_meta_lead_names, c.show_marketing_changes,
            c.meta_kpi_sheet_id, c.meta_kpi_sheet_tab, c.show_meta_kpi_sheet,
            c.is_rollup, c.location_address, c.coach_name, c.monthly_ad_budget::text AS monthly_ad_budget, c.location_lat, c.location_lng, c.geocode_error,
+           c.marketing_type, c.offer, c.offer_details, to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date, c.client_contact_name,
+           c.owner_email, c.owner_phone, c.gym_email, c.gym_phone, c.sheet_retainer::text AS sheet_retainer,
+           c.next_invoice_amount::text AS next_invoice_amount, to_char(c.next_invoice_date, 'YYYY-MM-DD') AS next_invoice_date,
+           c.hide_creative_tagging, (length(c.chatgpt_ads_key_enc) > 0) AS has_chatgpt_key, c.chatgpt_ads_account_id,
            c.created_at, u.id AS user_id, u.email, u.auto_login_token, COALESCE(to_jsonb(u) ->> 'contact_email', '') AS contact_email, to_jsonb(u) -> 'cc_emails' AS cc_emails
     FROM clients c
     JOIN client_users cu ON cu.client_id = c.id
@@ -310,12 +332,15 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
     client.show_account, client.show_creative_campaign_breakdown, client.show_creatives_v3,
     client.enable_cross_account_creative_tagging, client.show_theme_breakdown, client.show_insights,
     client.show_gmn_report, client.hide_adset_ad_tabs, client.enable_page_image_fallback, client.show_meta_lead_names, client.show_marketing_changes,
+    client.hide_creative_tagging,
   ].filter(Boolean).length;
 
   const sections = [
     { id: 'overview', label: 'Overview' },
+    { id: 'details', label: 'Client details' },
     { id: 'meta', label: 'Meta', warn: ownAccounts.length === 0 || !client.campaign_filter || syncErrors > 0 },
     { id: 'google', label: 'Google Ads', warn: !!googleLastError },
+    { id: 'chatgpt', label: 'ChatGPT Ads' },
     { id: 'leads', label: 'Leads & Bookings', warn: !!sheetTabWarning || metaKpiSheetWarnings.length > 0 },
     { id: 'revenue', label: 'CPA & LTV' },
     { id: 'features', label: 'Dashboard features' },
@@ -390,10 +415,33 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                               ? <span className="ml-2 text-red-400">geocode failed: {client.geocode_error}</span>
                               : <span className="ml-2 text-amber-400">not geocoded yet</span>}
                         </>
-                      : <span className="text-amber-400">no address on file — set via the marketing sheet sync or the client PATCH</span>}
+                      : <span className="text-amber-400">no address on file — add it under Client details</span>}
                   </div>
                 )}
               </div>
+            </Section>
+
+            {/* Client details */}
+            <Section locked={!canEdit} id="details" title="Client details" desc="Name, offer, contacts, address, retainer and next invoice. Normally filled by the marketing sheet sync; each field saves when you leave it.">
+              <ClientDetailsForm
+                clientId={client.id}
+                initial={{
+                  name: client.name ?? '',
+                  marketing_type: client.marketing_type ?? '',
+                  offer: client.offer ?? '',
+                  offer_details: client.offer_details ?? '',
+                  launch_date: client.launch_date ?? '',
+                  client_contact_name: client.client_contact_name ?? '',
+                  owner_email: client.owner_email ?? '',
+                  owner_phone: client.owner_phone ?? '',
+                  gym_email: client.gym_email ?? '',
+                  gym_phone: client.gym_phone ?? '',
+                  location_address: client.location_address ?? '',
+                  sheet_retainer: client.sheet_retainer === null ? '' : String(Number(client.sheet_retainer)),
+                  next_invoice_amount: client.next_invoice_amount === null ? '' : String(Number(client.next_invoice_amount)),
+                  next_invoice_date: client.next_invoice_date ?? '',
+                }}
+              />
             </Section>
 
             {/* Meta */}
@@ -426,6 +474,11 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                 syncedThrough={googleSyncedThrough}
                 lastError={googleLastError}
               />
+            </Section>
+
+            {/* ChatGPT Ads */}
+            <Section locked={!canEdit} id="chatgpt" title="ChatGPT Ads" desc="API key for this client's ChatGPT Ads tab.">
+              <ChatgptAdsConfigForm clientId={client.id} hasKey={!!client.has_chatgpt_key} accountId={client.chatgpt_ads_account_id ?? ''} />
             </Section>
 
             {/* Leads & bookings */}
@@ -487,7 +540,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
             </Section>
 
             {/* Dashboard features */}
-            <Section locked={!canEdit} id="features" title="Dashboard features" desc={`What this client sees on their dashboard. ${featuresOn} of 11 on; each switch saves immediately.`}>
+            <Section locked={!canEdit} id="features" title="Dashboard features" desc={`What this client sees on their dashboard. ${featuresOn} of 12 on; each switch saves immediately.`}>
               <div className="grid gap-3 xl:grid-cols-2">
                 <Tile><ShowAccountToggle clientId={client.id} current={client.show_account ?? false} /></Tile>
                 <Tile><ShowCreativeCampaignBreakdownToggle clientId={client.id} current={client.show_creative_campaign_breakdown ?? false} /></Tile>
@@ -500,6 +553,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                 <Tile><EnablePageImageFallbackToggle clientId={client.id} current={client.enable_page_image_fallback ?? false} /></Tile>
                 <Tile><ShowMetaLeadNamesToggle clientId={client.id} current={client.show_meta_lead_names ?? false} leadsSource={client.leads_source ?? 'meta'} /></Tile>
                 <Tile><ShowMarketingChangesToggle clientId={client.id} current={client.show_marketing_changes ?? false} /></Tile>
+                <Tile><HideCreativeTaggingToggle clientId={client.id} current={client.hide_creative_tagging ?? false} /></Tile>
               </div>
             </Section>
 

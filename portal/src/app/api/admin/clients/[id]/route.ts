@@ -142,6 +142,55 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     geocodePendingClients({ clientId: params.id }).catch(() => {});
   }
 
+  // Client details that only the marketing sheet sync used to fill (admin
+  // "Client details" form, 2026-12-29: every client setting editable by the admin).
+  if (body.name !== undefined) {
+    const name = String(body.name).trim();
+    if (!name || name.length > 200) {
+      return NextResponse.json({ error: 'Client name is required (max 200 characters).' }, { status: 400 });
+    }
+    await query('UPDATE clients SET name = $1 WHERE id = $2', [name, params.id]);
+  }
+  for (const col of ['offer_details', 'owner_email', 'owner_phone', 'gym_email', 'gym_phone'] as const) {
+    if (body[col] !== undefined) {
+      const value = String(body[col] ?? '').trim();
+      if (value.length > 2000) return NextResponse.json({ error: `${col} is too long` }, { status: 400 });
+      await query(`UPDATE clients SET ${col} = $1 WHERE id = $2`, [value, params.id]);
+    }
+  }
+  for (const col of ['launch_date', 'next_invoice_date'] as const) {
+    if (body[col] !== undefined) {
+      const raw = body[col] === null ? '' : String(body[col]).trim();
+      if (raw && (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(raw)))) {
+        return NextResponse.json({ error: `${col} must be a date (YYYY-MM-DD)` }, { status: 400 });
+      }
+      await query(`UPDATE clients SET ${col} = $1::date WHERE id = $2`, [raw || null, params.id]);
+    }
+  }
+  for (const col of ['sheet_retainer', 'next_invoice_amount'] as const) {
+    if (body[col] !== undefined) {
+      const raw = body[col];
+      const v = raw === null || String(raw).trim() === '' ? null : Number(String(raw).replace(/[$,\s]/g, ''));
+      if (v !== null && (!Number.isFinite(v) || v < 0 || v > 10_000_000)) {
+        return NextResponse.json({ error: `${col} must be a positive number` }, { status: 400 });
+      }
+      await query(`UPDATE clients SET ${col} = $1 WHERE id = $2`, [v === null ? null : Math.round(v * 100) / 100, params.id]);
+    }
+  }
+  if (body.hide_creative_tagging !== undefined) {
+    await query('UPDATE clients SET hide_creative_tagging = $1 WHERE id = $2', [!!body.hide_creative_tagging, params.id]);
+  }
+  // ChatGPT Ads: the key is write-only (stored encrypted, never sent back).
+  // The account id is read from the key by the next sync (syncChatgptAdsClient),
+  // so a new key clears the old id rather than pairing it with another account.
+  if (body.chatgpt_ads_key !== undefined) {
+    const key = String(body.chatgpt_ads_key).trim();
+    if (key) await query(`UPDATE clients SET chatgpt_ads_key_enc = $1, chatgpt_ads_account_id = '' WHERE id = $2`, [encrypt(key), params.id]);
+  }
+  if (body.chatgpt_ads_key_clear === true) {
+    await query(`UPDATE clients SET chatgpt_ads_key_enc = '', chatgpt_ads_account_id = '' WHERE id = $1`, [params.id]);
+  }
+
   // Marketer module: booking calendar shown as a pill next to Bookings.
   // Normally filled by the booking-calendar sheet sync; editable here for
   // clients that aren't on that sheet.
