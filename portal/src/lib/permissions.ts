@@ -81,10 +81,13 @@ export function hasAny(perms: readonly string[], need: Permission | Permission[]
   return (Array.isArray(need) ? need : [need]).some(p => perms.includes(p));
 }
 
+/** Where marketers land: the logs load fast, the /marketer overview is heavy. */
+export const MARKETER_HOME = '/admin/marketing-logs';
+
 /** Where a staff login lands: the first area it may open, or null for none. */
 export function homeFor(perms: readonly string[]): string | null {
   for (const p of ADMIN_PAGES) if (hasAny(perms, p.perm)) return p.href;
+  if (perms.includes('marketer.view')) return MARKETER_HOME;
   if (perms.includes('coach.view')) return '/coach';
-  if (perms.includes('marketer.view')) return '/marketer';
   return null;
 }

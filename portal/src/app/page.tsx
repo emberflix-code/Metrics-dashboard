@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { MARKETER_HOME } from '@/lib/permissions';
 
 // Signed-in users go straight to their area; everyone else gets a public page explaining the
 // portal (required by Google's OAuth branding review — the home page can't be just a login form).
@@ -10,7 +11,7 @@ export default async function RootPage() {
   const session = await getServerSession(authOptions);
 
   if (session?.user.role === 'admin') redirect('/admin');
-  if (session?.user.role === 'marketer') redirect('/marketer');
+  if (session?.user.role === 'marketer') redirect(MARKETER_HOME);
   if (session?.user.role === 'coach') redirect('/coach');
   if (session) redirect('/dashboard');
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { MARKETER_HOME } from '@/lib/permissions';
 import { Suspense, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -41,7 +42,7 @@ function LoginForm() {
     if (session?.user?.role === 'admin') {
       router.push('/admin');
     } else if (session?.user?.role === 'marketer') {
-      router.push('/marketer');
+      router.push(MARKETER_HOME);
     } else if (session?.user?.role === 'coach') {
       router.push('/coach');
     } else {

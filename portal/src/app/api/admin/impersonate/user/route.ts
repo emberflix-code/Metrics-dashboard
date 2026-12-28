@@ -1,3 +1,4 @@
+import { MARKETER_HOME } from '@/lib/permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
@@ -41,7 +42,7 @@ export async function POST(req: NextRequest) {
   });
   await logAccess(staff, target, 'impersonate', { role: target.role });
 
-  const res = NextResponse.json({ ok: true, redirect: target.role === 'coach' ? '/coach' : target.role === 'admin' ? '/admin' : '/marketer' });
+  const res = NextResponse.json({ ok: true, redirect: target.role === 'coach' ? '/coach' : target.role === 'admin' ? '/admin' : MARKETER_HOME });
   // 8h, like "view as client": a fresh admin sign-in is needed before the day ends.
   await setSessionCookie(res, {
     id: target.id, email: target.email, role: target.role, clientId: null,

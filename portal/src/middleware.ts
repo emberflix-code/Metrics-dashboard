@@ -1,5 +1,6 @@
 import { withAuth, type NextRequestWithAuth } from 'next-auth/middleware';
 import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
+import { MARKETER_HOME } from './lib/permissions';
 
 const authMiddleware = withAuth(
   function middleware(req) {
@@ -25,7 +26,7 @@ const authMiddleware = withAuth(
     // when it lacks access. Client dashboards are reached only through
     // "View dashboard", never by URL.
     if (pathname.startsWith('/dashboard') && role === 'marketer') {
-      return NextResponse.redirect(new URL('/marketer', req.url));
+      return NextResponse.redirect(new URL(MARKETER_HOME, req.url));
     }
     if (pathname.startsWith('/dashboard') && role === 'coach') {
       return NextResponse.redirect(new URL('/coach', req.url));

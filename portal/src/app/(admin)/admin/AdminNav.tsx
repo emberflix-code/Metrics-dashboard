@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { signOut } from 'next-auth/react';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import { hasAny, homeFor, type Permission } from '@/lib/permissions';
 
-interface NavItem { href: string; label: string; icon: keyof typeof ICONS; match: (p: string) => boolean; perm: Permission | Permission[] }
+interface NavItem { href: string; label: string; icon: keyof typeof ICONS; match: (p: string, tab: string | null) => boolean; perm: Permission | Permission[] }
 
 const ICONS = {
   clients: 'M17 20h5v-2a3 3 0 00-5.36-1.86M17 20H7m10 0v-2c0-.66-.13-1.28-.36-1.86M7 20H2v-2a3 3 0 015.36-1.86M7 20v-2c0-.66.13-1.28.36-1.86m0 0a5 5 0 019.28 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
@@ -21,6 +21,7 @@ const ICONS = {
   plus: 'M12 4v16m8-8H4',
   activity: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.46 12C3.73 7.94 7.52 5 12 5c4.48 0 8.27 2.94 9.54 7-1.27 4.06-5.06 7-9.54 7-4.48 0-8.27-2.94-9.54-7z',
   logs: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
+  qa: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
   users: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
 } as const;
 
@@ -29,7 +30,8 @@ const MAIN: NavItem[] = [
   { href: '/admin/overview', label: 'Agency Overview', icon: 'overview', match: p => p.startsWith('/admin/overview'), perm: 'overview.view' },
   { href: '/admin/leads-check', label: 'Leads check', icon: 'leadscheck', match: p => p.startsWith('/admin/leads-check'), perm: 'overview.view' },
   { href: '/admin/booking-calendars', label: 'Booking calendars', icon: 'calendar', match: p => p.startsWith('/admin/booking-calendars'), perm: 'clients.edit' },
-  { href: '/admin/marketing-logs', label: 'Marketing logs', icon: 'logs', match: p => p.startsWith('/admin/marketing-logs'), perm: 'marketer.view' },
+  { href: '/admin/marketing-logs', label: 'Marketing logs', icon: 'logs', match: (p, tab) => p.startsWith('/admin/marketing-logs') && tab !== 'qa', perm: 'marketer.view' },
+  { href: '/admin/marketing-logs?tab=qa', label: 'QA checks', icon: 'qa', match: (p, tab) => p.startsWith('/admin/marketing-logs') && tab === 'qa', perm: 'marketer.view' },
   { href: '/admin/monitoring', label: 'Monitoring', icon: 'monitoring', match: p => p.startsWith('/admin/monitoring'), perm: 'monitoring.view' },
   { href: '/admin/previews', label: 'Blurry previews', icon: 'previews', match: p => p.startsWith('/admin/previews'), perm: 'sync.run' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings', match: p => p.startsWith('/admin/settings'), perm: ['settings.tokens', 'users.manage'] },
@@ -54,11 +56,12 @@ export default function AdminNav({ email, versionLabel, metaMissing, perms }: { 
   const other = OTHER.filter(i => hasAny(perms, i.perm));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';
+  const tab = useSearchParams().get('tab');
   const [open, setOpen] = useState(false);
   useEffect(() => { setOpen(false); }, [pathname]);
 
   const link = (item: NavItem) => {
-    const active = item.match(pathname);
+    const active = item.match(pathname, tab);
     const badge = item.icon === 'settings' && metaMissing && perms.includes('settings.tokens');
     return (
       <a key={item.href} href={item.href} aria-current={active ? 'page' : undefined}

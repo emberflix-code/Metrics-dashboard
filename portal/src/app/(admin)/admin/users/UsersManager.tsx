@@ -164,7 +164,7 @@ function AddUser({ onCreated }: { onCreated: (msg: string) => void }) {
       </div>
       <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={f.sendInvite} onChange={e => setF({ ...f, sendInvite: e.target.checked, password: '' })} /> Email them a link to set their own password</label>
       <p className="text-xs text-slate-500">
-        {f.role === 'coach' ? COACH_NOTE : f.role === 'marketer' ? 'Marketer logins land on /marketer.' : 'Staff logins land on the first admin page they can open.'}
+        {f.role === 'coach' ? COACH_NOTE : f.role === 'marketer' ? 'Marketer logins land on Marketing logs.' : 'Staff logins land on the first admin page they can open.'}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-500 mr-1">Quick set:</span>

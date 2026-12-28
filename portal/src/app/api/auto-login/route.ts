@@ -1,3 +1,4 @@
+import { MARKETER_HOME } from '@/lib/permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { encode } from 'next-auth/jwt';
@@ -48,7 +49,7 @@ export async function GET(req: NextRequest) {
 
   // Each role's home; the auto-login page follows this (clients get the
   // token appended there so the dashboard's Refresh can re-enter via it).
-  const home = user.role === 'admin' ? '/admin' : user.role === 'marketer' ? '/marketer' : user.role === 'coach' ? '/coach' : '/dashboard';
+  const home = user.role === 'admin' ? '/admin' : user.role === 'marketer' ? MARKETER_HOME : user.role === 'coach' ? '/coach' : '/dashboard';
   const res = NextResponse.json({ ok: true, redirect: home });
   res.cookies.set(cookieName, jwt, {
     httpOnly: true,

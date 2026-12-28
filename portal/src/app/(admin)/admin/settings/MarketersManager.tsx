@@ -64,7 +64,7 @@ export default function MarketersManager() {
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Failed to add'); return; }
       setEmail(''); setPassword('');
-      flash(`Added ${data.marketer.email}. They can sign in at /login and will land on /marketer.`);
+      flash(`Added ${data.marketer.email}. They can sign in at /login and will land on Marketing logs.`);
       await load();
     } catch { setError('Network error'); }
     finally { setStatus('idle'); }
