@@ -9,6 +9,14 @@ export function adDaysFor(clientName: string): AdDays {
   return /^\s*alloy\b/i.test(clientName) || /\bomega\b/i.test(clientName) ? 'every_day' : 'sun_thu';
 }
 
+// Clients whose pacing the board hides (user, 2026-12-29): Burley's Gym runs
+// over its sheet budget on purpose. Budget and spend still show; only the
+// pacing % (and its share of the group total) is hidden.
+const PACING_HIDDEN = [/\bburley'?s gym\b/i];
+export function pacingHidden(clientName: string): boolean {
+  return PACING_HIDDEN.some(re => re.test(clientName));
+}
+
 export const AD_DAYS_LABEL: Record<AdDays, string> = { every_day: 'every day', sun_thu: 'Sunday to Thursday' };
 
 const runs = (adDays: AdDays, weekday: number) => adDays === 'every_day' || weekday <= 4; // 0 = Sunday … 4 = Thursday

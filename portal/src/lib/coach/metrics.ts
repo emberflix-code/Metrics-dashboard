@@ -10,7 +10,7 @@ import { normalizeCustomerId } from '../googleAds';
 import { addDaysToISODate, daysBetweenISO } from '../dateRange';
 import type { CoachClient } from './scope';
 import { costPerLead } from './rounding';
-import { adDaysFor, budgetShareThrough } from './adDays';
+import { adDaysFor, budgetShareThrough, pacingHidden } from './adDays';
 
 export type MetricRow = Partial<Record<
   'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta'
@@ -152,7 +152,9 @@ export async function computeMonthPacing(clients: CoachClient[], keys: string[],
     const b = c.monthlyBudget;
     if (want.has('monthly_budget')) row.monthly_budget = b;
     if (want.has('mtd_spend')) row.mtd_spend = r2(s);
-    if (want.has('pacing')) {
+    if (want.has('pacing') && pacingHidden(c.name)) {
+      row.pacing = null; row.pacing_target = null;
+    } else if (want.has('pacing')) {
       const target = b && b > 0 ? b * budgetShareThrough(yesterday, adDaysFor(c.name)) : null;
       row.pacing_target = target === null ? null : r2(target);
       row.pacing = target ? Math.round((s / target) * 1000) / 10 : null;

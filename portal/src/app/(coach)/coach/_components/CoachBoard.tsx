@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
 import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
-import { adDaysFor, AD_DAYS_LABEL } from '@/lib/coach/adDays';
+import { adDaysFor, AD_DAYS_LABEL, pacingHidden } from '@/lib/coach/adDays';
 import { cplBand, cplLimits } from '@/lib/coach/cplBands';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
@@ -472,6 +472,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
     }
     if (key === 'spend_delta' && typeof v === 'number') return <span className={v >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{formatMetric(key, v)}</span>;
     if (key === 'monthly_budget' && v === null) return <span className="text-slate-600" title="No monthly budget on the marketing sheet">—</span>;
+    if (key === 'pacing' && pacingHidden(c.name)) return <span className="text-slate-600" title="Pacing hidden for this client">—</span>;
     if (key === 'pacing') {
       const days = AD_DAYS_LABEL[adDaysFor(c.name)];
       if (v === null) return m?.pacing_target === 0
