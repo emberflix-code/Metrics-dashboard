@@ -13,7 +13,8 @@
 // Visibility rule (2026-12-23): staff-only. A client sees a change only when an
 // admin approved it (meta_activity_client_view.decision = 'approved', with the
 // client wording) AND the client's show_marketing_changes switch is on.
-import { etDay, noteKey, type LogNote, scopeAccount, scopeOf } from './marketingTargets';
+import crypto from 'crypto';
+import { clubOf, etDay, isOmega, noteKey, OMEGA, type LogNote } from './marketingTargets';
 import { query } from './db';
 import { matchesCampaignFilter } from './meta';
 import { loadMarketerScope, type MarketerClient } from './marketerScope';
@@ -69,6 +70,8 @@ export interface LogRow {
   level: string; objectName: string; campaignId: string | null; campaignName: string | null;
   category: ChangeCategory; text: string; minor: boolean; suggestedClientText: string;
   clientId: string | null; clientName: string | null; clientShows: boolean;
+  /** What notes and QA hang on: the client, or for changes no client matches the club its campaign names (else the ad account). */
+  scopeId: string; scopeName: string;
   decision: 'approved' | 'internal' | null; clientText: string | null; decidedBy: string | null;
   /** Possible mistakes (lib/metaActivityFlags.ts). */
   flags: ChangeFlag[];
@@ -113,7 +116,19 @@ interface Attribution { primary: MarketerClient | null; all: Set<string> }
 
 interface AttributionCtx {
   clientById: Map<string, MarketerClient>;
+  accountNameById: Map<string, string>;
   attribute(accountId: string, campaignId: string | null, campaignName: string | null): Attribution;
+}
+
+/** Scope ids for changes no client matches: UUIDs marked version 8, so never a client's (those are version 4). */
+export const isUnmatchedScope = (id: string): boolean => id[14] === '8';
+function unmatchedScope(accountId: string, campaignName: string | null, accountNames: Map<string, string>): { id: string; name: string } {
+  const club = campaignName ? clubOf(campaignName) : null;
+  const h = crypto.createHash('sha256').update(`${accountId}|${club?.key ?? ''}`).digest('hex');
+  return {
+    id: `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`,
+    name: club?.name ?? `${isOmega(accountId) ? OMEGA : accountNames.get(accountId) || `Ad account ${accountId}`} (library or account)`,
+  };
 }
 
 async function loadAttribution(accountIds: string[]): Promise<AttributionCtx> {
@@ -143,36 +158,41 @@ async function loadAttribution(accountIds: string[]): Promise<AttributionCtx> {
     !!c && !c.isRollup && !c.campaignFilter.trim() && (onAccount.get(accountId)?.filter(x => !x.isRollup).length ?? 0) > 1;
   const byName = new Map<string, Attribution>();
   const none: Attribution = { primary: null, all: new Set() };
+  function attributeByName(accountId: string, campaignName: string): Attribution {
+    const clients = onAccount.get(accountId) ?? [];
+    const key = `${accountId}:${campaignName}`;
+    const cached = byName.get(key);
+    if (cached) return cached;
+    const matches = clients.filter(c => !isCatchAll(c, accountId) && matchesCampaignFilter(campaignName, c.campaignFilter, accountId));
+    const candidates = matches.filter(c => !c.isRollup).sort((a, b) =>
+      Number(b.active) - Number(a.active)
+      || matchSpecificity(campaignName, b.campaignFilter) - matchSpecificity(campaignName, a.campaignFilter)
+      || a.adAccountIds.length - b.adAccountIds.length
+      || a.name.localeCompare(b.name));
+    const res = { primary: candidates[0] ?? null, all: new Set(matches.map(c => c.id)) };
+    byName.set(key, res);
+    return res;
+  }
   return {
     clientById: scope.clientById,
+    accountNameById: scope.accountNameById,
     attribute(accountId, campaignId, campaignName) {
       if (campaignId) {
         const hit = mcc.get(`${accountId}:${campaignId}`);
+        const primary = hit?.primary ? scope.clientById.get(hit.primary) ?? null : null;
+        const own = primary && !isCatchAll(primary, accountId) ? primary : null;
+        const all = new Set((hit?.all ?? []).filter(id => !isCatchAll(scope.clientById.get(id), accountId)));
+        // No client of its own there: the stored match may be older than the client, so go by name too.
+        if (own || (hit && !campaignName)) return { primary: own, all };
         if (hit) {
-          const primary = hit.primary ? scope.clientById.get(hit.primary) ?? null : null;
-          return {
-            primary: primary && !isCatchAll(primary, accountId) ? primary : null,
-            all: new Set(hit.all.filter(id => !isCatchAll(scope.clientById.get(id), accountId))),
-          };
+          const named = attributeByName(accountId, campaignName!);
+          named.all.forEach(id => all.add(id));
+          return { primary: named.primary, all };
         }
       }
-      const clients = onAccount.get(accountId) ?? [];
-      if (campaignName) {
-        const key = `${accountId}:${campaignName}`;
-        const cached = byName.get(key);
-        if (cached) return cached;
-        const matches = clients.filter(c => !isCatchAll(c, accountId) && matchesCampaignFilter(campaignName, c.campaignFilter, accountId));
-        const candidates = matches.filter(c => !c.isRollup).sort((a, b) =>
-          Number(b.active) - Number(a.active)
-          || matchSpecificity(campaignName, b.campaignFilter) - matchSpecificity(campaignName, a.campaignFilter)
-          || a.adAccountIds.length - b.adAccountIds.length
-          || a.name.localeCompare(b.name));
-        const res = { primary: candidates[0] ?? null, all: new Set(matches.map(c => c.id)) };
-        byName.set(key, res);
-        return res;
-      }
+      if (campaignName) return attributeByName(accountId, campaignName);
       if (!campaignId) {
-        const live = clients.filter(c => c.active && !c.isRollup);
+        const live = (onAccount.get(accountId) ?? []).filter(c => c.active && !c.isRollup);
         if (live.length === 1) return { primary: live[0], all: new Set([live[0].id]) };
       }
       return none;
@@ -235,7 +255,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   const flagMap = await loadFlags(rows.slice(0, MAX_ROWS), ctx);
 
   const notes = await loadNotes(f.since, f.until);
-  const noteText = (row: LogRow) => { const d = etDay(row.time); return [notes[noteKey({ clientId: scopeOf(row) }, d)]?.note, row.campaignId && notes[noteKey({ campaignId: row.campaignId }, d)]?.note]; };
+  const noteText = (row: LogRow) => { const d = etDay(row.time); return [notes[noteKey({ clientId: row.scopeId }, d)]?.note, row.campaignId && notes[noteKey({ campaignId: row.campaignId }, d)]?.note]; };
 
   const q = (f.search || '').trim().toLowerCase();
   const cats = f.categories?.length ? new Set(f.categories) : null;
@@ -250,6 +270,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
     if (cats && !cats.has(fm.category)) continue;
     const d = client ? (r.decisions ?? []).find(x => x.client_id === client.id) : undefined;
     const shows = !!client && !!showsMap.get(client.id);
+    const own = client ? null : unmatchedScope(r.account_id, r.campaign_name, ctx.accountNameById);
     const row: LogRow = {
       accountId: r.account_id, eventKey: r.event_key, time: r.event_time, eventType: r.event_type,
       actorId: r.actor_id, actorName: r.actor_name, app: r.application_name,
@@ -257,6 +278,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
       level: fm.level, objectName: r.object_name, campaignId: r.campaign_id, campaignName: r.campaign_name,
       category: fm.category, text: fm.text, minor: fm.minor, suggestedClientText: fm.clientText,
       clientId: client?.id ?? null, clientName: client?.name ?? null, clientShows: shows,
+      scopeId: client?.id ?? own!.id, scopeName: client?.name ?? own!.name,
       decision: d?.decision === 'approved' || d?.decision === 'internal' ? d.decision : null,
       clientText: d?.client_text ?? null, decidedBy: viewer.canPublish ? d?.decided_email ?? null : null,
       flags: (flagMap.get(r.event_key) ?? []).filter(fl => viewer.superadmin || !fl.hidden),
@@ -340,11 +362,12 @@ async function loadNotes(since: string, until: string): Promise<Record<string, L
 
 /** Note on one client's or campaign's changes on an ET day; empty text removes it. */
 export async function setNote(staff: { id: string; email: string }, target: { clientId: string } | { campaignId: string }, day: string, note: string): Promise<{ ok: boolean; error?: string }> {
-  const account = 'clientId' in target ? scopeAccount(target.clientId) : null;
-  const [found] = 'clientId' in target && !account
-    ? await query(`SELECT 1 FROM clients WHERE id = $1`, [target.clientId])
-    : await query(`SELECT 1 FROM meta_activity_events WHERE ${account ? 'account_id' : 'campaign_id'} = $1 AND event_time >= ($2::date::timestamp AT TIME ZONE 'America/New_York')
-        AND event_time < (($2::date + 1)::timestamp AT TIME ZONE 'America/New_York') LIMIT 1`, [account ?? (target as { campaignId: string }).campaignId, day]);
+  const [found] = 'clientId' in target
+    ? isUnmatchedScope(target.clientId)
+      ? (await listChanges({ userId: staff.id, seeAll: true, canPublish: false }, { since: day, until: day, includeMinor: true })).rows.filter(r => r.scopeId === target.clientId)
+      : await query(`SELECT 1 FROM clients WHERE id = $1`, [target.clientId])
+    : await query(`SELECT 1 FROM meta_activity_events WHERE campaign_id = $1 AND event_time >= ($2::date::timestamp AT TIME ZONE 'America/New_York')
+        AND event_time < (($2::date + 1)::timestamp AT TIME ZONE 'America/New_York') LIMIT 1`, [target.campaignId, day]);
   if (!found) return { ok: false, error: 'Nothing to put a note on.' };
   const scope = noteKey(target, day).split('|')[0];
   const text = note.trim().slice(0, 2000);

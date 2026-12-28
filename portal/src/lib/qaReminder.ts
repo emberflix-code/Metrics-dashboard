@@ -17,13 +17,15 @@ export const DEFAULT_CC = ['marketing@gym-members-now.com', 'hannah@gym-members-
 
 interface Row {
   enabled: boolean; send_time: string; weekdays_only: boolean; cc_emails: string[];
-  include_omega: boolean; include_unmatched: boolean;
+  include_omega: boolean; include_unmatched: boolean; issue_cc: boolean;
   last_run_et_date: string | null; last_run_at: Date | null; last_result: string; updated_by: string;
 }
 export interface QaReminderSettings {
   enabled: boolean; sendTime: string; weekdaysOnly: boolean; cc: string[];
   /** Groups kept apart in QA (QaBundle.section) that the email also covers. */
   includeOmega: boolean; includeUnmatched: boolean;
+  /** CC the same people when an issue is raised (lib/qaIssueEmail.ts). */
+  issueCc: boolean;
   lastRunAt: string | null; lastResult: string; updatedBy: string;
 }
 
@@ -31,7 +33,7 @@ export async function getQaReminder(): Promise<QaReminderSettings> {
   const [r] = await query<Row>(`SELECT * FROM qa_reminder_settings WHERE id = 1`);
   return {
     enabled: r?.enabled ?? false, sendTime: r?.send_time ?? '16:00', weekdaysOnly: r?.weekdays_only ?? true, cc: r?.cc_emails ?? DEFAULT_CC,
-    includeOmega: r?.include_omega ?? true, includeUnmatched: r?.include_unmatched ?? false,
+    includeOmega: r?.include_omega ?? true, includeUnmatched: r?.include_unmatched ?? false, issueCc: r?.issue_cc ?? false,
     lastRunAt: r?.last_run_at ? new Date(r.last_run_at).toISOString() : null, lastResult: r?.last_result ?? '', updatedBy: r?.updated_by ?? '',
   };
 }
@@ -53,9 +55,9 @@ export async function saveQaReminder(input: Record<string, unknown>, actorEmail:
     if ('error' in d) throw new MailError(`${e} isn’t a real inbox. Use their work email.`);
   }
   await query(
-    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by, checker_ids, exempt_ids, include_omega, include_unmatched) VALUES (1, $1, $2, $3, $4, $5, $6::uuid[], $7::uuid[], $8, $9)
-     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, checker_ids = $6::uuid[], exempt_ids = $7::uuid[], include_omega = $8, include_unmatched = $9, updated_at = now()`,
-    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail, checkers, exempt, input.includeOmega === true, input.includeUnmatched === true]);
+    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by, checker_ids, exempt_ids, include_omega, include_unmatched, issue_cc) VALUES (1, $1, $2, $3, $4, $5, $6::uuid[], $7::uuid[], $8, $9, $10)
+     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, checker_ids = $6::uuid[], exempt_ids = $7::uuid[], include_omega = $8, include_unmatched = $9, issue_cc = $10, updated_at = now()`,
+    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail, checkers, exempt, input.includeOmega === true, input.includeUnmatched === true, input.issueCc === true]);
 }
 
 /** Wall clock in New York (EST/EDT handled by Intl). */
@@ -74,13 +76,7 @@ export function isDue(s: { enabled: boolean; sendTime: string; weekdaysOnly: boo
   return late >= 0 && late <= LATE_MINUTES;
 }
 
-const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-
-/** No client name to go by, so say which campaigns still need a look. */
-function campaignNames(b: QaBundle): string {
-  const names = b.campaigns.filter(needsCheck).map(c => c.name);
-  return names.slice(0, 3).join('; ') + (names.length > 3 ? `; +${names.length - 3} more` : '');
-}
+export const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 export interface QaReminderPreview { pending: number; /** Unchecked today but left out of the email by the settings. */ leftOut: { omega: number; unmatched: number }; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string; html: string }
 
@@ -113,7 +109,7 @@ export async function buildQaReminder(day = etNow().date): Promise<QaReminderPre
   // Each group has its own limit, so a long client list never pushes Omega out of the email.
   const list = (section: string) => {
     const l = pending.filter(b => b.section === section);
-    return [...l.slice(0, MAX_LINES).map(b => line(b) + (b.noClient ? ` (${campaignNames(b)})` : '')), ...(l.length > MAX_LINES ? [`…and ${l.length - MAX_LINES} more in the portal.`] : [])];
+    return [...l.slice(0, MAX_LINES).map(line), ...(l.length > MAX_LINES ? [`…and ${l.length - MAX_LINES} more in the portal.`] : [])];
   };
   const base = process.env.NEXTAUTH_URL;
   if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');

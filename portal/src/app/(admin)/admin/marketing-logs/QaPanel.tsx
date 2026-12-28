@@ -3,9 +3,9 @@
 // Marketing logs → QA: a marketer checks another marketer's changes, one
 // client × marketer × day at a time (lib/marketingQa.ts). Checks and issues go on
 // the whole item or one campaign in it, never on a single change. You can't QA your own work.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { QaBundle, QaCampaign, QaCheck, QaIssue, QaStatus } from '@/lib/marketingQa';
-import { byCampaign, OMEGA, UNMATCHED } from '@/lib/marketingTargets';
+import { byCampaign, NO_CAMPAIGN, OMEGA, UNMATCHED } from '@/lib/marketingTargets';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL } from '@/lib/metaActivityFormat';
 import { Avatar, CAT_CLS, fmtEt, ChangeText, Context, CreativeDiffPanel, Flags, LibraryThumb, Lightbox, fmtClock, isLibrary, rowKey, shortName } from './logUi';
@@ -28,7 +28,7 @@ const needsCheck = (b: QaBundle) => b.toCheck;
 
 /** Omega, then changes no client matches, always sit in groups of their own under the rest. */
 function groupBundles(list: QaBundle[], by: GroupBy): Group[] {
-  const apart = [OMEGA, UNMATCHED].map(s => ({ key: `section:${s}`, label: s, items: list.filter(b => b.section === s) })).filter(g => g.items.length);
+  const apart = [OMEGA, UNMATCHED].map(s => ({ key: `section:${s}`, label: s, items: list.filter(b => b.section === s).sort((a, b) => a.clientName.localeCompare(b.clientName) || b.day.localeCompare(a.day)) })).filter(g => g.items.length);
   const rest = list.filter(b => !b.section);
   return [...(rest.length ? groupClients(rest, by) : []), ...apart];
 }
@@ -58,6 +58,9 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
+  const [info, setInfo] = useState<{ ok: boolean; text: string } | null>(null);
+  const [looking, setLooking] = useState(false);
+  const looked = useRef(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -69,6 +72,17 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [qs]);
   useEffect(() => { setBundles(null); load(); }, [load]);
+  // The issue email links straight to the open issues (a marketer's own work isn't in the default view).
+  useEffect(() => { const v = new URLSearchParams(window.location.search).get('view'); if (VIEWS.some(([k]) => k === v)) setView(v as View); }, []);
+  // Changes with no client or campaign yet: read Meta once (at most every 10 minutes for everyone), which names their campaigns.
+  useEffect(() => {
+    if (looked.current || !bundles?.some(b => b.section === UNMATCHED || (b.noClient && b.campaigns.some(c => c.id === NO_CAMPAIGN)))) return;
+    looked.current = true; setLooking(true);
+    fetch('/api/marketer/log/refresh', { method: 'POST' })
+      .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error); if (!j.skipped) await load(); })
+      .catch(() => setInfo({ ok: false, text: 'Couldn’t read Meta to categorize the changes with no matching client. Reload the page to try again.' }))
+      .finally(() => setLooking(false));
+  }, [bundles, load]);
   useEffect(() => {
     try { const g = localStorage.getItem(GROUP_KEY); if (GROUPS.some(([k]) => k === g)) setGroupBy(g as GroupBy); } catch { /* storage blocked */ }
   }, []);
@@ -78,11 +92,12 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
   }
 
   async function post(body: Record<string, unknown>) {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setInfo(null);
     try {
       const res = await fetch('/api/marketer/log/qa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      if (j.email) setInfo(j.email.sentTo ? { ok: true, text: `Issue raised. Email sent to ${j.email.sentTo}.` } : { ok: false, text: `Issue raised, but no email was sent: ${j.email.notSent}` });
       await load();
       return true;
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
@@ -112,7 +127,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
         One item = everything one marketer changed on one client that day (Eastern time; all times here are ET). Open it, look over the changes, then
         <span className="text-emerald-300"> mark checked</span> or <span className="text-red-300">raise an issue</span>, for the whole client or for one campaign.
         You can&apos;t check your own work. Automated rules and API tools aren&apos;t included, and some people&apos;s work needs no check (it&apos;s under All).
-        Omega, and changes that match no client in the portal, are in their own groups at the end, one item per ad account.
+        Raising an issue emails the marketer who made the change. Omega (by location) and changes that match no client in the portal have their own groups at the end.
       </div>
       <div className="flex flex-wrap gap-1.5">
         {VIEWS.map(([v, l]) => (
@@ -133,6 +148,8 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
         </div>
       </div>
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+      {info && <p role="status" className={`rounded-lg border px-3 py-2 text-sm ${info.ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-amber-500/30 bg-amber-500/10 text-amber-200'}`}>{info.text}</p>}
+      {looking && <p role="status" className="text-xs text-slate-400">Reading Meta to categorize the changes with no matching client… (up to 2 minutes)</p>}
       {!bundles && !error && <p className="py-8 text-center text-sm text-slate-500">Loading…</p>}
       {bundles && shown.length === 0 && (
         <p className="py-8 text-center text-sm text-slate-500">
@@ -206,7 +223,7 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
 
       {open && (
         <div className="space-y-3 border-t border-slate-800 px-3 py-3">
-          <TargetActions label={!several ? '' : b.noClient ? 'All of these' : 'Whole client'} target={{ ...target, campaignId: '' }} check={b.check} issue={b.issue} newest={newestOf(b.rows)}
+          <TargetActions label={several ? 'Whole client' : ''} target={{ ...target, campaignId: '' }} check={b.check} issue={b.issue} newest={newestOf(b.rows)}
             mine={b.mine} exempt={b.status === 'exempt'} withComment busy={busy} post={post} />
           {b.campaigns.map(c => (
             <CampaignSection key={c.id} c={c} rows={rowsOf.get(c.id) ?? []} mine={b.mine} exempt={b.status === 'exempt'} actions={several || !!c.check || !!c.issue}

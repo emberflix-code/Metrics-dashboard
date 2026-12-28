@@ -1209,10 +1209,10 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       note TEXT NOT NULL, raised_by UUID, raised_email TEXT NOT NULL DEFAULT '', raised_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       fixed_by UUID, fixed_email TEXT, fixed_at TIMESTAMPTZ, fix_note TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, author_key, qa_day, campaign_id))`,
     `ALTER TABLE qa_reminder_settings ADD COLUMN IF NOT EXISTS checker_ids UUID[], ADD COLUMN IF NOT EXISTS exempt_ids UUID[]`,
-    // Migration 067: client_id may hold an ad account's scope id (changes no client matches), so no reference to clients.
+    // Migration 067: client_id may hold the scope id of a club with no client (LogRow.scopeId), so no reference to clients. 068: issue_cc.
     `ALTER TABLE marketing_qa_checks DROP CONSTRAINT IF EXISTS marketing_qa_checks_client_id_fkey`,
     `ALTER TABLE marketing_qa_issues DROP CONSTRAINT IF EXISTS marketing_qa_issues_client_id_fkey`,
-    `ALTER TABLE qa_reminder_settings ADD COLUMN IF NOT EXISTS include_omega BOOLEAN NOT NULL DEFAULT true, ADD COLUMN IF NOT EXISTS include_unmatched BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE qa_reminder_settings ADD COLUMN IF NOT EXISTS include_omega BOOLEAN NOT NULL DEFAULT true, ADD COLUMN IF NOT EXISTS include_unmatched BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS issue_cc BOOLEAN NOT NULL DEFAULT false`,
   ]) await pool.query(sql).catch(() => {});
 })();
 

@@ -35,7 +35,7 @@ export async function PUT(req: NextRequest) {
     const b = await req.json().catch(() => ({}));
     await saveQaReminder(b, staff.email);
     const [s, people] = await Promise.all([getQaReminder(), listQaPeople()]);
-    await logAccess(staff, { id: null, email: '' }, 'qa_reminder_saved', { enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc, includeOmega: s.includeOmega, includeUnmatched: s.includeUnmatched,
+    await logAccess(staff, { id: null, email: '' }, 'qa_reminder_saved', { enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc, includeOmega: s.includeOmega, includeUnmatched: s.includeUnmatched, issueCc: s.issueCc,
       checkers: people.filter(p => p.checker).map(p => p.email), noCheckNeeded: people.filter(p => p.exempt).map(p => p.email) });
     return NextResponse.json({ ok: true });
   } catch (e) { return fail(e); }

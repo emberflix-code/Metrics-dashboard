@@ -14,7 +14,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
   const [savedPeople, setSavedPeople] = useState('');
   const [saved, setSaved] = useState<QaReminderSettings | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [form, setForm] = useState({ enabled: false, sendTime: '16:00', weekdaysOnly: true, cc: '', includeOmega: true, includeUnmatched: false });
+  const [form, setForm] = useState({ enabled: false, sendTime: '16:00', weekdaysOnly: true, cc: '', includeOmega: true, includeUnmatched: false, issueCc: false });
   const [open, setOpen] = useState(false);
   const [showMail, setShowMail] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -26,7 +26,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
     const s: QaReminderSettings = j.settings;
     setSaved(s); setPreview(j.preview); setPeople(j.people); setSavedPeople(JSON.stringify(j.people));
-    setForm({ enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc.join(', '), includeOmega: s.includeOmega, includeUnmatched: s.includeUnmatched });
+    setForm({ enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc.join(', '), includeOmega: s.includeOmega, includeUnmatched: s.includeUnmatched, issueCc: s.issueCc });
   }, []);
   useEffect(() => { load().catch(e => setMsg({ ok: false, text: e.message })); }, [load]);
 
@@ -46,7 +46,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
   }
 
   const dirty = !!saved && (JSON.stringify(people) !== savedPeople || form.enabled !== saved.enabled || form.sendTime !== saved.sendTime || form.weekdaysOnly !== saved.weekdaysOnly
-    || form.includeOmega !== saved.includeOmega || form.includeUnmatched !== saved.includeUnmatched
+    || form.includeOmega !== saved.includeOmega || form.includeUnmatched !== saved.includeUnmatched || form.issueCc !== saved.issueCc
     || form.cc.split(/[\s,;]+/).filter(Boolean).join() !== saved.cc.join());
   const time = saved && new Date(`2000-01-01T${saved.sendTime}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const input = 'rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white';
@@ -88,6 +88,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
           <label className="block">CC
             <input value={form.cc} onChange={e => setForm(f => ({ ...f, cc: e.target.value }))} placeholder="name@company.com, …" className={`${input} mt-1 block w-full max-w-xl`} />
           </label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={form.issueCc} onChange={e => setForm(f => ({ ...f, issueCc: e.target.checked }))} /> CC them on issue emails too <span className="text-slate-500">(raising an issue always emails the marketer who made the change)</span></label>
           {preview && (
             <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
               {preview.pending

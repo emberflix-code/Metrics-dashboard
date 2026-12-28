@@ -6,7 +6,7 @@ import QaPanel from './QaPanel';
 import QaReminderPanel from './QaReminderPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
-import { etDay, noteKey, NO_CAMPAIGN, accountScope, scopeAccount, scopeOf } from '@/lib/marketingTargets';
+import { etDay, noteKey, NO_CAMPAIGN } from '@/lib/marketingTargets';
 import {
   CAT_CLS, fmtEt, rowKey, groupByClientDay, type ClientGroup, type Item, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
 } from './logUi';
@@ -159,13 +159,13 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
     ) : (
       <button type="button" onClick={() => { setNoting(k); setNoteDraft(n?.note ?? ''); }} className="text-left">
         {n ? <span className="whitespace-pre-wrap break-words text-slate-300">{n.note}<span className="block text-[10px] text-slate-500">{n.by}</span></span>
-          : <span className="text-slate-600 hover:text-slate-400">+ {!('clientId' in target) ? 'campaign' : scopeAccount(target.clientId) ? 'account' : 'client'} note</span>}
+          : <span className="text-slate-600 hover:text-slate-400">+ {'clientId' in target ? 'client' : 'campaign'} note</span>}
       </button>
     );
   }
   const notesOn = (r: LogRow) => {
     const d = etDay(r.time);
-    return { client: data?.notes[noteKey({ clientId: scopeOf(r) }, d)]?.note ?? '', campaign: r.campaignId ? data?.notes[noteKey({ campaignId: r.campaignId }, d)]?.note ?? '' : '' };
+    return { client: data?.notes[noteKey({ clientId: r.scopeId }, d)]?.note ?? '', campaign: r.campaignId ? data?.notes[noteKey({ campaignId: r.campaignId }, d)]?.note ?? '' : '' };
   };
 
   function exportCsv() {
@@ -275,7 +275,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
             </div>
           </td>
           <td className="px-3 py-2.5 text-xs" onClick={e => e.stopPropagation()}>
-            {noteCell({ clientId: g.clientId ?? accountScope(g.accountId) }, g.day)}
+            {noteCell({ clientId: g.scopeId }, g.day)}
             {(() => { const n = g.campaigns.filter(c => data?.notes[noteKey({ campaignId: c.id }, g.day)]).length; return !open && n > 0 && <span className="block text-[10px] text-slate-500">{n} campaign note{n === 1 ? '' : 's'}</span>; })()}
           </td>
           {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(g.rows)}</td>}

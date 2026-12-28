@@ -7,7 +7,8 @@ import crypto from 'crypto';
 import { query } from './db';
 import { decrypt } from './crypto';
 import { keepEvent, isRuleEvent, RULE_ACTOR } from './metaActivityFormat';
-import { storeLibraryImages } from './metaCreativeDiff';
+import { normalizeCreative, storeLibraryImages } from './metaCreativeDiff';
+import { clubOf } from './marketingTargets';
 
 const GRAPH = 'https://graph.facebook.com/v22.0';
 const FIELDS = 'event_type,translated_event_type,event_time,actor_id,actor_name,application_name,object_id,object_name,object_type,extra_data';
@@ -255,17 +256,30 @@ async function insertEvents(accountId: string, events: RawActivity[]): Promise<n
   return rows.length;
 }
 
-/** GET /?ids=a,b,c (max 50) — one call per batch. A batch that errors (e.g. one deleted id) is skipped. */
+/** Most extra calls one lookup may spend splitting failed batches. */
+const MAX_SPLITS = 60;
+/** GET /?ids=a,b,c (max 50) — one call per batch. One bad id (deleted, wrong type) fails its whole batch, so a failed batch is split until the bad ones are alone. */
 async function lookupIds<T>(ids: string[], fields: string, token: string, deadline: number): Promise<Map<string, T>> {
   const out = new Map<string, T>();
-  for (let i = 0; i < ids.length && Date.now() < deadline; i += 50) {
-    const batch = ids.slice(i, i + 50);
+  const queue: string[][] = [];
+  for (let i = 0; i < ids.length; i += 50) queue.push(ids.slice(i, i + 50));
+  let splits = 0;
+  while (queue.length && Date.now() < deadline) {
+    const batch = queue.shift()!;
     try {
       const u = `${GRAPH}/?ids=${batch.join(',')}&fields=${encodeURIComponent(fields)}&access_token=${token}`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-      const j = await fetch(u, { signal: controller.signal }).then(r => r.json()).finally(() => clearTimeout(timer)) as Record<string, T> & { error?: { message?: string } };
-      if (j.error) { console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'lookupIds', error: j.error.message, ids: batch.length })); continue; }
+      const j = await fetch(u, { signal: controller.signal }).then(r => r.json()).finally(() => clearTimeout(timer)) as Record<string, T> & { error?: { code?: number; message?: string } };
+      if (j.error) {
+        // 100 / 803 = an id in the batch doesn't exist or isn't that kind of object.
+        if ((j.error.code === 100 || j.error.code === 803) && batch.length > 1 && splits < MAX_SPLITS) {
+          splits += 2;
+          const mid = Math.ceil(batch.length / 2);
+          queue.push(batch.slice(0, mid), batch.slice(mid));
+        } else console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'lookupIds', error: j.error.message, ids: batch.length }));
+        continue;
+      }
       for (const [k, v] of Object.entries(j)) out.set(k, v as T);
     } catch (err) {
       console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'lookupIds', error: err instanceof Error ? err.message : String(err) }));
@@ -274,8 +288,77 @@ async function lookupIds<T>(ids: string[], fields: string, token: string, deadli
   return out;
 }
 
+const IMAGE_MATCH_DAYS = 7;
+const MAX_AD_PAGES = 10;
+/** File name in a Meta image link: the same for one image however the link is signed or sized. */
+export const imageFile = (url: string | null | undefined): string | null => /\/([^/?]+\.(?:png|jpe?g|webp|gif))(?:\?|$)/i.exec(url ?? '')?.[1] ?? null;
+
+/**
+ * Library uploads name no campaign. Find the ads changed since then that use the
+ * image, and give the upload their campaign, but only when those ads are all for
+ * one club (an image shared by many clubs stays uncategorized). Images uploaded
+ * together (same person, same second) follow the ones that were matched.
+ */
+async function matchLibraryImages(accountId: string, token: string, deadline: number): Promise<void> {
+  const events = await query<{ event_key: string; batch: string; url: string | null; t: string }>(
+    `SELECT event_key, actor_id || '|' || event_time::text AS batch, extra_data->>'image_url' AS url, extract(epoch FROM event_time)::bigint::text AS t FROM meta_activity_events
+      WHERE account_id = $1 AND campaign_id IS NULL AND event_type IN ('add_images', 'edit_images') AND event_time > now() - interval '${IMAGE_MATCH_DAYS} days'`, [accountId]);
+  if (!events.length || Date.now() > deadline) return;
+  const getJson = async <T>(u: string): Promise<T | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    try {
+      const j = await fetch(u, { signal: controller.signal }).then(r => r.json()) as T & { error?: { message?: string } };
+      if (j.error) { console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'matchLibraryImages', accountId, error: j.error.message })); return null; }
+      return j;
+    } catch (err) {
+      console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'matchLibraryImages', accountId, error: err instanceof Error ? err.name : 'error' }));
+      return null;
+    } finally { clearTimeout(timer); }
+  };
+  const first = Math.min(...events.map(e => Number(e.t)));
+  const filtering = encodeURIComponent(JSON.stringify([{ field: 'ad.updated_time', operator: 'GREATER_THAN', value: first }]));
+  const fields = encodeURIComponent('campaign{id,name},creative{image_hash,asset_feed_spec{images{hash}},object_story_spec}');
+  type AdPage = { data?: { campaign?: { id: string; name?: string }; creative?: unknown }[]; paging?: { next?: string } };
+  const usedBy = new Map<string, Map<string, string>>(); // image hash -> campaign id -> name
+  let next: string | undefined = `${GRAPH}/act_${accountId}/ads?filtering=${filtering}&fields=${fields}&limit=100&access_token=${token}`;
+  for (let page = 0; next; page++) {
+    // Not every ad read: an image could be used by a club we didn't see, so don't guess.
+    if (page >= MAX_AD_PAGES || Date.now() > deadline) return;
+    const j: AdPage | null = await getJson<AdPage>(next);
+    if (!j) return;
+    for (const ad of j.data ?? []) if (ad.campaign?.id && ad.campaign.name) for (const h of normalizeCreative(ad.creative).images) {
+      const m = usedBy.get(h) ?? new Map<string, string>();
+      m.set(ad.campaign.id, ad.campaign.name); usedBy.set(h, m);
+    }
+    next = j.paging?.next;
+  }
+  const hashes = Array.from(usedBy.keys()), byFile = new Map<string, { id: string; name: string }>();
+  for (let i = 0; i < hashes.length && Date.now() < deadline; i += 50) {
+    const j = await getJson<{ data?: { hash: string; url?: string }[] }>(
+      `${GRAPH}/act_${accountId}/adimages?hashes=${encodeURIComponent(JSON.stringify(hashes.slice(i, i + 50)))}&fields=hash,url&limit=50&access_token=${token}`);
+    for (const im of j?.data ?? []) {
+      const file = imageFile(im.url), camps = Array.from(usedBy.get(im.hash) ?? []);
+      if (file && camps.length && new Set(camps.map(([, name]) => clubOf(name).key)).size === 1) byFile.set(file, { id: camps[0][0], name: camps[0][1] });
+    }
+  }
+  const matchOf = (e: { url: string | null }) => byFile.get(imageFile(e.url) ?? '');
+  const batches = new Map<string, { id: string; name: string }[]>();
+  for (const e of events) { const c = matchOf(e); if (c) batches.set(e.batch, [...(batches.get(e.batch) ?? []), c]); }
+  const hits = events.flatMap(e => {
+    const together = batches.get(e.batch) ?? [];
+    const c = matchOf(e) ?? (new Set(together.map(x => clubOf(x.name).key)).size === 1 ? together[0] : undefined);
+    return c ? [{ k: e.event_key, ...c }] : [];
+  });
+  if (hits.length) await query(
+    `UPDATE meta_activity_events e SET campaign_id = t.c, campaign_name = t.n FROM unnest($2::text[], $3::text[], $4::text[]) AS t(k, c, n)
+      WHERE e.account_id = $1 AND e.event_key = t.k AND e.campaign_id IS NULL`, [accountId, hits.map(h => h.k), hits.map(h => h.id), hits.map(h => h.name)]);
+}
+
 /** Max ids looked up from Meta per account per run (the rest wait for the next run). */
 const MAX_LOOKUPS_PER_RUN = 500;
+/** Ids Meta still doesn't know after a week are deleted for good: stop asking on every run. */
+const STILL_WORTH_ASKING = `(event_time > now() - interval '7 days' OR first_synced_at > now() - interval '1 day')`;
 
 /**
  * Fill campaign_id / campaign_name: from the entity cache first, then a
@@ -296,7 +379,7 @@ async function resolveCampaigns(accountId: string, token: string, deadline: numb
         AND m.account_id = e.account_id AND m.level = 'ad' AND m.entity_id = e.object_id AND m.campaign_id IS NOT NULL`, [accountId]);
   // 2. Ad sets still unresolved: ask Meta which campaign each belongs to.
   const missingAdsets = await query<{ adset_id: string }>(
-    `SELECT DISTINCT adset_id FROM meta_activity_events WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NOT NULL LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
+    `SELECT DISTINCT adset_id FROM meta_activity_events WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NOT NULL AND ${STILL_WORTH_ASKING} LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
   if (missingAdsets.length) {
     const found = await lookupIds<{ campaign?: { id: string; name?: string } }>(missingAdsets.map(r => r.adset_id), 'campaign{id,name}', token, deadline);
     const ids: string[] = [], camps: string[] = [], names: string[] = [];
@@ -311,7 +394,7 @@ async function resolveCampaigns(accountId: string, token: string, deadline: numb
   // 2b. Ads with no ad set in their data and unknown to the cache: ask Meta.
   const missingAds = await query<{ object_id: string }>(
     `SELECT DISTINCT object_id FROM meta_activity_events
-      WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NULL AND object_type = 'ADGROUP' AND object_id <> '' LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
+      WHERE account_id = $1 AND campaign_id IS NULL AND adset_id IS NULL AND object_type = 'ADGROUP' AND object_id <> '' AND ${STILL_WORTH_ASKING} LIMIT ${MAX_LOOKUPS_PER_RUN}`, [accountId]);
   if (missingAds.length && Date.now() < deadline) {
     const found = await lookupIds<{ adset_id?: string; campaign?: { id: string; name?: string } }>(missingAds.map(r => r.object_id), 'adset_id,campaign{id,name}', token, deadline);
     const ids: string[] = [], adsets: string[] = [], camps: string[] = [], names: string[] = [];
@@ -323,6 +406,7 @@ async function resolveCampaigns(accountId: string, token: string, deadline: numb
           WHERE e.account_id = $1 AND e.campaign_id IS NULL AND e.object_type = 'ADGROUP' AND e.object_id = t.o`, [accountId, ids, adsets, camps, names]);
     }
   }
+  await matchLibraryImages(accountId, token, deadline);
   // 3. Campaign names: entity cache, then Meta for the rest.
   await query(
     `UPDATE meta_activity_events e SET campaign_name = m.name

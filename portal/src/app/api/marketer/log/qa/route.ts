@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, can, isSuperadmin } from '@/lib/staffAuth';
 import { logRange } from '@/lib/marketingLog';
 import { listQa, markChecked, raiseIssue, resolveIssue, undoCheck } from '@/lib/marketingQa';
+import { emailIssue } from '@/lib/qaIssueEmail';
 import { TARGET_RE } from '@/lib/marketingTargets';
 
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
@@ -32,7 +33,11 @@ export async function POST(req: NextRequest) {
   let r: { ok: boolean; error?: string };
   if (op === 'check') r = await markChecked(staff, t, { checkedThrough: String(b.checkedThrough || ''), comment: String(b.comment ?? '') });
   else if (op === 'uncheck') r = await undoCheck(staff, t);
-  else if (op === 'issue') r = await raiseIssue(staff, t, note);
+  else if (op === 'issue') {
+    const raised = await raiseIssue(staff, t, note);
+    if (raised.ok && raised.item) return NextResponse.json({ ok: true, email: await emailIssue(staff, raised.item, t, note.trim().slice(0, 2000)) });
+    r = raised;
+  }
   else if (op === 'fixed' || op === 'reopen' || op === 'withdraw') r = await resolveIssue({ ...staff, canManage: can(staff, 'users.manage') }, t, op, note);
   else return NextResponse.json({ error: 'Bad request' }, { status: 400 });
   return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 400 });

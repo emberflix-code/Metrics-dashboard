@@ -2,7 +2,7 @@
 
 // Shared pieces of the Marketing logs page (change rows, tags, before/after panel), used by the log and the QA view.
 import { useEffect, useState } from 'react';
-import { byCampaign, isOmega } from '@/lib/marketingTargets';
+import { byCampaign, isOmega, OMEGA } from '@/lib/marketingTargets';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 
@@ -190,7 +190,7 @@ export function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
 }
 
 export interface ClientGroup {
-  key: string; clientId: string | null; clientName: string; accountId: string;
+  key: string; scopeId: string; clientId: string | null; clientName: string; accountId: string;
   day: string; rows: LogRow[]; campaigns: { id: string; name: string; rows: LogRow[]; items: Item[] }[]; flagged: number; people: string[]; cats: [ChangeCategory, number][];
 }
 export interface ClientDay { day: string; label: string; count: number; groups: ClientGroup[]; items: Item[] }
@@ -201,14 +201,14 @@ export function groupByClientDay(rows: LogRow[], bulk: boolean): ClientDay[] {
     const dayRows = d.items.map(it => (it.kind === 'row' ? it.r : it.rows[0]));
     const by = new Map<string, LogRow[]>();
     for (const r of dayRows) {
-      const k = r.clientId ?? `acct:${r.accountId}`;
+      const k = r.scopeId;
       by.set(k, [...(by.get(k) ?? []), r]);
     }
     const groups = Array.from(by.entries()).map(([k, rs]): ClientGroup => {
       const cats = new Map<ChangeCategory, number>();
       for (const r of rs) cats.set(r.category, (cats.get(r.category) ?? 0) + 1);
       return {
-        key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? (isOmega(rs[0].accountId) ? 'Omega — no matching client' : `No client — ad account ${rs[0].accountId}`), accountId: rs[0].accountId,
+        key: `${d.day}|${k}`, scopeId: k, clientId: rs[0].clientId, clientName: rs[0].clientName ?? `${rs[0].scopeName} — ${isOmega(rs[0].accountId) ? OMEGA : 'no matching client'}`, accountId: rs[0].accountId,
         day: d.day, rows: rs, campaigns: byCampaign(rs).map(c => ({ ...c, items: foldBulk(c.rows, bulk) })), flagged: rs.filter(r => openFlags(r.flags).length).length,
         people: Array.from(new Set(rs.map(r => r.marketerEmail ?? r.actorName))),
         cats: Array.from(cats.entries()).sort((x, y) => y[1] - x[1]),

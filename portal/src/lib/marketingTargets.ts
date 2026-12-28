@@ -12,14 +12,17 @@ export const OMEGA = 'Omega';
 export const UNMATCHED = 'No matching client';
 export const isOmega = (accountId: string): boolean => accountId === OMEGA_ACCOUNT;
 
-/** Changes no client matches are handled per ad account. Its number, zero-padded into a UUID, stands in for
- *  the client id (client ids are random v4 UUIDs, which never start with these zeros). */
-export const accountScope = (accountId: string): string =>
-  accountId.replace(/^act_/, '').padStart(32, '0').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-/** The ad account behind an accountScope() id, or null for a real client id. */
-export const scopeAccount = (id: string): string | null =>
-  /^0{8}-0{4}-\d{4}-\d{4}-\d{12}$/.test(id) ? id.replace(/-/g, '').replace(/^0+/, '') || null : null;
-export const scopeOf = (r: { clientId: string | null; accountId: string }): string => r.clientId ?? accountScope(r.accountId);
+/** The club a campaign is for, from its name: its number when it has one ("… - #5301 - Lemoore,CA"), else the
+ *  words after "GMN -" ("GMN - F45 - St. Louis Park, MN - NF 30DC"). `key` is the same for all of a club's campaigns. */
+export function clubOf(campaignName: string): { key: string; name: string } {
+  const n = campaignName.trim();
+  const num = /#\s*(\d+)\s*-\s*(.+)$/.exec(n);
+  if (num) return { key: `#${num[1]}`, name: `${num[2].split(/\s+-\s+/)[0].replace(/,(?=\S)/g, ', ').trim()} #${num[1]}` };
+  const parts = n.replace(/^GMN\s*-\s*/i, '').split(/\s+-\s+/).map(x => x.trim()).filter(Boolean);
+  const place = /,\s*[A-Z]{2}\.?$/;
+  const name = (parts[1] && place.test(parts[1]) && !place.test(parts[0]) ? `${parts[0]} ${parts[1]}` : parts[0]) || n;
+  return { key: name.toLowerCase(), name };
+}
 export const TARGET_RE = /^(\d{1,30}|none)?$/;
 
 export const campaignKeyOf = (r: { campaignId: string | null }): string => r.campaignId || NO_CAMPAIGN;
