@@ -6,7 +6,8 @@
 import crypto from 'crypto';
 import { query } from './db';
 import { decrypt } from './crypto';
-import { keepEvent } from './metaActivityFormat';
+import { keepEvent, isRuleEvent, RULE_ACTOR } from './metaActivityFormat';
+import { storeLibraryImages } from './metaCreativeDiff';
 
 const GRAPH = 'https://graph.facebook.com/v22.0';
 const FIELDS = 'event_type,translated_event_type,event_time,actor_id,actor_name,application_name,object_id,object_name,object_type,extra_data';
@@ -103,6 +104,12 @@ export function eventKey(e: RawActivity): string {
     .digest('hex');
 }
 
+/** image_url from a library event's raw extra_data. */
+export function imageUrlOf(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  try { const x = JSON.parse(raw); return typeof x?.image_url === 'string' && /^https:\/\//.test(x.image_url) ? x.image_url : null; } catch { return null; }
+}
+
 export interface ActivitySyncResult { accountId: string; fetched: number; kept: number; inserted: number; pages: number; complete: boolean; error?: string }
 
 /**
@@ -139,9 +146,15 @@ export async function syncAccountActivity(
       const page: { data: RawActivity[]; next: string | null; used: string } = await fetchPage(next);
       result.pages++;
       result.fetched += page.data.length;
-      const keep = page.data.filter(e => e.event_time && keepEvent(e));
+      const keep = page.data.filter(e => e.event_time && keepEvent(e)).map(e => (isRuleEvent(e) ? { ...e, actor_name: RULE_ACTOR } : e));
       result.kept += keep.length;
-      if (keep.length && !opts.dry) result.inserted += await insertEvents(id, keep);
+      if (keep.length && !opts.dry) {
+        result.inserted += await insertEvents(id, keep);
+        // Library uploads: keep a copy now, Meta's signed image links expire within days.
+        const lib = keep.filter(e => /^(add|edit)_images$/.test(e.event_type ?? ''))
+          .map(e => ({ eventKey: eventKey(e), url: imageUrlOf(e.extra_data) })).filter((x): x is { eventKey: string; url: string } => !!x.url);
+        if (lib.length && Date.now() < deadline) await storeLibraryImages(id, lib, deadline).catch(() => {});
+      }
       // Keep a page size that worked (Meta's next link carries the original limit).
       const usedLimit = new URL(page.used).searchParams.get('limit');
       if (page.next && usedLimit) { const n = new URL(page.next); n.searchParams.set('limit', usedLimit); next = n.toString(); }
@@ -208,6 +221,8 @@ async function insertEvents(accountId: string, events: RawActivity[]): Promise<n
        SELECT * FROM unnest($1::text[], $2::text[])
        ON CONFLICT (actor_id) DO UPDATE SET actor_name = EXCLUDED.actor_name`,
       [Array.from(seen.keys()), Array.from(seen.values())]);
+    // Rule runs are automation unless someone already chose otherwise.
+    await query(`UPDATE marketer_meta_actors SET kind = 'automation' WHERE actor_name = $1 AND set_by IS NULL AND kind <> 'automation'`, [RULE_ACTOR]);
   }
   return rows.length;
 }

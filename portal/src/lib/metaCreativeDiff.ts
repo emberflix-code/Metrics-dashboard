@@ -100,7 +100,9 @@ export async function ensureSnapshots(accountId: string, creativeIds: string[]):
   const have = await query<{ creative_id: string }>(`SELECT creative_id FROM meta_creative_snapshots WHERE creative_id = ANY($1)`, [ids]);
   const missing = ids.filter(id => !have.some(h => h.creative_id === id));
   if (!missing.length) return;
-  const token = encodeURIComponent(await tokenFor(accountId));
+  let tok: string | null = null;
+  const getToken = async () => (tok ??= encodeURIComponent(await tokenFor(accountId)));
+  const token = await getToken();
   const snaps = new Map<string, CreativeSnapshot>();
   for (let i = 0; i < missing.length; i += 50) {
     const batch = missing.slice(i, i + 50);
@@ -126,26 +128,64 @@ export async function ensureSnapshots(accountId: string, creativeIds: string[]):
      ON CONFLICT (creative_id) DO NOTHING`,
     [Array.from(snaps.keys()), Array.from(snaps.keys()).map(() => accountId), Array.from(snaps.values()).map(s => s.ok),
       Array.from(snaps.values()).map(s => JSON.stringify({ ...s, videoThumbs: undefined }))]);
-  await ensureThumbs(accountId, token, uniq(Array.from(snaps.values()).flatMap(s => s.images)), uniq(Array.from(snaps.values()).flatMap(s => s.videos)),
+  await ensureThumbs(accountId, getToken, uniq(Array.from(snaps.values()).flatMap(s => s.images)), uniq(Array.from(snaps.values()).flatMap(s => s.videos)),
     Object.assign({}, ...Array.from(snaps.values()).map(s => s.videoThumbs ?? {})));
 }
 
-async function ensureThumbs(accountId: string, token: string, hashes: string[], videoIds: string[], videoThumbs: Record<string, string>): Promise<void> {
+/** Meta's image CDNs only: never fetch a stored URL that points anywhere else. */
+function metaImageUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (/(^|\.)fbcdn\.net$/i.test(u.hostname) || /(^|\.)facebook\.com$/i.test(u.hostname) || /(^|\.)cdninstagram\.com$/i.test(u.hostname));
+  } catch { return false; }
+}
+
+/** Download one image (Meta CDN only, ≤ 4 MB, image/* only). */
+async function fetchImage(url: string): Promise<{ buf: Buffer; type: string } | null> {
+  if (!metaImageUrl(url)) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const res = await fetch(url, { signal: controller.signal, redirect: 'error' }).finally(() => clearTimeout(timer));
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+    if (!res.ok || !/^image\/(jpeg|png|gif|webp)$/i.test(type)) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length && buf.length <= 4_000_000 ? { buf, type } : null;
+  } catch { return null; }
+}
+
+async function saveThumb(accountId: string, key: string, img: { buf: Buffer; type: string }): Promise<void> {
+  // A bigger copy replaces a smaller one (early copies were 128 px).
+  await query(
+    `INSERT INTO meta_activity_asset_thumbs (account_id, asset_key, bytes, content_type) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (account_id, asset_key) DO UPDATE SET bytes = EXCLUDED.bytes, content_type = EXCLUDED.content_type, fetched_at = now()
+       WHERE length(EXCLUDED.bytes) > length(meta_activity_asset_thumbs.bytes)`,
+    [accountId, key, img.buf, img.type]);
+}
+
+/** Images under this size were saved as 128 px previews: fetch the full image instead. */
+const SMALL_IMAGE_BYTES = 12_000;
+
+async function ensureThumbs(accountId: string, getToken: () => Promise<string>, hashes: string[], videoIds: string[], videoThumbs: Record<string, string>): Promise<void> {
   const keys = [...hashes.map(h => `image:${h}`), ...videoIds.map(v => `video:${v}`)];
   if (!keys.length) return;
   const have = new Set((await query<{ asset_key: string }>(
-    `SELECT asset_key FROM meta_activity_asset_thumbs WHERE account_id = $1 AND asset_key = ANY($2)`, [accountId, keys])).map(r => r.asset_key));
-  const urls = new Map<string, string>();
+    `SELECT asset_key FROM meta_activity_asset_thumbs WHERE account_id = $1 AND asset_key = ANY($2)
+        AND (asset_key LIKE 'video:%' OR length(bytes) >= ${SMALL_IMAGE_BYTES})`, [accountId, keys])).map(r => r.asset_key));
   const needH = hashes.filter(h => !have.has(`image:${h}`));
+  const needVAll = videoIds.filter(v => !have.has(`video:${v}`));
+  if (!needH.length && !needVAll.length) return;
+  const urls = new Map<string, string>();
+  // Videos: the creative's own thumbnail first (works for Page / other-account
+  // videos, which refuse a direct lookup with code 10), then the video's picture.
+  for (const v of needVAll) if (videoThumbs[v]) urls.set(`video:${v}`, videoThumbs[v]);
+  const needV = needVAll.filter(v => !videoThumbs[v]);
+  const token = needH.length || needV.length ? await getToken() : '';
   for (let i = 0; i < needH.length; i += 50) {
     const j = await getJson<{ data?: { hash: string; url_128?: string; url?: string }[] }>(
       `${GRAPH}/act_${accountId}/adimages?hashes=${encodeURIComponent(JSON.stringify(needH.slice(i, i + 50)))}&fields=hash,url_128,url&access_token=${token}`).catch(() => null);
-    for (const im of j?.data ?? []) if (im.url_128 || im.url) urls.set(`image:${im.hash}`, (im.url_128 || im.url)!);
+    for (const im of j?.data ?? []) if (im.url || im.url_128) urls.set(`image:${im.hash}`, (im.url || im.url_128)!);
   }
-  // Videos: the creative's own thumbnail first (works for Page / other-account
-  // videos, which refuse a direct lookup with code 10), then the video's picture.
-  for (const v of videoIds) if (!have.has(`video:${v}`) && videoThumbs[v]) urls.set(`video:${v}`, videoThumbs[v]);
-  const needV = videoIds.filter(v => !have.has(`video:${v}`) && !videoThumbs[v]);
   for (let i = 0; i < needV.length; i += 50) {
     const batch = needV.slice(i, i + 50);
     let j = await getJson<Record<string, { picture?: string }>>(`${GRAPH}/?ids=${batch.join(',')}&fields=picture&access_token=${token}`).catch(() => null);
@@ -156,22 +196,36 @@ async function ensureThumbs(accountId: string, token: string, hashes: string[], 
         if (one?.picture) j[id] = one;
       }
     }
-    for (const id of batch) { const p = j[id]?.picture; if (p) urls.set(`video:${id}`, p); }
+    for (const id of batch) { const pic = j[id]?.picture; if (pic) urls.set(`video:${id}`, pic); }
   }
   for (const [key, url] of Array.from(urls.entries())) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-      const res = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
-      if (!res.ok) continue;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (!buf.length || buf.length > 2_000_000) continue;
-      await query(
-        `INSERT INTO meta_activity_asset_thumbs (account_id, asset_key, bytes, content_type) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (account_id, asset_key) DO NOTHING`,
-        [accountId, key, buf, res.headers.get('content-type') || 'image/jpeg']);
-    } catch { /* thumbnail is optional */ }
+    const img = await fetchImage(url);
+    if (img) await saveThumb(accountId, key, img).catch(() => {});
   }
+}
+
+/** Library uploads / edits (add_images, edit_images): keep a copy of each image, keyed by the event. */
+export async function storeLibraryImages(accountId: string, items: { eventKey: string; url: string }[], deadline = Date.now() + 60_000): Promise<number> {
+  if (!items.length) return 0;
+  const keys = items.map(i => `event:${i.eventKey}`);
+  const have = new Set((await query<{ asset_key: string }>(
+    `SELECT asset_key FROM meta_activity_asset_thumbs WHERE account_id = $1 AND asset_key = ANY($2)`, [accountId, keys])).map(r => r.asset_key));
+  let saved = 0;
+  for (const it of items.slice(0, 200)) {
+    if (Date.now() > deadline) break;
+    if (have.has(`event:${it.eventKey}`)) continue;
+    const img = await fetchImage(it.url);
+    if (img) { await saveThumb(accountId, `event:${it.eventKey}`, img).catch(() => {}); saved++; }
+  }
+  return saved;
+}
+
+/** On first view of a library event with no saved copy: try its link once more (works for a few days after the change). */
+export async function libraryImageFallback(accountId: string, eventKey: string): Promise<boolean> {
+  const [ev] = await query<{ u: string | null }>(
+    `SELECT extra_data->>'image_url' AS u FROM meta_activity_events WHERE account_id = $1 AND event_key = $2 AND event_type IN ('add_images', 'edit_images')`, [accountId, eventKey]);
+  if (!ev?.u) return false;
+  return (await storeLibraryImages(accountId, [{ eventKey, url: ev.u }])) > 0;
 }
 
 function textDiff(field: string, before: string[], after: string[]): TextDiff {
@@ -193,6 +247,10 @@ export async function creativeDiff(accountId: string, extraRaw: string | null): 
   const empty: CreativeSnapshot ={ ok: false, name: '', images: [], videos: [], bodies: [], titles: [], descriptions: [], links: [] };
   const before = rows.find(r => r.creative_id === oldId)?.data ?? empty;
   const after = rows.find(r => r.creative_id === newId)?.data ?? empty;
+  // Thumbnails missing or saved small earlier (videos without one are looked up again too).
+  let tok: string | null = null;
+  await ensureThumbs(accountId, async () => (tok ??= encodeURIComponent(await tokenFor(accountId))),
+    uniq([...before.images, ...after.images]), uniq([...before.videos, ...after.videos]), {}).catch(() => {});
   const keysOf = (s: CreativeSnapshot) => [...s.images.map(h => `image:${h}`), ...s.videos.map(v => `video:${v}`)];
   const bKeys = keysOf(before), aKeys = keysOf(after);
   const thumbs = new Set((await query<{ asset_key: string }>(

@@ -59,6 +59,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const [showPeople, setShowPeople] = useState(false);
   const [diffOpen, setDiffOpen] = useState<Set<string>>(new Set());
   const toggleDiff = (k: string) => setDiffOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const [zoom, setZoom] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState<Set<string>>(new Set());
   const toggleBulk = (k: string) => setBulkOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [groupBulk, setGroupBulk] = useState(true);
@@ -177,6 +178,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
               <span className="text-slate-100 break-words"><ChangeText text={r.text} /></span>
             </div>
             <Context r={r} canClients={!!data?.canClients} hideObject={false} />
+            {isLibrary(r) && <div className="mt-1.5"><LibraryThumb accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} /></div>}
             {r.eventType === 'update_ad_creative' && (
               <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">
                 {diffOpen.has(k) ? '▾ Hide what changed' : '▸ What was removed / added'}
@@ -226,7 +228,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
         </tr>
         {diffOpen.has(k) && (
           <tr className="bg-slate-950/60">
-            <td colSpan={COLS} className="px-3 py-3"><CreativeDiffPanel accountId={r.accountId} eventKey={r.eventKey} /></td>
+            <td colSpan={COLS} className="px-3 pb-3 pt-1"><CreativeDiffPanel accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} /></td>
           </tr>
         )}
         {approving === k && (
@@ -401,6 +403,12 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                           <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
                         </div>
                         <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
+                        {isLibrary(it.rows[0]) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {it.rows.slice(0, 12).map(r => <LibraryThumb key={r.eventKey} accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} size="sm" />)}
+                            {it.rows.length > 12 && <span className="self-center text-[11px] text-slate-500">+{it.rows.length - 12} more</span>}
+                          </div>
+                        )}
                         <button type="button" onClick={() => toggleBulk(it.key)} className="mt-1 text-[11px] text-blue-300 hover:underline">
                           {bulkOpen.has(it.key) ? '▾ Hide the' : '▸ Show all'} {it.rows.length} changes
                         </button>
@@ -433,6 +441,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
           {showPeople && <MetaPeople onChanged={load} />}
         </div>
       )}
+      {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
     </div>
   );
 }
@@ -563,8 +572,40 @@ interface CreativeDiff {
   removed: AssetRef[]; added: AssetRef[]; kept: AssetRef[]; text: TextDiff[];
 }
 
-/** "Ad updated" before → after: images / videos removed and added, text changes. Loaded on first open. */
-function CreativeDiffPanel({ accountId, eventKey }: { accountId: string; eventKey: string }) {
+const thumbSrc = (accountId: string, key: string) => `/api/marketer/log/creative/thumb?accountId=${accountId}&key=${encodeURIComponent(key)}`;
+
+/** Full-size view of a saved image; click anywhere or press Esc to close. */
+function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-6" role="dialog" aria-modal="true" onClick={onClose}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="" className="max-h-full max-w-full rounded-lg shadow-2xl" />
+      <button type="button" onClick={onClose} className="absolute right-4 top-4 rounded-lg bg-slate-900/80 px-3 py-1.5 text-sm text-white">Close</button>
+    </div>
+  );
+}
+
+/** Library image on its row (add_images / edit_images): saved copy, click to enlarge. */
+function LibraryThumb({ accountId, eventKey, onZoom, size = 'md' }: { accountId: string; eventKey: string; onZoom: (src: string) => void; size?: 'sm' | 'md' }) {
+  const [failed, setFailed] = useState(false);
+  const src = thumbSrc(accountId, `event:${eventKey}`);
+  const box = size === 'sm' ? 'h-12 w-12' : 'h-20 w-20';
+  if (failed) return <div className={`${box} flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-center text-[9px] leading-tight text-slate-600`} title="Meta's link to this image has expired and no copy was saved">no longer available</div>;
+  return (
+    <button type="button" onClick={() => onZoom(src)} className={`${box} shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 hover:border-slate-500`} title="Open full size">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={src} alt="Library image" loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+    </button>
+  );
+}
+
+/** "Ad updated" before → after, side by side: images / videos and text. Loaded on first open. */
+function CreativeDiffPanel({ accountId, eventKey, onZoom }: { accountId: string; eventKey: string; onZoom: (src: string) => void }) {
   const [d, setD] = useState<CreativeDiff | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -575,43 +616,76 @@ function CreativeDiffPanel({ accountId, eventKey }: { accountId: string; eventKe
     return () => { live = false; };
   }, [accountId, eventKey]);
   if (err) return <p className="text-xs text-red-300">{err}</p>;
-  if (!d) return <p className="text-xs text-slate-500">Loading the creatives from Meta…</p>;
-  const thumb = (a: AssetRef, tone: string) => (
-    <figure key={a.key} className={`w-24 rounded-lg border ${tone} p-1`}>
-      {a.hasThumb
-        // eslint-disable-next-line @next/next/no-img-element
-        ? <img src={`/api/marketer/log/creative/thumb?accountId=${accountId}&key=${encodeURIComponent(a.key)}`} alt="" className="h-20 w-full rounded object-cover" loading="lazy" />
-        : <div className="flex h-20 items-center justify-center rounded bg-slate-800 text-[10px] text-slate-500">no preview</div>}
-      <figcaption className="mt-0.5 truncate text-[10px] text-slate-500" title={`${a.kind} ${a.id}`}>{a.kind === 'video' ? '▶ video' : 'image'} {a.id.slice(0, 8)}</figcaption>
-    </figure>
-  );
+  if (!d) return <p className="text-xs text-slate-500">Loading the before and after from Meta…</p>;
+
+  const tile = (a: AssetRef, state: 'removed' | 'added' | 'same') => {
+    const tone = state === 'removed' ? 'border-red-500/60' : state === 'added' ? 'border-emerald-500/60' : 'border-slate-700 opacity-50';
+    const tag = state === 'removed' ? <span className="rounded bg-red-500/80 px-1 text-[9px] font-semibold text-white">REMOVED</span>
+      : state === 'added' ? <span className="rounded bg-emerald-500/80 px-1 text-[9px] font-semibold text-white">NEW</span> : null;
+    const src = thumbSrc(accountId, a.key);
+    return (
+      <figure key={`${state}:${a.key}`} className={`relative w-32 rounded-lg border-2 ${tone} bg-slate-900 p-1`}>
+        {a.hasThumb ? (
+          <button type="button" onClick={() => onZoom(src)} className="block w-full" title="Open full size">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={src} alt="" className="h-32 w-full rounded object-cover" loading="lazy" />
+          </button>
+        ) : <div className="flex h-32 items-center justify-center rounded bg-slate-800 text-[10px] text-slate-500">no preview</div>}
+        <div className="absolute left-2 top-2 flex gap-1">{tag}{a.kind === 'video' && <span className="rounded bg-black/70 px-1 text-[9px] text-white">▶ VIDEO</span>}</div>
+      </figure>
+    );
+  };
+  const same = d.kept;
+  const beforeTiles = [...d.removed.map(a => tile(a, 'removed')), ...same.map(a => tile(a, 'same'))];
+  const afterTiles = [...d.added.map(a => tile(a, 'added')), ...same.map(a => tile(a, 'same'))];
   const changedText = d.text.filter(t => t.changed);
+  const nothing = d.oldOk && d.newOk && !d.removed.length && !d.added.length && !changedText.length;
+  const counts = [d.removed.length && `${d.removed.length} removed`, d.added.length && `${d.added.length} added`, same.length && `${same.length} unchanged`].filter(Boolean).join(' · ');
+
   return (
-    <div className="space-y-3 text-xs">
+    <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
       {(!d.oldOk || !d.newOk) && (
-        <p className="text-amber-300/90">
+        <p className="mb-2 text-amber-300/90">
           {!d.oldOk && !d.newOk ? 'Meta no longer has either version of this ad, so the change can’t be shown.'
-            : !d.oldOk ? 'The previous version of this ad is no longer available in Meta, so only the new version is shown.'
+            : !d.oldOk ? 'The previous version of this ad is no longer available in Meta — only the new version is shown.'
               : 'The new version of this ad is no longer available in Meta.'}
         </p>
       )}
-      {d.oldOk && d.newOk && !d.removed.length && !d.added.length && !changedText.length && (
-        <p className="text-slate-400">Same images, videos and text — the change was to another setting (e.g. call to action, placement crops or tracking).</p>
+      {nothing && <p className="text-slate-400">Same images, videos and text — the change was to another setting (call to action, placement crops or tracking).</p>}
+      {(beforeTiles.length > 0 || afterTiles.length > 0) && (
+        <>
+          {counts && <p className="mb-2 text-slate-400">Images &amp; videos: {counts}</p>}
+          <div className="grid gap-4 lg:grid-cols-[1fr_auto_1fr]">
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Before</div>
+              <div className="flex flex-wrap gap-2">{beforeTiles.length ? beforeTiles : <span className="text-slate-600">(not available)</span>}</div>
+            </div>
+            <div className="hidden items-center text-2xl text-slate-600 lg:flex">→</div>
+            <div>
+              <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">After</div>
+              <div className="flex flex-wrap gap-2">{afterTiles.length ? afterTiles : <span className="text-slate-600">(not available)</span>}</div>
+            </div>
+          </div>
+        </>
       )}
-      {d.removed.length > 0 && (
-        <div><div className="mb-1 text-red-300">Removed ({d.removed.length})</div><div className="flex flex-wrap gap-2">{d.removed.map(a => thumb(a, 'border-red-500/40'))}</div></div>
-      )}
-      {d.added.length > 0 && (
-        <div><div className="mb-1 text-emerald-300">{d.oldOk ? 'Added' : 'In the new version'} ({d.added.length})</div><div className="flex flex-wrap gap-2">{d.added.map(a => thumb(a, 'border-emerald-500/40'))}</div></div>
-      )}
-      {d.kept.length > 0 && <p className="text-slate-500">{d.kept.length} image{d.kept.length === 1 ? '' : 's'}/video{d.kept.length === 1 ? '' : 's'} unchanged.</p>}
-      {changedText.map(t => (
-        <div key={t.field} className="grid gap-2 md:grid-cols-2">
-          <div><div className="text-slate-500">{t.field} — before</div>{t.before.length ? t.before.map((x, i) => <p key={i} className="mt-0.5 whitespace-pre-wrap rounded bg-red-500/5 px-2 py-1 text-red-200/90">{t.after.includes(x) ? <span className="text-slate-400">{x}</span> : x}</p>) : <p className="text-slate-600">(none)</p>}</div>
-          <div><div className="text-slate-500">{t.field} — after</div>{t.after.length ? t.after.map((x, i) => <p key={i} className="mt-0.5 whitespace-pre-wrap rounded bg-emerald-500/5 px-2 py-1 text-emerald-200/90">{t.before.includes(x) ? <span className="text-slate-400">{x}</span> : x}</p>) : <p className="text-slate-600">(none)</p>}</div>
+      {changedText.length > 0 && (
+        <div className="mt-4 space-y-3">
+          {changedText.map(t => (
+            <div key={t.field}>
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{t.field}</div>
+              <div className="grid gap-2 lg:grid-cols-2">
+                <div className="space-y-1">{t.before.length ? t.before.map((x, i) => (
+                  <p key={i} className={`whitespace-pre-wrap rounded-lg px-2.5 py-1.5 ${t.after.includes(x) ? 'bg-slate-900 text-slate-500' : 'border border-red-500/30 bg-red-500/10 text-red-100 line-through decoration-red-400/50'}`}>{x}</p>
+                )) : <p className="text-slate-600">(none)</p>}</div>
+                <div className="space-y-1">{t.after.length ? t.after.map((x, i) => (
+                  <p key={i} className={`whitespace-pre-wrap rounded-lg px-2.5 py-1.5 ${t.before.includes(x) ? 'bg-slate-900 text-slate-500' : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-100'}`}>{x}</p>
+                )) : <p className="text-slate-600">(none)</p>}</div>
+              </div>
+            </div>
+          ))}
         </div>
-      ))}
-      <p className="text-[10px] text-slate-600">Creative {d.oldId ?? '—'} → {d.newId ?? '—'}</p>
+      )}
+      <p className="mt-3 text-[10px] text-slate-600">Creative {d.oldId ?? '—'} → {d.newId ?? '—'} · click an image to open it full size</p>
     </div>
   );
 }
@@ -703,9 +777,12 @@ function Who({ r }: { r: LogRow }) {
         <div className="truncate text-slate-200" title={r.marketerEmail ?? r.actorName}>{name}</div>
         {r.marketerEmail && <div className="truncate text-[10px] text-slate-500">{r.actorName} in Meta</div>}
         {!r.marketerUserId && r.actorKind === 'person' && <div className="text-[10px] text-amber-300/80">not linked to a login</div>}
-        {r.actorKind === 'automation' && <div className="text-[10px] text-slate-400">API / automation</div>}
+        {r.actorName === 'Meta automated rule' ? <div className="text-[10px] text-sky-300/80">Ads Manager rule</div>
+          : r.actorKind === 'automation' && <div className="text-[10px] text-slate-400">API / automation</div>}
         {r.app && r.app !== 'Power Editor' && <div className="truncate text-[10px] text-slate-500">via {r.app}</div>}
       </div>
     </div>
   );
 }
+
+const isLibrary = (r: LogRow) => r.eventType === 'add_images' || r.eventType === 'edit_images';

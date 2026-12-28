@@ -210,9 +210,23 @@ export function formatActivity(e: ActivityEventLike): FormattedChange {
  * audiences) are dropped; anything a person or tool did is kept. Ad review
  * outcomes are kept even though Meta "makes" them, because marketers act on them.
  */
+/** Shown as the "person" for changes made by an Ads Manager automated rule. */
+export const RULE_ACTOR = 'Meta automated rule';
+
+/**
+ * An Ads Manager automated rule run. Meta logs these as actor "Meta" with a
+ * real (non-zero) actor id; rules can only pause / turn on and change budgets.
+ * Meta's own system events use actor id 0.
+ */
+export function isRuleEvent(e: { actor_name?: string; actor_id?: string | number; event_type?: string }): boolean {
+  const t = e.event_type || '';
+  return e.actor_name === 'Meta' && !!e.actor_id && String(e.actor_id) !== '0'
+    && /(run_status|budget)$/.test(t) && !/after_review|scheduling/.test(t);
+}
+
 export function keepEvent(e: { actor_name?: string; actor_id?: string; application_name?: string; event_type?: string }): boolean {
   const byMeta = !e.actor_name || e.actor_name === 'Meta' || e.actor_id === '0';
-  if (!byMeta) return true;
+  if (!byMeta || isRuleEvent(e)) return true;
   const t = e.event_type || '';
   // "…to_be_set_after_review" is a status side effect, not a review outcome.
   return /disapprov|reject/i.test(t) || (/review/i.test(t) && !/after_review/i.test(t));
