@@ -6,7 +6,8 @@
 //          hand-typed sheet numbers match (12/28: 9 of 9 non-Alloy clubs).
 // Each person counts once per period (user rule, 2026-12-29); cancelled ones are
 // included, as in the sheet, and blocked-off time is left out (distinctPeople).
-// SPS counts only people who came from our ads (user, 2026-12-29); bookings count everyone.
+// Bookings and SPS count only people with our ad lead tag (2026-12-29), so
+// they run below the hand-typed sheet, which counts everyone.
 // Days are bucketed here, not in SQL: GHL returns names like "US/Eastern"
 // that the production Postgres doesn't know.
 import { query } from '@/lib/db';
@@ -93,11 +94,14 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
       try { token = decrypt(cfg.ghl_token_enc); } catch { /* counts still work */ }
       try {
         const tz = (token && await getGhlLocationTimezone(token, cfg.ghl_location_id)) || BOARD_TZ;
-        const count = (list: typeof cals, only?: (contactId: string) => boolean): Count => {
+        const ids = new Set([...picked, ...spsCals].map(k => k.calendar_id));
+        const people = Array.from(new Set(appts.filter(a => a.location_id === cfg.ghl_location_id && ids.has(a.calendar_id)).map(a => a.contact_id)));
+        const leads = await loadLeadFlags(cfg.ghl_location_id, people, cfg.ghl_leads_tag || '');
+        const count = (list: typeof cals): Count => {
           const ids = new Set(list.map(k => k.calendar_id));
           const m: string[] = [], w: string[] = [];
           for (const a of appts) {
-            if (a.location_id !== cfg.ghl_location_id || !ids.has(a.calendar_id) || (only && !only(a.contact_id))) continue;
+            if (a.location_id !== cfg.ghl_location_id || !ids.has(a.calendar_id) || !leads.get(a.contact_id)?.lead) continue;
             const day = (d: Date | null) => (d ? dayInTimezone(new Date(d).toISOString(), tz) : '');
             const added = day(a.date_added), start = day(a.start_time);
             if (added >= made.since && added <= made.until) m.push(a.contact_id);
@@ -106,12 +110,7 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
           return { made: distinctPeople(m), week: distinctPeople(w) };
         };
         if (picked.length) row.bookings = count(picked); else row.error = 'No booking calendar found';
-        if (spsCals.length) {
-          const ids = new Set(spsCals.map(k => k.calendar_id));
-          const people = Array.from(new Set(appts.filter(a => a.location_id === cfg.ghl_location_id && ids.has(a.calendar_id)).map(a => a.contact_id)));
-          const leads = await loadLeadFlags(cfg.ghl_location_id, people, cfg.ghl_leads_tag || '');
-          row.sps = count(spsCals, id => leads.get(id)?.lead === true);
-        }
+        if (spsCals.length) row.sps = count(spsCals);
         // The call sheet tracks open hours for the non-Alloy clubs only.
         if (picked.length && !alloy.has(cfg.id)) {
           row.hours = weeklyHours(await Promise.all(picked.map(k => openHours(token, cfg.ghl_location_id, k.calendar_id))));

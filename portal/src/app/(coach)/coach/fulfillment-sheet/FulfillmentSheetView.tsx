@@ -262,7 +262,7 @@ export default function FulfillmentSheetView() {
             <TierSummary rows={rows.filter(r => r.block === tab)} />
             {TIERS.map(t => <TierTable key={t.key} tier={t} block={tab} rows={rows.filter(r => r.block === tab && r.tier === t.key)} books={books} loading={loading} basis={basis} sharedIds={sharedIds} />)}
             {!count(tab) && <p className="text-sm text-slate-400">No active clubs here.</p>}
-            {tab !== 'google' && <p className="text-xs text-slate-500">Bookings count each person once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out. SPS counts only people who came from our ads.</p>}
+            {tab !== 'google' && <p className="text-xs text-slate-500">Bookings and SPS count only people with our ad lead tag, each person once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out.</p>}
           </div>
         )}
 

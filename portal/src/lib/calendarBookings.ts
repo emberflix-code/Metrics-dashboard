@@ -5,8 +5,8 @@
 //     or when it was booked); cancelled ones count, the booking happened;
 //   - one per person per month: a cancel + rebook in the same month is one;
 //   - staff / internal calendar entries are left out;
-//   - Paid = Leads Tag (or a "<tag> …" variant), our Meta campaign, or one of
-//     our ad forms. Total = paid + everyone else.
+//   - Paid = has the Leads Tag (or a "<tag> …" variant), nothing else (Bradley,
+//     2026-12-29): organic, website and QR-code people are in Total only.
 // Reads ONLY the GHL cache (lib/ghlCache.ts, refreshed nightly): no GHL calls.
 import { query } from './db';
 import { parseLeadsTags, parseExcludedLeadsTags, parseExcludedContactIds } from './ghl';
@@ -52,7 +52,6 @@ export interface CalendarBookings {
 interface EventRec { contact_id: string; title: string; status: string; day: string; calendar_id: string; cal: string }
 interface ContactRec {
   contact_id: string; first_name: string; last_name: string; email: string; phone: string; tags: string[];
-  campaigns: string[]; ads: string[]; forms: string[];
 }
 
 // Words that never name a person: "Alloy Personal Training Intro Call" is a
@@ -65,25 +64,16 @@ const EMPTY: CalendarBookingSet = { paid: null, total: null, rows: [] };
 
 async function loadContacts(loc: string): Promise<ContactRec[]> {
   return query<ContactRec>(
-    `SELECT c.contact_id, c.first_name, c.last_name, c.email, c.phone, c.tags,
-            array_remove(ARRAY[c.attribution->>'campaignId', c.attribution->>'campaign', c.last_attribution->>'campaignId', c.last_attribution->>'campaign'], NULL) AS campaigns,
-            array_remove(ARRAY[c.attribution->>'adId', c.last_attribution->>'adId'], NULL) AS ads,
-            array_remove(ARRAY[c.attribution->>'mediumId', c.last_attribution->>'mediumId'] || COALESCE(s.forms, '{}'), NULL) AS forms
-       FROM ghl_contacts c
-       LEFT JOIN (SELECT contact_id, array_agg(DISTINCT form_id) AS forms FROM ghl_form_submissions
-                   WHERE location_id = $1 AND form_id <> '' GROUP BY 1) s ON s.contact_id = c.contact_id
-      WHERE c.location_id = $1`, [loc]);
+    `SELECT contact_id, first_name, last_name, email, phone, tags FROM ghl_contacts WHERE location_id = $1`, [loc]);
 }
 
-/** Which of these Meta campaign / ad ids are ours (present in the synced insights of any agency account). */
-async function ourMetaIds(campaigns: string[], ads: string[]): Promise<{ campaigns: Set<string>; ads: Set<string> }> {
-  const accounts = `ARRAY(SELECT account_id FROM agency_meta_sync_state)`;
-  const [c, a] = await Promise.all([
-    campaigns.length ? query<{ id: string }>(`SELECT DISTINCT campaign_id AS id FROM meta_daily_insights WHERE account_id = ANY(${accounts}) AND campaign_id = ANY($1)`, [campaigns]) : [],
-    ads.length ? query<{ id: string }>(`SELECT DISTINCT entity_id AS id FROM meta_daily_insights WHERE account_id = ANY(${accounts}) AND level = 'ad' AND entity_id = ANY($1)`, [ads]) : [],
-  ]);
-  return { campaigns: new Set(c.map(r => r.id)), ads: new Set(a.map(r => r.id)) };
-}
+// GHL still returns old zone names that production Postgres rejects.
+const PG_TZ: Record<string, string> = {
+  'US/Eastern': 'America/New_York', 'US/Central': 'America/Chicago', 'US/Mountain': 'America/Denver', 'US/Pacific': 'America/Los_Angeles',
+  'US/Arizona': 'America/Phoenix', 'US/Alaska': 'America/Anchorage', 'US/Hawaii': 'Pacific/Honolulu', 'US/Michigan': 'America/Detroit',
+  'US/East-Indiana': 'America/Indiana/Indianapolis', 'America/Indianapolis': 'America/Indiana/Indianapolis', 'America/Louisville': 'America/Kentucky/Louisville',
+  'Canada/Pacific': 'America/Vancouver', 'Canada/Mountain': 'America/Edmonton', 'Canada/Central': 'America/Winnipeg', 'Canada/Eastern': 'America/Toronto',
+};
 
 export async function getCalendarBookings(
   client: { locationId: string; leadsTag: string; bookingCalendarIds: string[] },
@@ -104,7 +94,7 @@ export async function getCalendarBookings(
       WHERE a.location_id = $1 AND NOT a.deleted
         AND a.start_time >= (date_trunc('month', $2::date)::timestamp AT TIME ZONE $4)
         AND a.start_time <  ((date_trunc('month', $3::date) + INTERVAL '1 month')::timestamp AT TIME ZONE $4)
-      ORDER BY a.start_time, a.event_id`, [loc, since, until, timezone]);
+      ORDER BY a.start_time, a.event_id`, [loc, since, until, PG_TZ[timezone] ?? timezone]);
 
   const calendarIds = new Set(client.bookingCalendarIds.filter(Boolean));
   const spsEvents = events.filter(e => isSps(e.cal, e.title || ''));
@@ -113,37 +103,13 @@ export async function getCalendarBookings(
     return { synced: true, bookings: calendarIds.size ? { paid: 0, total: 0, rows: [] } : EMPTY, sps: EMPTY };
   }
 
-  const [contacts, calendars] = await Promise.all([
-    loadContacts(loc),
-    query<{ calendar_id: string }>(`SELECT calendar_id FROM ghl_calendars WHERE location_id = $1`, [loc]),
-  ]);
-  // GHL stores a booking widget's CALENDAR id in the same field as a form id, so
-  // a calendar mostly used by our leads passes as "our form" (as in the report).
-  const allCalendars = new Set(calendars.map(c => c.calendar_id));
-  for (const c of contacts) c.forms = c.forms.filter(Boolean);
+  const contacts = await loadContacts(loc);
   const byId = new Map(contacts.map(c => [c.contact_id, c]));
-  const uniq = (l: string[]) => Array.from(new Set(l.filter(x => /^\d{10,}$/.test(x))));
-  const ours = await ourMetaIds(uniq(contacts.flatMap(c => c.campaigns)), uniq(contacts.flatMap(c => c.ads)));
-
   const include = parseLeadsTags(client.leadsTag), exclude = parseExcludedLeadsTags(client.leadsTag);
   const excludedIds = parseExcludedContactIds(client.leadsTag);
   const isTagged = (c: ContactRec) => c.tags.some(t => { const l = t.toLowerCase().trim(); return include.some(b => l === b || l.startsWith(`${b} `)); });
-  const hasOurCampaign = (c: ContactRec) => c.campaigns.some(x => ours.campaigns.has(x)) || c.ads.some(x => ours.ads.has(x));
-
-  // Our ad forms: at least 3 people, 60%+ of them tagged or from our campaigns.
-  const forms = new Map<string, { people: number; tagged: number; ours: number }>();
-  for (const c of contacts) for (const f of Array.from(new Set(c.forms))) {
-    const x = forms.get(f) ?? { people: 0, tagged: 0, ours: 0 };
-    x.people++; if (isTagged(c)) x.tagged++; if (c.campaigns.some(y => ours.campaigns.has(y))) x.ours++;
-    forms.set(f, x);
-  }
-  const isOurForm = (f: string) => { const x = forms.get(f); return !!x && x.people >= 3 && Math.max(x.tagged, x.ours) / x.people >= 0.6; };
   const isExcluded = (c: ContactRec) => excludedIds.has(c.contact_id) || c.tags.some(t => exclude.includes(t.toLowerCase().trim()));
-  // …but it can't claim someone who came in through another agency's campaign
-  // (Fox Valley and Towson also run "GMM" ads into the same calendar).
-  const otherCampaign = (c: ContactRec) => c.campaigns.some(x => x && !ours.campaigns.has(x)) || c.tags.some(t => /^gmm\b/i.test(t.trim()));
-  const isPaid = (c: ContactRec) => !isExcluded(c) && (isTagged(c) || hasOurCampaign(c)
-    || c.forms.some(f => isOurForm(f) && !(allCalendars.has(f) && otherCampaign(c))));
+  const isPaid = (c: ContactRec) => !isExcluded(c) && isTagged(c);
 
   // Coaches sometimes book the slot on themselves and name the lead in the title.
   const named = contacts
@@ -161,7 +127,7 @@ export async function getCalendarBookings(
       if (match) c = match.c;
       else if (first && /\b(w\/|with|sps|call)\b/i.test(title)) {
         const person = noPhone(title.replace(/^.*?\b(?:w\/|\/w|with)\s*/i, '').replace(/^\s*sps\s*[-:]?\s*/i, ''));
-        // Named lead isn't a GHL contact: a real booking, but nothing ties it to our ads.
+        // Named lead isn't a GHL contact: a real booking, but it has no tag.
         if (namesPerson(person) && !person.toLowerCase().includes(first)) return { ...base, name: person, email: '', phone: '', paid: false };
       }
     }
