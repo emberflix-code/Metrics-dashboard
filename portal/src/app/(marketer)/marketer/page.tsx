@@ -9,7 +9,7 @@ import StatTile from './_components/StatTile';
 import ScorecardFilters from './_components/ScorecardFilters';
 import ScorecardTable from './_components/ScorecardTable';
 import AlertsList from './_components/AlertsList';
-import { fmtInt, fmtPct, fmtSignedPct, fmtUsd, pctChange } from './_components/format';
+import { fmtInt, fmtPct, fmtRange, fmtSignedPct, fmtUsd, pctChange } from './_components/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +52,10 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
   const coaches = coachNames(scope.locationClients);
   const withData = scorecard.rows.filter(r => r.spend > 0).length;
   const highAlerts = alerts.alerts.filter(a => a.severity === 'high').length;
-  const topAlerts = alerts.alerts.slice(0, 8);
+  // Housekeeping (low) stays on the Alerts page, so it can't bury what costs money.
+  const urgent = alerts.alerts.filter(a => a.severity !== 'low');
+  const lowAlerts = alerts.alerts.length - urgent.length;
+  const topAlerts = urgent.slice(0, 5);
 
   // CPL tile: compare the filtered view's blended CPL against the agency
   // median of location CPLs. Neutral inside ±10% so a rounding-level gap
@@ -72,7 +75,7 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
 
       <ScorecardFilters brands={brands} coaches={coaches} current={{ brand, coach }} />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 2xl:grid-cols-8 gap-3">
         <StatTile label="Spend" value={fmtUsd(scorecard.totals.spend, 0)} sub={brand || coach ? 'filtered view' : 'all locations'} />
         <StatTile label="Leads" value={fmtInt(scorecard.totals.results)} sub="per each client's lead source" />
         <StatTile
@@ -85,7 +88,21 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
         <StatTile label="Cost / booking" value={fmtUsd(scorecard.totals.cpb)} sub="GHL-connected spend ÷ bookings" />
         <StatTile label="CTR" value={fmtPct(scorecard.totals.ctr)} />
         <StatTile label="Locations with data" value={`${withData} / ${scorecard.rows.length}`} tone={withData < scorecard.rows.length ? 'warn' : 'neutral'} sub="spend > $0 in range" />
-        <StatTile label="High alerts" value={String(highAlerts)} tone={highAlerts > 0 ? 'bad' : 'good'} sub={`${alerts.alerts.length} open in total`} />
+        <StatTile label="High alerts" value={String(highAlerts)} tone={highAlerts > 0 ? 'bad' : 'good'} sub={`${urgent.length - highAlerts} medium · ${lowAlerts} low`} />
+      </div>
+
+      <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-white">Needs attention</h2>
+          <a href={`/marketer/alerts?preset=${encodeURIComponent(range.preset)}${range.preset === 'custom' ? `&since=${range.since}&until=${range.until}` : ''}`} className="text-xs text-blue-300 hover:text-blue-200">
+            View all ({alerts.alerts.length}) →
+          </a>
+        </div>
+        {topAlerts.length === 0 ? (
+          <p className="px-4 py-4 text-sm text-slate-400">Nothing urgent as of {fmtRange(alerts.until, alerts.until)}.{lowAlerts > 0 ? ` ${lowAlerts} housekeeping item${lowAlerts === 1 ? '' : 's'} can wait.` : ''}</p>
+        ) : (
+          <AlertsList alerts={topAlerts} compact />
+        )}
       </div>
 
       <ScorecardTable rows={scorecard.rows} totals={scorecard.totals} agencyMedianCpl={scorecard.agencyMedianCpl} live={live} />
@@ -97,24 +114,10 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
         </p>
       )}
 
-      <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Needs attention</h2>
-          <a href={`/marketer/alerts?preset=${encodeURIComponent(range.preset)}${range.preset === 'custom' ? `&since=${range.since}&until=${range.until}` : ''}`} className="text-xs text-blue-300 hover:text-blue-200">
-            View all ({alerts.alerts.length}) →
-          </a>
-        </div>
-        {topAlerts.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-slate-500 text-center">No open alerts as of {alerts.until}.</p>
-        ) : (
-          <AlertsList alerts={topAlerts} compact />
-        )}
-      </div>
-
       <details className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden group">
         <summary className="px-4 py-3 cursor-pointer select-none flex items-center justify-between text-sm font-semibold text-white hover:bg-slate-800/30">
           <span>Ad accounts in scope ({scope.accountIds.length})</span>
-          <span className="text-xs font-normal text-slate-500">cached data through <span className="font-mono">last_success_until</span></span>
+          <span className="text-xs font-normal text-slate-500">sync status for each account</span>
         </summary>
         <table className="w-full text-sm border-t border-slate-800">
           <thead className="text-[11px] uppercase tracking-wider text-slate-500">

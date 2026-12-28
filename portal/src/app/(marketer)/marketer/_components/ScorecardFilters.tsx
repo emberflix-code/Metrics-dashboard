@@ -1,5 +1,6 @@
 'use client';
 
+import { useTransition } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
 const inputCls = 'bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500';
@@ -14,13 +15,14 @@ export default function ScorecardFilters({ brands, coaches, current }: {
   current: { brand: string; coach: string };
 }) {
   const router = useRouter();
+  const [pending, startTransition] = useTransition();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   function navigate(mutate: (p: URLSearchParams) => void) {
     const params = new URLSearchParams(searchParams.toString());
     mutate(params);
-    router.replace(`${pathname}?${params.toString()}`);
+    startTransition(() => router.replace(`${pathname}?${params.toString()}`));
   }
   const setOrDelete = (p: URLSearchParams, key: string, value: string) => {
     if (value) p.set(key, value); else p.delete(key);
@@ -28,21 +30,15 @@ export default function ScorecardFilters({ brands, coaches, current }: {
 
   const anyActive = !!current.brand || !!current.coach;
   return (
-    <div className="bg-slate-900/60 border border-slate-800 rounded-xl px-4 py-3 flex flex-wrap items-end gap-x-4 gap-y-3">
-      <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Brand</label>
-        <select value={current.brand} onChange={e => navigate(p => setOrDelete(p, 'brand', e.target.value))} className={inputCls}>
+    <div className="flex flex-wrap items-center gap-2">
+      <select aria-label="Brand" value={current.brand} onChange={e => navigate(p => setOrDelete(p, 'brand', e.target.value))} className={inputCls}>
           <option value="">All brands</option>
           {brands.map(b => <option key={b} value={b}>{b}</option>)}
         </select>
-      </div>
-      <div>
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Coach</label>
-        <select value={current.coach} onChange={e => navigate(p => setOrDelete(p, 'coach', e.target.value))} className={`${inputCls} min-w-[200px]`}>
+      <select aria-label="Coach" value={current.coach} onChange={e => navigate(p => setOrDelete(p, 'coach', e.target.value))} className={`${inputCls} min-w-[200px]`}>
           <option value="">All coaches</option>
           {coaches.map(c => <option key={c} value={c}>{c}</option>)}
         </select>
-      </div>
       {anyActive && (
         <button
           type="button"
@@ -52,6 +48,7 @@ export default function ScorecardFilters({ brands, coaches, current }: {
           Clear filters
         </button>
       )}
+      {pending && <span className="text-xs text-slate-400" aria-live="polite">Loading…</span>}
     </div>
   );
 }

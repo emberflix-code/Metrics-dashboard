@@ -163,7 +163,7 @@ export default function TargetingFilters({ clients, brands, accounts, current }:
         </select>
       </div>
 
-      <div className="flex flex-col gap-1.5 pt-5 text-sm text-slate-300">
+      <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-slate-300">
         <label className={`inline-flex items-center gap-2 ${hasClient ? 'cursor-pointer' : 'opacity-50'}`} title={hasClient ? 'Filter the whole page down to the selected client(s) instead of focusing on one' : 'Pick a client first'}>
           <input type="checkbox" disabled={!hasClient} checked={current.only} onChange={e => navigate(p => { setOrDelete(p, 'only', e.target.checked ? '1' : ''); if (e.target.checked) p.delete('ring'); })} className="accent-blue-500" />
           Show only this client

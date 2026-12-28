@@ -1,12 +1,13 @@
 import { query } from '@/lib/db';
 import { requireStaffPage } from '@/lib/staffAuth';
-import { ADMIN_PAGES, type Permission } from '@/lib/permissions';
+import { ADMIN_PAGES, hasAny, type Permission } from '@/lib/permissions';
 import AdminNav from './AdminNav';
+import MarketerNav from '@/app/(marketer)/marketer/_components/MarketerNav';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
 
-// marketer.view: Marketing logs lives in this shell too (a marketer-only login still lands on /marketer, see homeFor).
+// marketer.view: Marketing logs lives in this shell too (a marketer-only login keeps the marketer side panel there).
 const ADMIN_AREA_PERMS = Array.from(new Set([...ADMIN_PAGES.flatMap(p => (Array.isArray(p.perm) ? p.perm : [p.perm])), 'marketer.view']).values()) as Permission[];
 
 // Shared shell for every /admin page: a sidebar that stays put (top bar +
@@ -16,6 +17,8 @@ const ADMIN_AREA_PERMS = Array.from(new Set([...ADMIN_PAGES.flatMap(p => (Array.
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const staff = await requireStaffPage(ADMIN_AREA_PERMS);
   const by = (await getServerSession(authOptions))?.user.impersonatedBy;
+
+  const marketerOnly = !ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
 
   const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
   const version = process.env.NEXT_PUBLIC_VERSION;
@@ -31,7 +34,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       </div>
     )}
     <div className="min-h-screen bg-slate-950 lg:flex">
-      <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} />
+      {marketerOnly
+        ? <MarketerNav email={staff.email} showCoach={hasAny(staff.perms, 'coach.view')} />
+        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} />}
       <div className="flex-1 min-w-0">{children}</div>
     </div>
     </>

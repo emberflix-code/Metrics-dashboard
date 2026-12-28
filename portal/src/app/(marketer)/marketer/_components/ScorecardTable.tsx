@@ -104,6 +104,9 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
   // Default = the server's order (worst delta first, then unjudged by spend).
   const [sort, setSort] = useState<{ key: SortKey; dir: Dir }>({ key: 'delta', dir: 'desc' });
 
+  const [search, setSearch] = useState('');
+  const [spendOnly, setSpendOnly] = useState(false);
+
   function onSort(k: SortKey) {
     setSort(prev => (prev.key === k
       ? { key: k, dir: prev.dir === 'desc' ? 'asc' : 'desc' }
@@ -114,7 +117,8 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
     const { key, dir } = sort;
     const s = dir === 'desc' ? -1 : 1;
     const str = (a: string, b: string) => s * a.localeCompare(b);
-    const out = rows.slice();
+    const q = search.trim().toLowerCase();
+    const out = rows.filter(r => (!spendOnly || r.spend > 0) && (!q || `${r.name} ${r.brand} ${r.coach} ${r.offers.join(' ')}`.toLowerCase().includes(q)));
     out.sort((a, b) => {
       switch (key) {
         case 'name': return str(a.name, b.name);
@@ -137,7 +141,7 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
       }
     });
     return out;
-  }, [rows, sort]);
+  }, [rows, sort, search, spendOnly]);
 
   const judgedCount = rows.filter(r => r.judged).length;
 
@@ -148,13 +152,20 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
           Location scorecard
           {live && <span className={`${pillBase} text-emerald-300 border-emerald-500/30 bg-emerald-500/10`} title="Spend/leads pulled from Meta just now instead of the nightly cache">LIVE</span>}
         </h2>
-        <span className="text-[11px] text-slate-500">
-          {rows.length} locations · {judgedCount} judged (≥$100 and ≥3 leads) · agency median CPL {fmtUsd(agencyMedianCpl)} · bookings from {totals.bookingsClients} GHL-connected location{totals.bookingsClients === 1 ? '' : 's'}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+            <input type="checkbox" checked={spendOnly} onChange={e => setSpendOnly(e.target.checked)} className="accent-blue-500" /> Only with spend
+          </label>
+          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search location, coach, offer…" aria-label="Search locations"
+            className="h-8 w-60 bg-slate-950 border border-slate-700 rounded-lg px-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+        </div>
+        <span className="basis-full text-[11px] text-slate-500">
+          {sorted.length === rows.length ? rows.length : `${sorted.length} of ${rows.length}`} locations · {judgedCount} compared with peers (≥$100 spend and ≥3 leads) · agency median CPL {fmtUsd(agencyMedianCpl)} · bookings from {totals.bookingsClients} GHL-connected location{totals.bookingsClients === 1 ? '' : 's'}
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-auto max-h-[75vh] [color-scheme:dark]">
         <table className="w-full text-xs">
-          <thead className="text-[10px] uppercase tracking-wider text-slate-500">
+          <thead className="sticky top-0 z-10 bg-slate-900 text-[10px] uppercase tracking-wider text-slate-400">
             <tr className="border-b border-slate-800">
               <SortHeader label="Location" k="name" sort={sort} onSort={onSort} />
               <SortHeader label="Offer" k="offer" sort={sort} onSort={onSort} />
@@ -227,9 +238,9 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
             })}
           </tbody>
           {rows.length > 0 && (
-            <tfoot className="border-t border-slate-700 text-slate-200 font-medium">
+            <tfoot className="sticky bottom-0 z-10 bg-slate-900 border-t border-slate-700 text-slate-200 font-medium">
               <tr>
-                <td className="px-3 py-2">Total</td>
+                <td className="px-3 py-2">Total ({rows.length} locations)</td>
                 <td className="px-3 py-2"></td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">{fmtUsd(totals.spend, 0)}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">{fmtInt(totals.results)}</td>

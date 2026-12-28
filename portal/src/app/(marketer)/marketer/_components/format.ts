@@ -17,6 +17,12 @@ export const fmtMi = (km: number | null | undefined): string =>
 export const fmtSignedPct = (n: number | null | undefined): string =>
   n === null || n === undefined || !Number.isFinite(n) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(0)}%`;
 
+/** "Nov 28 – Dec 27, 2026" from YYYY-MM-DD dates; one date when both are the same. */
+export function fmtRange(since: string, until: string): string {
+  const f = (d: string, year: boolean) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) });
+  return since === until ? f(until, true) : `${f(since, since.slice(0, 4) !== until.slice(0, 4))} – ${f(until, true)}`;
+}
+
 export function pctChange(curr: number, prev: number): number | null {
   if (!Number.isFinite(curr) || !Number.isFinite(prev) || prev === 0) return null;
   return ((curr - prev) / prev) * 100;

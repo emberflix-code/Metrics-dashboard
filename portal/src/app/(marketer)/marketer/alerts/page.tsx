@@ -3,6 +3,7 @@ import { loadMarketerScope } from '@/lib/marketerScope';
 import { resolveDateRange } from '@/lib/dateRange';
 import { buildAlerts, type Alert, type AlertKind, type AlertSeverity } from '@/lib/marketer/alerts';
 import RangeSelect from '../_components/RangeSelect';
+import { fmtRange } from '../_components/format';
 import AlertsList from '../_components/AlertsList';
 import { isAlertKind, SEVERITY_PILL_CLS } from '../_components/alertKinds';
 import AlertFilters from './AlertFilters';
@@ -56,7 +57,7 @@ export default async function MarketerAlertsPage({ searchParams }: { searchParam
         <div>
           <h1 className="text-xl font-bold text-white">Alerts</h1>
           <p className="text-sm text-slate-400">
-            As of <span className="font-mono text-slate-300">{result.until}</span> · last 7 days {result.windows.last7.since} → {result.windows.last7.until}, baseline {result.windows.prior28.since} → {result.windows.prior28.until}
+            {fmtRange(result.windows.last7.since, result.windows.last7.until)} compared with the 28 days before ({fmtRange(result.windows.prior28.since, result.windows.prior28.until)})
           </p>
         </div>
         <RangeSelect currentPreset={range.preset} currentSince={range.since} currentUntil={range.until} />
@@ -74,14 +75,16 @@ export default async function MarketerAlertsPage({ searchParams }: { searchParam
           const list = bySeverity.get(s.severity) ?? [];
           if (list.length === 0) return null;
           return (
-            <section key={s.severity} className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-800 flex items-center gap-2">
+            <details key={s.severity} open={s.severity !== 'low' || kinds.length > 0} className="group bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
+              <summary className="px-4 py-3 cursor-pointer select-none list-none flex items-center gap-2 hover:bg-slate-800/30 group-open:border-b border-slate-800">
                 <span className={`inline-block text-[10px] uppercase tracking-wide font-semibold px-1.5 py-0.5 rounded-full border ${SEVERITY_PILL_CLS[s.severity]}`}>{s.label}</span>
                 <h2 className="text-sm font-semibold text-white">{list.length} alert{list.length === 1 ? '' : 's'}</h2>
                 <span className="text-xs text-slate-500">· {s.blurb}</span>
-              </div>
+                <span className="ml-auto text-xs text-blue-300 group-open:hidden">Show</span>
+                <span className="ml-auto text-xs text-slate-500 hidden group-open:inline">Hide</span>
+              </summary>
               <AlertsList alerts={list} />
-            </section>
+            </details>
           );
         })
       )}

@@ -1,7 +1,8 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
+import { fmtRange } from './format';
 
 // Same preset vocabulary as the Agency Overview picker (lib/dateRange.ts),
 // minus "today" — the marketer views are always through yesterday.
@@ -41,6 +42,7 @@ export default function RangeSelect({ currentPreset, currentSince, currentUntil,
   live?: boolean;
 }) {
   const router = useRouter();
+  const [pending, startTransition] = useTransition();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [customFrom, setCustomFrom] = useState(currentSince);
@@ -48,7 +50,7 @@ export default function RangeSelect({ currentPreset, currentSince, currentUntil,
   const [showCustom, setShowCustom] = useState(currentPreset === 'custom');
 
   function navigate(params: URLSearchParams) {
-    router.push(`${pathname}?${params.toString()}`);
+    startTransition(() => router.push(`${pathname}?${params.toString()}`));
   }
 
   function handlePresetChange(preset: string) {
@@ -85,7 +87,7 @@ export default function RangeSelect({ currentPreset, currentSince, currentUntil,
   const cls = 'bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500';
   return (
     <div className="flex items-center gap-2 flex-wrap">
-      <select value={currentPreset} onChange={e => handlePresetChange(e.target.value)} className={cls}>
+      <select aria-label="Date range" value={currentPreset} onChange={e => handlePresetChange(e.target.value)} className={cls}>
         {PRESETS.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
       </select>
       {showCustom && (
@@ -99,7 +101,7 @@ export default function RangeSelect({ currentPreset, currentSince, currentUntil,
           </button>
         </>
       )}
-      <span className="text-xs text-slate-500 font-mono">{currentSince} → {currentUntil}</span>
+      <span className="text-xs text-slate-400" aria-live="polite">{pending ? 'Loading…' : fmtRange(currentSince, currentUntil)}</span>
       {allowLive && (
         <label
           className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border ${liveEligible ? 'border-slate-700 text-slate-300 cursor-pointer hover:border-slate-600' : 'border-slate-800 text-slate-600 cursor-not-allowed'}`}
