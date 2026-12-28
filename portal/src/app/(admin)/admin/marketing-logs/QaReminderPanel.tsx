@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { QaReminderSettings } from '@/lib/qaReminder';
 import { fmtEt } from './logUi';
 
-interface Preview { pending: number; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string }
+interface Preview { pending: number; leftOut: { omega: number; unmatched: number }; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string }
 interface Person { id: string; email: string; checker: boolean; exempt: boolean }
 const API = '/api/marketer/log/qa/reminder';
 
@@ -14,7 +14,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
   const [savedPeople, setSavedPeople] = useState('');
   const [saved, setSaved] = useState<QaReminderSettings | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [form, setForm] = useState({ enabled: false, sendTime: '16:00', weekdaysOnly: true, cc: '' });
+  const [form, setForm] = useState({ enabled: false, sendTime: '16:00', weekdaysOnly: true, cc: '', includeOmega: true, includeUnmatched: false });
   const [open, setOpen] = useState(false);
   const [showMail, setShowMail] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -26,7 +26,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
     const s: QaReminderSettings = j.settings;
     setSaved(s); setPreview(j.preview); setPeople(j.people); setSavedPeople(JSON.stringify(j.people));
-    setForm({ enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc.join(', ') });
+    setForm({ enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc.join(', '), includeOmega: s.includeOmega, includeUnmatched: s.includeUnmatched });
   }, []);
   useEffect(() => { load().catch(e => setMsg({ ok: false, text: e.message })); }, [load]);
 
@@ -46,6 +46,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
   }
 
   const dirty = !!saved && (JSON.stringify(people) !== savedPeople || form.enabled !== saved.enabled || form.sendTime !== saved.sendTime || form.weekdaysOnly !== saved.weekdaysOnly
+    || form.includeOmega !== saved.includeOmega || form.includeUnmatched !== saved.includeUnmatched
     || form.cc.split(/[\s,;]+/).filter(Boolean).join() !== saved.cc.join());
   const time = saved && new Date(`2000-01-01T${saved.sendTime}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const input = 'rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white';
@@ -79,6 +80,11 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
             <label className="flex items-center gap-2">at <input type="time" value={form.sendTime} onChange={e => setForm(f => ({ ...f, sendTime: e.target.value }))} className={`${input} [color-scheme:dark]`} /> ET</label>
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.weekdaysOnly} onChange={e => setForm(f => ({ ...f, weekdaysOnly: e.target.checked }))} /> Monday to Friday only</label>
           </div>
+          <fieldset className="flex flex-wrap items-center gap-4">
+            <legend className="float-left mr-4 font-semibold text-white">Also include in the email</legend>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={form.includeOmega} onChange={e => setForm(f => ({ ...f, includeOmega: e.target.checked }))} /> Omega</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={form.includeUnmatched} onChange={e => setForm(f => ({ ...f, includeUnmatched: e.target.checked }))} /> Other changes with no matching client</label>
+          </fieldset>
           <label className="block">CC
             <input value={form.cc} onChange={e => setForm(f => ({ ...f, cc: e.target.value }))} placeholder="name@company.com, …" className={`${input} mt-1 block w-full max-w-xl`} />
           </label>
@@ -86,7 +92,8 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
             <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
               {preview.pending
                 ? <>Unchecked today, as of the last refresh from Meta: <b className="text-amber-200">{preview.pending}</b>. Goes to {preview.to.join(', ') || <span className="text-red-300">no one: none of the checkers can receive it</span>}.</>
-                : <span className="text-emerald-300">No unchecked changes today, as of the last refresh from Meta.</span>}
+                : <span className="text-emerald-300">No unchecked changes today{preview.leftOut.omega + preview.leftOut.unmatched > 0 && ' in what the email covers'}, as of the last refresh from Meta.</span>}
+              {(preview.leftOut.omega > 0 || preview.leftOut.unmatched > 0) && <div className="mt-1 text-slate-400">Unchecked but not in the email: {[preview.leftOut.omega && `Omega ${preview.leftOut.omega}`, preview.leftOut.unmatched && `no matching client ${preview.leftOut.unmatched}`].filter(Boolean).join(', ')}.</div>}
               {preview.skipped.length > 0 && <div className="mt-1 text-amber-300">Not a real inbox, skipped: {preview.skipped.join(', ')}. Add a contact email for them.</div>}
               {preview.pending > 0 && <button type="button" onClick={() => setShowMail(s => !s)} className="mt-1 block text-blue-300 hover:underline">{showMail ? 'Hide email' : 'Preview email'}</button>}
               {showMail && preview.pending > 0 && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-slate-300">Subject: {preview.subject}{'\n\n'}{preview.text}</pre>}

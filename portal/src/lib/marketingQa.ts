@@ -7,11 +7,13 @@
 // it covered, so later changes that day send it back to "to check") and/or raises
 // an issue (marketing_qa_issues), which the author marks fixed. Changes by automated rules / API tools have no author to check and
 // are left out. Some people's work needs no check at all (superadmins pick them,
-// QaReminderPanel): their bundles are 'exempt'. Staff only; nothing here reaches clients.
+// QaReminderPanel): their bundles are 'exempt'. Changes no client matches (most Omega clubs, brand-new
+// campaigns) are bundled per ad account instead, in groups of their own (QaBundle.section). Staff only; nothing here reaches clients.
 import { query } from './db';
 import { listChanges, type LogRow } from './marketingLog';
+import { loadMarketerScope } from './marketerScope';
 import { RULE_ACTOR } from './metaActivityFormat';
-import { byCampaign, campaignKeyOf, etDay, needsCheck, WHOLE_CLIENT } from './marketingTargets';
+import { byCampaign, campaignKeyOf, etDay, isOmega, needsCheck, OMEGA, scopeAccount, scopeOf, UNMATCHED, WHOLE_CLIENT } from './marketingTargets';
 
 export type QaStatus = 'issue' | 'todo' | 'partial' | 'recheck' | 'ok' | 'exempt';
 
@@ -25,7 +27,11 @@ export interface QaCheck { email: string; at: string; comment: string; mine: boo
 export interface QaCampaign { id: string; name: string; changes: number; status: QaStatus; newSince: number; check: QaCheck | null; issue: QaIssue | null }
 
 export interface QaBundle {
-  key: string; clientId: string; clientName: string; authorKey: string; authorLabel: string; day: string;
+  /** clientId is an accountScope() id when noClient. */
+  key: string; clientId: string; clientName: string; noClient: boolean;
+  /** '' = a client's own work; else the separate group it's kept in (all Omega work, or changes with no matching client). */
+  section: '' | typeof OMEGA | typeof UNMATCHED;
+  authorKey: string; authorLabel: string; day: string;
   rows: LogRow[]; flagged: number; status: QaStatus; mine: boolean;
   /** On the whole client item; campaigns carry their own. */
   check: QaCheck | null; issue: QaIssue | null;
@@ -69,21 +75,24 @@ export async function listQaPeople(): Promise<QaPerson[]> {
 }
 
 export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { since: string; until: string; clientId?: string }): Promise<{ bundles: QaBundle[]; truncated: boolean }> {
+  const account = f.clientId ? scopeAccount(f.clientId) : null;
   // QA needs everyone's changes, whatever the viewer's own log scope is.
-  const res = await listChanges({ userId: viewer.id, seeAll: true, canPublish: false, superadmin: !!viewer.superadmin }, { since: f.since, until: f.until, clientId: f.clientId });
-  const rows = res.rows.filter(r => r.clientId && r.actorKind === 'person' && r.actorName !== RULE_ACTOR && !r.minor);
+  const res = await listChanges({ userId: viewer.id, seeAll: true, canPublish: false, superadmin: !!viewer.superadmin }, { since: f.since, until: f.until, ...(account ? { accountId: account } : { clientId: f.clientId }) });
+  const rows = res.rows.filter(r => !(account && r.clientId) && r.actorKind === 'person' && r.actorName !== RULE_ACTOR && !r.minor);
   const mineKeys = await viewerKeys(viewer.id);
   const exempt = new Set<string>();
   for (const p of await listQaPeople()) if (p.exempt) (await viewerKeys(p.id)).forEach(k => exempt.add(k));
 
+  const accountNames = rows.some(r => !r.clientId && !isOmega(r.accountId)) ? (await loadMarketerScope({ includeInactive: true })).accountNameById : new Map<string, string>();
   const byKey = new Map<string, QaBundle>();
   for (const r of rows) {
     const authorKey = authorKeyOf(r), day = etDay(r.time);
-    const key = `${r.clientId}|${authorKey}|${day}`;
+    const key = `${scopeOf(r)}|${authorKey}|${day}`;
     let b = byKey.get(key);
     if (!b) {
       b = {
-        key, clientId: r.clientId!, clientName: r.clientName ?? '', authorKey, authorLabel: r.marketerEmail ?? r.actorName, day,
+        key, clientId: scopeOf(r), noClient: !r.clientId, section: '',
+        clientName: r.clientId ? r.clientName ?? '' : isOmega(r.accountId) ? OMEGA : accountNames.get(r.accountId) || `Ad account ${r.accountId}`, authorKey, authorLabel: r.marketerEmail ?? r.actorName, day,
         rows: [], flagged: 0, status: 'todo', mine: mineKeys.has(authorKey),
         check: null, issue: null, campaigns: [], newSince: 0, openIssues: 0, toCheck: false,
       };
@@ -106,6 +115,7 @@ export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { 
   const issueMap = new Map(issues.map(i => [`${i.k}|${i.campaign_id}`, i]));
 
   for (const b of bundles) {
+    b.section = b.rows.every(r => isOmega(r.accountId)) ? OMEGA : b.noClient ? UNMATCHED : '';
     const isExempt = exempt.has(b.authorKey);
     const checkOf = (campaign: string): { check: QaCheck | null; through: number } => {
       const c = checkMap.get(`${b.key}|${campaign}`);
@@ -135,7 +145,7 @@ export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { 
   return { bundles, truncated: res.truncated };
 }
 
-/** What a check or issue is on: one author's work on a client that ET day; campaignId '' = all of it. */
+/** What a check or issue is on: one author's work on a client (or an accountScope()) that ET day; campaignId '' = all of it. */
 export interface QaTarget { clientId: string; authorKey: string; day: string; campaignId: string }
 type Result = { ok: boolean; error?: string };
 const KEY_SQL = `client_id = $1 AND author_key = $2 AND qa_day = $3::date AND campaign_id = $4`;

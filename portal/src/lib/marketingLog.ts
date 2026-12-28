@@ -13,7 +13,7 @@
 // Visibility rule (2026-12-23): staff-only. A client sees a change only when an
 // admin approved it (meta_activity_client_view.decision = 'approved', with the
 // client wording) AND the client's show_marketing_changes switch is on.
-import { etDay, noteKey, type LogNote } from './marketingTargets';
+import { etDay, noteKey, type LogNote, scopeAccount, scopeOf } from './marketingTargets';
 import { query } from './db';
 import { matchesCampaignFilter } from './meta';
 import { loadMarketerScope, type MarketerClient } from './marketerScope';
@@ -235,7 +235,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   const flagMap = await loadFlags(rows.slice(0, MAX_ROWS), ctx);
 
   const notes = await loadNotes(f.since, f.until);
-  const noteText = (row: LogRow) => { const d = etDay(row.time); return [row.clientId && notes[noteKey({ clientId: row.clientId }, d)]?.note, row.campaignId && notes[noteKey({ campaignId: row.campaignId }, d)]?.note]; };
+  const noteText = (row: LogRow) => { const d = etDay(row.time); return [notes[noteKey({ clientId: scopeOf(row) }, d)]?.note, row.campaignId && notes[noteKey({ campaignId: row.campaignId }, d)]?.note]; };
 
   const q = (f.search || '').trim().toLowerCase();
   const cats = f.categories?.length ? new Set(f.categories) : null;
@@ -340,10 +340,11 @@ async function loadNotes(since: string, until: string): Promise<Record<string, L
 
 /** Note on one client's or campaign's changes on an ET day; empty text removes it. */
 export async function setNote(staff: { id: string; email: string }, target: { clientId: string } | { campaignId: string }, day: string, note: string): Promise<{ ok: boolean; error?: string }> {
-  const [found] = 'clientId' in target
+  const account = 'clientId' in target ? scopeAccount(target.clientId) : null;
+  const [found] = 'clientId' in target && !account
     ? await query(`SELECT 1 FROM clients WHERE id = $1`, [target.clientId])
-    : await query(`SELECT 1 FROM meta_activity_events WHERE campaign_id = $1 AND event_time >= ($2::date::timestamp AT TIME ZONE 'America/New_York')
-        AND event_time < (($2::date + 1)::timestamp AT TIME ZONE 'America/New_York') LIMIT 1`, [target.campaignId, day]);
+    : await query(`SELECT 1 FROM meta_activity_events WHERE ${account ? 'account_id' : 'campaign_id'} = $1 AND event_time >= ($2::date::timestamp AT TIME ZONE 'America/New_York')
+        AND event_time < (($2::date + 1)::timestamp AT TIME ZONE 'America/New_York') LIMIT 1`, [account ?? (target as { campaignId: string }).campaignId, day]);
   if (!found) return { ok: false, error: 'Nothing to put a note on.' };
   const scope = noteKey(target, day).split('|')[0];
   const text = note.trim().slice(0, 2000);

@@ -4,7 +4,7 @@
 import { query } from './db';
 import { refreshAllActivity } from './metaActivity';
 import { listQa, listQaPeople, viewerKeys, type QaBundle } from './marketingQa';
-import { needsCheck } from './marketingTargets';
+import { needsCheck, OMEGA, UNMATCHED } from './marketingTargets';
 import { deliveryAddress, EMAIL_RE, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
 
 /** A restart may delay a send, but never by more than this: a "4 PM" reminder shouldn't arrive at midnight. */
@@ -17,10 +17,13 @@ export const DEFAULT_CC = ['marketing@gym-members-now.com', 'hannah@gym-members-
 
 interface Row {
   enabled: boolean; send_time: string; weekdays_only: boolean; cc_emails: string[];
+  include_omega: boolean; include_unmatched: boolean;
   last_run_et_date: string | null; last_run_at: Date | null; last_result: string; updated_by: string;
 }
 export interface QaReminderSettings {
   enabled: boolean; sendTime: string; weekdaysOnly: boolean; cc: string[];
+  /** Groups kept apart in QA (QaBundle.section) that the email also covers. */
+  includeOmega: boolean; includeUnmatched: boolean;
   lastRunAt: string | null; lastResult: string; updatedBy: string;
 }
 
@@ -28,6 +31,7 @@ export async function getQaReminder(): Promise<QaReminderSettings> {
   const [r] = await query<Row>(`SELECT * FROM qa_reminder_settings WHERE id = 1`);
   return {
     enabled: r?.enabled ?? false, sendTime: r?.send_time ?? '16:00', weekdaysOnly: r?.weekdays_only ?? true, cc: r?.cc_emails ?? DEFAULT_CC,
+    includeOmega: r?.include_omega ?? true, includeUnmatched: r?.include_unmatched ?? false,
     lastRunAt: r?.last_run_at ? new Date(r.last_run_at).toISOString() : null, lastResult: r?.last_result ?? '', updatedBy: r?.updated_by ?? '',
   };
 }
@@ -49,9 +53,9 @@ export async function saveQaReminder(input: Record<string, unknown>, actorEmail:
     if ('error' in d) throw new MailError(`${e} isn’t a real inbox. Use their work email.`);
   }
   await query(
-    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by, checker_ids, exempt_ids) VALUES (1, $1, $2, $3, $4, $5, $6::uuid[], $7::uuid[])
-     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, checker_ids = $6::uuid[], exempt_ids = $7::uuid[], updated_at = now()`,
-    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail, checkers, exempt]);
+    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by, checker_ids, exempt_ids, include_omega, include_unmatched) VALUES (1, $1, $2, $3, $4, $5, $6::uuid[], $7::uuid[], $8, $9)
+     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, checker_ids = $6::uuid[], exempt_ids = $7::uuid[], include_omega = $8, include_unmatched = $9, updated_at = now()`,
+    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail, checkers, exempt, input.includeOmega === true, input.includeUnmatched === true]);
 }
 
 /** Wall clock in New York (EST/EDT handled by Intl). */
@@ -72,7 +76,13 @@ export function isDue(s: { enabled: boolean; sendTime: string; weekdaysOnly: boo
 
 const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
-export interface QaReminderPreview { pending: number; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string; html: string }
+/** No client name to go by, so say which campaigns still need a look. */
+function campaignNames(b: QaBundle): string {
+  const names = b.campaigns.filter(needsCheck).map(c => c.name);
+  return names.slice(0, 3).join('; ') + (names.length > 3 ? `; +${names.length - 3} more` : '');
+}
+
+export interface QaReminderPreview { pending: number; /** Unchecked today but left out of the email by the settings. */ leftOut: { omega: number; unmatched: number }; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string; html: string }
 
 /**
  * What would go out now. Pending = one ET day's changes (today's) still unchecked,
@@ -82,7 +92,10 @@ export interface QaReminderPreview { pending: number; to: string[]; cc: string[]
 export async function buildQaReminder(day = etNow().date): Promise<QaReminderPreview> {
   const [settings, mail] = await Promise.all([getQaReminder(), getEmailSettings()]);
   const { bundles } = await listQa({ id: NOBODY }, { since: day, until: day });
-  const pending = bundles.filter(b => b.toCheck)
+  const wanted = (b: QaBundle) => (b.section === OMEGA ? settings.includeOmega : b.section === UNMATCHED ? settings.includeUnmatched : true);
+  const unchecked = bundles.filter(b => b.toCheck);
+  const left = (s: string) => unchecked.filter(b => b.section === s && !wanted(b)).length;
+  const pending = unchecked.filter(wanted)
     .sort((a, b) => a.clientName.localeCompare(b.clientName) || a.authorLabel.localeCompare(b.authorLabel));
 
   const users = (await listQaPeople()).filter(p => p.checker);
@@ -97,6 +110,11 @@ export async function buildQaReminder(day = etNow().date): Promise<QaReminderPre
 
   const n = pending.length, items = `${n} item${n === 1 ? '' : 's'}`;
   const line = (b: QaBundle) => `• ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : b.campaigns.some(c => !needsCheck(c)) ? `${b.campaigns.filter(needsCheck).length} of ${b.campaigns.length} campaigns not checked, changed` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
+  // Each group has its own limit, so a long client list never pushes Omega out of the email.
+  const list = (section: string) => {
+    const l = pending.filter(b => b.section === section);
+    return [...l.slice(0, MAX_LINES).map(b => line(b) + (b.noClient ? ` (${campaignNames(b)})` : '')), ...(l.length > MAX_LINES ? [`…and ${l.length - MAX_LINES} more in the portal.`] : [])];
+  };
   const base = process.env.NEXTAUTH_URL;
   if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');
   const subject = `Reminder: ${items} from today still waiting for a QA check (${dayLabel(day)})`;
@@ -104,12 +122,12 @@ export async function buildQaReminder(day = etNow().date): Promise<QaReminderPre
     heading: `${items} from today still waiting for a QA check`,
     lines: [
       'These Meta changes from today haven’t been checked yet. Please look over the ones you didn’t make yourself, then mark each one checked or raise an issue.',
-      ...pending.slice(0, MAX_LINES).map(line), ...(n > MAX_LINES ? [`…and ${n - MAX_LINES} more in the portal.`] : []),
+      ...list(''), ...[OMEGA, UNMATCHED].flatMap(s => { const l = list(s); return l.length ? [`${s}:`, ...l] : []; }),
     ],
     button: { label: 'Open QA checks', url: new URL(`/admin/marketing-logs?tab=qa&preset=custom&since=${day}&until=${day}`, base).toString() },
     footer: [`Covers changes made on ${dayLabel(day)}, Eastern time, up to when this was sent.`],
   });
-  return { pending: n, to, cc: settings.cc, skipped, subject, ...body };
+  return { pending: n, leftOut: { omega: left(OMEGA), unmatched: left(UNMATCHED) }, to, cc: settings.cc, skipped, subject, ...body };
 }
 
 /** Reads today's latest changes from Meta (the nightly sync hasn't got them), then sends if anything is pending. Returns a one-line result; throws MailError if sending fails. */
@@ -119,7 +137,7 @@ export async function sendQaReminder(actorEmail: string): Promise<{ sent: boolea
   const gap = !fresh ? ' Couldn’t read the latest changes from Meta first, so some may be missing.'
     : !fresh.skipped && fresh.unread ? ` Couldn’t fully read ${fresh.unread} of ${fresh.accounts} ad accounts first, so some changes may be missing.` : '';
   const p = await buildQaReminder(day);
-  if (!p.pending) return { sent: false, result: `Nothing sent: no unchecked changes today.${gap}` };
+  if (!p.pending) return { sent: false, result: `Nothing sent: no unchecked changes today${p.leftOut.omega + p.leftOut.unmatched ? ' in what the email covers' : ''}.${gap}` };
   if (!p.to.length) throw new MailError(`${p.pending} unchecked, but none of the checkers can receive the reminder.`);
   await sendMail({ to: p.to.join(', '), cc: p.cc, kind: 'qa_reminder', subject: p.subject, text: p.text, html: p.html, actorEmail });
   return { sent: true, result: `Sent to ${p.to.join(', ')} (${p.pending} unchecked).${gap}` };

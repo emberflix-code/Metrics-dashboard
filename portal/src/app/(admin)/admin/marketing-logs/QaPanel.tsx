@@ -5,7 +5,7 @@
 // the whole item or one campaign in it, never on a single change. You can't QA your own work.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QaBundle, QaCampaign, QaCheck, QaIssue, QaStatus } from '@/lib/marketingQa';
-import { byCampaign } from '@/lib/marketingTargets';
+import { byCampaign, OMEGA, UNMATCHED } from '@/lib/marketingTargets';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL } from '@/lib/metaActivityFormat';
 import { Avatar, CAT_CLS, fmtEt, ChangeText, Context, CreativeDiffPanel, Flags, LibraryThumb, Lightbox, fmtClock, isLibrary, rowKey, shortName } from './logUi';
@@ -26,10 +26,18 @@ const GROUPS: [GroupBy, string][] = [['marketer', 'Marketer'], ['client', 'Clien
 const GROUP_KEY = 'qaGroupBy';
 const needsCheck = (b: QaBundle) => b.toCheck;
 
+/** Omega, then changes no client matches, always sit in groups of their own under the rest. */
+function groupBundles(list: QaBundle[], by: GroupBy): Group[] {
+  const apart = [OMEGA, UNMATCHED].map(s => ({ key: `section:${s}`, label: s, items: list.filter(b => b.section === s) })).filter(g => g.items.length);
+  const rest = list.filter(b => !b.section);
+  return [...(rest.length ? groupClients(rest, by) : []), ...apart];
+}
+
+interface Group { key: string; label: string; items: QaBundle[] }
 /** Sections in reading order: names A–Z, newest day first. Items keep the queue's order (most urgent first). */
-function groupBundles(list: QaBundle[], by: GroupBy): { key: string; label: string; items: QaBundle[] }[] {
+function groupClients(list: QaBundle[], by: GroupBy): Group[] {
   if (by === 'none') return [{ key: 'all', label: '', items: list }];
-  const m = new Map<string, { key: string; label: string; items: QaBundle[] }>();
+  const m = new Map<string, Group>();
   for (const b of list) {
     const [key, label] = by === 'marketer' ? [b.authorKey, `${shortName(b.authorLabel)}${b.mine ? ' (you)' : ''}`] : by === 'client' ? [b.clientId, b.clientName] : [b.day, dayLabel(b.day)];
     const g = m.get(key) ?? { key, label, items: [] };
@@ -94,7 +102,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
   const shown = (bundles ?? []).filter(b =>
     view === 'all' ? true : view === 'issues' ? b.status === 'issue' : view === 'my_work' ? b.mine : !b.mine && needsCheck(b));
   const groups = groupBundles(shown, groupBy);
-  const allClosed = groups.every(g => closed.has(g.key));
+  const allClosed = groups.every(g => !g.label || closed.has(g.key));
   const toggleGroup = (k: string) => setClosed(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const toggle = (k: string) => setOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
@@ -104,6 +112,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
         One item = everything one marketer changed on one client that day (Eastern time; all times here are ET). Open it, look over the changes, then
         <span className="text-emerald-300"> mark checked</span> or <span className="text-red-300">raise an issue</span>, for the whole client or for one campaign.
         You can&apos;t check your own work. Automated rules and API tools aren&apos;t included, and some people&apos;s work needs no check (it&apos;s under All).
+        Omega, and changes that match no client in the portal, are in their own groups at the end, one item per ad account.
       </div>
       <div className="flex flex-wrap gap-1.5">
         {VIEWS.map(([v, l]) => (
@@ -113,7 +122,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
           </button>
         ))}
         <div className="ml-auto flex items-center gap-3 text-xs text-slate-400">
-          {groupBy !== 'none' && groups.length > 1 && (
+          {groups.filter(g => g.label).length > 1 && (
             <button type="button" onClick={() => setClosed(allClosed ? new Set() : new Set(groups.map(g => g.key)))} className="hover:text-white hover:underline">{allClosed ? 'Expand all' : 'Collapse all'}</button>
           )}
           <label className="flex items-center gap-1.5">Group by
@@ -132,12 +141,12 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
       )}
       <div className="space-y-4">
         {shown.length > 0 && groups.map(g => {
-          const hidden = groupBy !== 'none' && closed.has(g.key);
+          const hidden = !!g.label && closed.has(g.key);
           const todo = g.items.filter(needsCheck).length, issues = g.items.filter(b => b.status === 'issue').length;
           const changes = g.items.reduce((n, b) => n + b.rows.length, 0);
           return (
             <section key={g.key} className="space-y-2">
-              {groupBy !== 'none' && (
+              {g.label && (
                 <button type="button" onClick={() => toggleGroup(g.key)} aria-expanded={!hidden}
                   className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-slate-800/60 px-3 py-2 text-left hover:bg-slate-800">
                   <span className="text-slate-400">{hidden ? '▸' : '▾'}</span>
@@ -180,7 +189,7 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
         <span className={`rounded-full border px-2 py-0.5 text-[11px] ${st.cls}`}>{st.label}{b.status === 'issue' ? ` (${b.openIssues})` : b.status === 'recheck' ? ` (${b.newSince})` : b.status === 'partial' ? ` (${doneCampaigns} of ${b.campaigns.length})` : ''}</span>
         <span className="w-28 text-xs text-slate-400">{dayLabel(b.day)}</span>
         <span className="min-w-[180px] flex-1 text-sm">
-          {canClients ? <a href={`/admin/clients/${b.clientId}`} className="text-slate-100 hover:text-blue-300 hover:underline">{b.clientName}</a> : <span className="text-slate-100">{b.clientName}</span>}
+          {canClients && !b.noClient ? <a href={`/admin/clients/${b.clientId}`} className="text-slate-100 hover:text-blue-300 hover:underline">{b.clientName}</a> : <span className="text-slate-100">{b.clientName}</span>}
         </span>
         <span className="flex w-44 items-center gap-2 text-xs text-slate-300">
           <Avatar name={b.authorLabel} /><span className="truncate" title={b.authorLabel}>{shortName(b.authorLabel)}{b.mine && <span className="text-slate-500"> (you)</span>}</span>
@@ -197,7 +206,7 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
 
       {open && (
         <div className="space-y-3 border-t border-slate-800 px-3 py-3">
-          <TargetActions label={several ? 'Whole client' : ''} target={{ ...target, campaignId: '' }} check={b.check} issue={b.issue} newest={newestOf(b.rows)}
+          <TargetActions label={!several ? '' : b.noClient ? 'All of these' : 'Whole client'} target={{ ...target, campaignId: '' }} check={b.check} issue={b.issue} newest={newestOf(b.rows)}
             mine={b.mine} exempt={b.status === 'exempt'} withComment busy={busy} post={post} />
           {b.campaigns.map(c => (
             <CampaignSection key={c.id} c={c} rows={rowsOf.get(c.id) ?? []} mine={b.mine} exempt={b.status === 'exempt'} actions={several || !!c.check || !!c.issue}

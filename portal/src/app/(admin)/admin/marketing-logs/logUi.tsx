@@ -2,7 +2,7 @@
 
 // Shared pieces of the Marketing logs page (change rows, tags, before/after panel), used by the log and the QA view.
 import { useEffect, useState } from 'react';
-import { byCampaign } from '@/lib/marketingTargets';
+import { byCampaign, isOmega } from '@/lib/marketingTargets';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 
@@ -208,7 +208,7 @@ export function groupByClientDay(rows: LogRow[], bulk: boolean): ClientDay[] {
       const cats = new Map<ChangeCategory, number>();
       for (const r of rs) cats.set(r.category, (cats.get(r.category) ?? 0) + 1);
       return {
-        key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? `No client — ad account ${rs[0].accountId}`, accountId: rs[0].accountId,
+        key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? (isOmega(rs[0].accountId) ? 'Omega — no matching client' : `No client — ad account ${rs[0].accountId}`), accountId: rs[0].accountId,
         day: d.day, rows: rs, campaigns: byCampaign(rs).map(c => ({ ...c, items: foldBulk(c.rows, bulk) })), flagged: rs.filter(r => openFlags(r.flags).length).length,
         people: Array.from(new Set(rs.map(r => r.marketerEmail ?? r.actorName))),
         cats: Array.from(cats.entries()).sort((x, y) => y[1] - x[1]),
@@ -245,7 +245,7 @@ export function Context({ r, canClients, hideObject }: { r: LogRow; canClients: 
   const showObject = !hideObject && r.objectName && r.objectName !== r.campaignName;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500">
-      {!r.clientName ? <span>Account-level</span>
+      {!r.clientName ? <span>{r.campaignName ? (isOmega(r.accountId) ? 'Omega' : 'No matching client') : 'Account-level'}</span>
         : canClients && r.clientId
           ? <a href={`/admin/clients/${r.clientId}`} className="text-slate-300 hover:text-blue-300 hover:underline">{r.clientName}</a>
           : <span className="text-slate-300">{r.clientName}</span>}
