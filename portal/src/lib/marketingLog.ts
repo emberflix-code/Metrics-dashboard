@@ -17,7 +17,7 @@ import { query } from './db';
 import { matchesCampaignFilter } from './meta';
 import { loadMarketerScope, type MarketerClient } from './marketerScope';
 import { formatActivity, RULE_ACTOR, type ChangeCategory } from './metaActivityFormat';
-import { flagChanges, type ChangeFlag } from './metaActivityFlags';
+import { flagChanges, type ChangeFlag, type FlagContext } from './metaActivityFlags';
 import { creativeIdsFromExtra, type CreativeSnapshot } from './metaCreativeDiff';
 
 const MAX_ROWS = 20000;
@@ -259,14 +259,28 @@ async function loadFlags(rows: DbRow[], ctx: AttributionCtx): Promise<Map<string
   const snaps = creativeIds.length
     ? await query<{ creative_id: string; data: CreativeSnapshot }>(`SELECT creative_id, data FROM meta_creative_snapshots WHERE creative_id = ANY($1)`, [creativeIds])
     : [];
+  const ctxFlags: FlagContext = {
+    clientsForName: (accountId, name) => Array.from(ctx.attribute(accountId, null, name).all)
+      .map(id => ctx.clientById.get(id)).filter((c): c is MarketerClient => !!c).map(c => ({ id: c.id, name: c.name })),
+    snapshots: new Map(snaps.map(s => [s.creative_id, s.data])),
+    creativeIds: ids,
+    ruleActor: RULE_ACTOR,
+  };
   try {
-    return flagChanges(rows, {
-      clientsForName: (accountId, name) => Array.from(ctx.attribute(accountId, null, name).all)
-        .map(id => ctx.clientById.get(id)).filter((c): c is MarketerClient => !!c).map(c => ({ id: c.id, name: c.name })),
-      snapshots: new Map(snaps.map(s => [s.creative_id, s.data])),
-      creativeIds: ids,
-      ruleActor: RULE_ACTOR,
-    });
+    const first = flagChanges(rows, ctxFlags);
+    if (!first.size) return first;
+    // Changes after the loaded range on the flagged objects, to tell whether a tag was put right later.
+    const flagged = rows.filter(r => first.has(r.event_key) && r.object_id);
+    const newest = rows.reduce((m, r) => (r.event_time > m ? r.event_time : m), '');
+    const later = flagged.length ? await query<DbRow>(
+      `SELECT e.account_id, e.event_key, to_char(e.event_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS event_time, e.event_type,
+              e.actor_id, e.actor_name, e.object_id, e.object_name, e.campaign_id, e.campaign_name, e.extra_data
+         FROM meta_activity_events e
+         JOIN unnest($1::text[], $2::text[], $3::text[]) AS t(a, o, ty) ON e.account_id = t.a AND e.object_id = t.o AND e.event_type = t.ty
+        WHERE e.event_time > $4::timestamptz
+        ORDER BY e.event_time LIMIT 2000`,
+      [flagged.map(r => r.account_id), flagged.map(r => r.object_id), flagged.map(r => r.event_type), newest]) : [];
+    return later.length ? flagChanges(rows, ctxFlags, later) : first;
   } catch (err) {
     // Tags are advice: a bad rule must never take the log down.
     console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'flags', error: err instanceof Error ? err.message : String(err) }));

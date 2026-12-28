@@ -139,7 +139,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
     if (!data) return;
     const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording', 'Possible mistake'];
     const lines = [head.join(',')].concat(data.rows.map(r => [
-      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '', (r.flags ?? []).map(f => f.text).join(' | '),
+      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '', (r.flags ?? []).map(f => `${f.text}${f.fixed ? ` (${f.fixed})` : f.later ? ` (${f.later})` : ''}`).join(' | '),
     ].map(csvCell).join(',')));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -155,7 +155,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const toggleCat = (c: ChangeCategory) => setCats(s => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
   const toggleSel = (r: LogRow) => setSelected(s => { const n = new Set(s); const k = rowKey(r); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const clientOpt = clients.find(c => c.id === client);
-  const flaggedCount = useMemo(() => rows.filter(r => r.flags?.length).length, [rows]);
+  const flaggedCount = useMemo(() => rows.filter(r => openFlags(r.flags).length).length, [rows]);
   const shownRows = useMemo(() => (onlyFlagged ? rows.filter(r => r.flags?.length) : rows), [rows, onlyFlagged]);
   const days = useMemo(() => groupByDay(shownRows, groupBulk), [shownRows, groupBulk]);
   const catCounts = useMemo(() => { const m: Partial<Record<ChangeCategory, number>> = {}; for (const r of rows) m[r.category] = (m[r.category] ?? 0) + 1; return m; }, [rows]);
@@ -412,8 +412,8 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                           <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
                         </div>
                         <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
-                        {it.rows.some(r => r.flags?.length) && (
-                          <div className="mt-1 text-[11px] text-red-300">⚠ {it.rows.filter(r => r.flags?.length).length} of these {it.rows.length} may be a mistake — expand to see which</div>
+                        {it.rows.some(r => openFlags(r.flags).length) && (
+                          <div className="mt-1 text-[11px] text-red-300">⚠ {it.rows.filter(r => openFlags(r.flags).length).length} of these {it.rows.length} may be a mistake — expand to see which</div>
                         )}
                         {isLibrary(it.rows[0]) && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -800,18 +800,24 @@ function Who({ r }: { r: LogRow }) {
 const isLibrary = (r: LogRow) => r.eventType === 'add_images' || r.eventType === 'edit_images';
 
 type Flag = LogRow['flags'][number];
+const openFlags = (flags: Flag[] | undefined) => (flags ?? []).filter(f => !f.fixed);
 const flagTint = (flags: Flag[] | undefined) =>
-  !flags?.length ? '' : flags.some(f => f.level === 'high') ? 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]' : 'shadow-[inset_3px_0_0_0_rgb(251_191_36)]';
+  !openFlags(flags).length ? (flags?.length ? 'shadow-[inset_3px_0_0_0_rgb(52_211_153/0.5)]' : '') : openFlags(flags).some(f => f.level === 'high') ? 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]' : 'shadow-[inset_3px_0_0_0_rgb(251_191_36)]';
 
 /** Possible-mistake tags under a change: red = likely wrong, amber = worth a look. */
 function Flags({ flags }: { flags: Flag[] | undefined }) {
   if (!flags?.length) return null;
   return (
     <div className="mt-1.5 flex flex-col gap-1">
-      {flags.map(f => (
+      {flags.map(f => f.fixed ? (
+        <span key={f.code} className="inline-flex w-fit items-start gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-1.5 py-0.5 text-[11px] text-slate-400">
+          <span aria-hidden="true" className="text-emerald-300">✓</span>
+          <span><span className="line-through decoration-slate-500/60">{f.text}</span> <span className="font-semibold text-emerald-300">— {f.fixed}</span></span>
+        </span>
+      ) : (
         <span key={f.code} className={`inline-flex w-fit items-start gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${f.level === 'high' ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>
           <span aria-hidden="true">{f.level === 'high' ? '⚠' : '?'}</span>
-          <span><span className="font-semibold">{f.level === 'high' ? 'Likely mistake: ' : 'Check: '}</span>{f.text}</span>
+          <span><span className="font-semibold">{f.level === 'high' ? 'Likely mistake: ' : 'Check: '}</span>{f.text}{f.later && <span className="text-slate-400"> — {f.later}</span>}</span>
         </span>
       ))}
     </div>

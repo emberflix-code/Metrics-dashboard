@@ -7,7 +7,13 @@ import { parseExtra } from './metaActivityFormat';
 import type { CreativeSnapshot } from './metaCreativeDiff';
 
 export type FlagLevel = 'high' | 'check';
-export interface ChangeFlag { code: string; level: FlagLevel; text: string }
+export interface ChangeFlag {
+  code: string; level: FlagLevel; text: string;
+  /** Set when a later change on the same ad set / campaign put it right ("fixed Dec 28 by …"). */
+  fixed?: string;
+  /** Set when it was changed again later but the new value still looks off. */
+  later?: string;
+}
 
 export interface FlagEvent {
   account_id: string; event_key: string; event_time: string; event_type: string;
@@ -82,8 +88,15 @@ const NON_LEAD_GOALS = /^(link clicks|impressions|reach|landing page views|post 
 
 const hostOf = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
 
-/** Tags per event_key. `events` should be every loaded event (minor ones too) in time order, newest first. */
-export function flagChanges(events: FlagEvent[], ctx: FlagContext): Map<string, ChangeFlag[]> {
+const etDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
+const median = (xs: number[]) => { const a = xs.slice().sort((p, q) => p - q); return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; };
+
+/**
+ * Tags per event_key. `events` = every loaded event (minor ones too). `later` =
+ * changes after the loaded range on the same objects, used only to tell
+ * whether a tagged change was put right afterwards.
+ */
+export function flagChanges(events: FlagEvent[], ctx: FlagContext, later: FlagEvent[] = []): Map<string, ChangeFlag[]> {
   const flags = new Map<string, ChangeFlag[]>();
   const add = (e: FlagEvent, f: ChangeFlag) => { const a = flags.get(e.event_key) ?? []; if (!a.some(x => x.code === f.code)) a.push(f); flags.set(e.event_key, a); };
 
@@ -201,6 +214,73 @@ export function flagChanges(events: FlagEvent[], ctx: FlagContext): Map<string, 
           const moved = ah.filter(h => !bh.has(h));
           if (bh.size && moved.length) add(e, { code: 'link_domain', level: 'check', text: `Website link moved to ${moved[0]} (was ${Array.from(bh)[0]})` });
         }
+      }
+    }
+  }
+  // ── Odd one out in a bulk edit: same person, same minute, same campaign (its ad
+  // sets), one value far from what the others got (46 mi while the rest got 6 mi).
+  // Never across campaigns: different clubs legitimately get different budgets.
+  const bulk = new Map<string, FlagEvent[]>();
+  for (const e of events) {
+    const radius = /targets?_spec$/.test(e.event_type), money_ = /budget$/.test(e.event_type) && !/scheduling/.test(e.event_type);
+    if (!radius && !money_) continue;
+    if (!e.campaign_id) continue;
+    const k = `${e.account_id}|${e.campaign_id}|${e.actor_id}|${radius ? 'radius' : 'budget'}|${Math.floor(new Date(e.event_time).getTime() / 120_000)}`;
+    bulk.set(k, [...(bulk.get(k) ?? []), e]);
+  }
+  for (const [k, group] of Array.from(bulk.entries())) {
+    if (group.length < 3) continue;
+    const isRadius = k.includes('|radius|');
+    const val = (e: FlagEvent) => {
+      const x = parseExtra(e.extra_data);
+      return isRadius ? targeting(x.new_value).radiusMi : budget(x.new_value, 'new_value')?.cents ?? null;
+    };
+    for (const e of group) {
+      const v = val(e);
+      const others = group.filter(o => o !== e).map(val).filter((n): n is number => n != null && n > 0);
+      if (v == null || v <= 0 || others.length < 2) continue;
+      const m = median(others);
+      // The others must agree with each other, so a deliberate spread isn't flagged.
+      if (others.some(o => o > m * 1.5 || o < m / 1.5)) continue;
+      if (v >= m * 4 || v <= m / 4) {
+        const show = (n: number) => (isRadius ? `${Math.round(n)} mi` : money(n));
+        add(e, { code: 'outlier', level: 'high', text: `${show(v)} while the other ${others.length} ${isRadius ? 'ad sets' : 'budgets'} in the same edit got ${show(m)} — typo?` });
+      }
+    }
+  }
+
+  // ── Put right later? Look at the next change of the same kind on the same object.
+  const timeline = new Map<string, FlagEvent[]>();
+  for (const e of events.concat(later)) {
+    const k = `${e.account_id}:${e.object_id}:${e.event_type}`;
+    const arr = timeline.get(k) ?? [];
+    if (!arr.some(x => x.event_key === e.event_key)) arr.push(e);
+    timeline.set(k, arr);
+  }
+  const byKey = new Map(events.map(e => [e.event_key, e]));
+  for (const [key, list] of Array.from(flags.entries())) {
+    const e = byKey.get(key);
+    if (!e || !e.object_id) continue;
+    const next = (timeline.get(`${e.account_id}:${e.object_id}:${e.event_type}`) ?? [])
+      .filter(x => x.event_time > e.event_time).sort((a, b) => a.event_time.localeCompare(b.event_time))[0];
+    if (!next) continue;
+    const when = `${etDay(next.event_time)} by ${next.actor_name || 'someone'}`;
+    const nx = parseExtra(next.extra_data), ex = parseExtra(e.extra_data);
+    for (const f of list) {
+      if (f.code === 'reverts' || f.code === 'undone' || f.code === 'access' || f.code === 'name_copy' && /^create_/.test(e.event_type)) continue;
+      if (/targets?_spec$/.test(e.event_type) && (f.code === 'radius' || f.code === 'outlier')) {
+        const now = targeting(nx.new_value).radiusMi, was = targeting(ex.old_value).radiusMi;
+        if (now == null) continue;
+        const ok = now < 25 || (was != null && now < was * 4);
+        if (ok) f.fixed = `fixed ${when} (now ${Math.round(now)} mi)`; else f.later = `changed again ${when} (now ${Math.round(now)} mi)`;
+      } else if (/budget$/.test(e.event_type)) {
+        const now = budget(nx.new_value, 'new_value')?.cents, was = budget(ex.old_value, 'old_value')?.cents;
+        if (now == null) continue;
+        // "Fixed" only when it went back close to where it was before.
+        const ok = was != null && was > 0 && now / was <= 1.5 && now / was >= 1 / 1.5;
+        if (ok) f.fixed = `fixed ${when} (now ${money(now)})`; else f.later = `changed again ${when} (now ${money(now)})`;
+      } else {
+        f.later = `changed again ${when}`;
       }
     }
   }
