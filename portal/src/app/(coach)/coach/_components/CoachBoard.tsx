@@ -137,6 +137,8 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const [adsClient, setAdsClient] = useState<BoardClient | null>(null);
   const closeAds = useCallback(() => setAdsClient(null), []);
   const [insightsClient, setInsightsClient] = useState<BoardClient | null>(null);
+  // Off by default: emails are set up once, not read daily.
+  const [showEmails, setShowEmails] = useState(false);
   const [emailClient, setEmailClient] = useState<BoardClient | null>(null);
   // Changed since the page loaded.
   const [emailEdits, setEmailEdits] = useState<Record<string, ClientEmail>>({});
@@ -663,6 +665,12 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
           className="h-9 text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-500 rounded-lg px-3">
           {allCollapsed ? 'Expand all' : 'Collapse all'}
         </button>
+        {clients.some(c => c.email) && (
+          <button type="button" onClick={() => setShowEmails(v => !v)} aria-pressed={showEmails} title="Show or hide who gets each client's email, under the client name"
+            className={`h-9 text-sm border rounded-lg px-3 ${showEmails ? 'border-blue-500 text-white bg-blue-500/10' : 'border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'}`}>
+            {showEmails ? 'Hide client emails' : 'Client emails'}
+          </button>
+        )}
         {shownRevealed > 0 && (
           <button type="button" onClick={() => setRevealed([])} title="Hide every per-row number you opened with the eye"
             className="h-9 text-sm text-slate-400 hover:text-white rounded-lg px-2">
@@ -766,7 +774,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                             <CplDot c={c} m={rangeMetrics[c.id]} />
                             <div className="min-w-0 flex-1">
                               <span className="break-words">{c.name}</span>
-                              {c.email && <ClientEmailLine clientId={c.id} value={emailEdits[c.id] ?? c.email} onChange={v => setEmailEdits(s => ({ ...s, [c.id]: v }))} onEdit={() => setEmailClient(c)} />}
+                              {showEmails && c.email && <ClientEmailLine clientId={c.id} value={emailEdits[c.id] ?? c.email} onChange={v => setEmailEdits(s => ({ ...s, [c.id]: v }))} onEdit={() => setEmailClient(c)} />}
                             </div>
                             {c.isRollup && <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>}
                           </div>
