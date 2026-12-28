@@ -1,6 +1,7 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import ClientCombobox from '@/components/ClientCombobox';
 import type { AlertKind } from '@/lib/marketer/alerts';
 import { ALERT_KIND_LABELS, ALERT_KINDS_ORDERED } from '../_components/alertKinds';
 
@@ -70,10 +71,8 @@ export default function AlertFilters({ counts, clients, brands, current }: {
         </div>
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">Client</label>
-          <select value={current.client} onChange={e => navigate(p => setOrDelete(p, 'client', e.target.value))} className={`${inputCls} max-w-[280px]`}>
-            <option value="">All clients</option>
-            {clientPool.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
+          <ClientCombobox options={clientPool.map(c => ({ id: c.id, name: c.name }))} value={current.client}
+            onChange={v => navigate(p => setOrDelete(p, 'client', v))} width="w-72" inputClassName={inputCls} />
         </div>
         <label className="inline-flex items-center gap-2 cursor-pointer text-sm text-slate-300 pb-2">
           <input type="checkbox" checked={current.showDismissed} onChange={e => navigate(p => setOrDelete(p, 'showDismissed', e.target.checked ? '1' : ''))} className="accent-blue-500" />

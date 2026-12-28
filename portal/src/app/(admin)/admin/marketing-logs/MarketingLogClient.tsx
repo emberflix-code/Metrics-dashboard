@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import ClientCombobox from '@/components/ClientCombobox';
 import QaPanel from './QaPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
@@ -364,10 +365,8 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
             <input type="date" value={until} onChange={e => setUntil(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-sm text-white" />
           </>
         )}
-        <select value={client} onChange={e => setClient(e.target.value)} className="max-w-[260px] rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white">
-          <option value="">All clients</option>
-          {clients.map(c => <option key={c.id} value={c.id}>{c.name}{c.rollup ? ' (rollup)' : ''}</option>)}
-        </select>
+        <ClientCombobox options={clients.map(c => ({ id: c.id, name: c.name, tag: c.rollup ? 'rollup' : undefined }))}
+          value={client} onChange={setClient} width="w-64" />
         {tab === 'changes' && <>
         {data?.seeAll && (
           <select value={marketer} onChange={e => setMarketer(e.target.value)} className="max-w-[240px] rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white">

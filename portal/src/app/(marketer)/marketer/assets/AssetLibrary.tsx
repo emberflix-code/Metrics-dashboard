@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ClientCombobox from '@/components/ClientCombobox';
 import { usePathname, useSearchParams } from 'next/navigation';
 import type { AssetKind, AssetLibraryRow, AssetSort } from '@/lib/marketer/assetLibrary';
 import { fmtInt, fmtPct, fmtUsd } from '../_components/format';
@@ -244,46 +245,6 @@ function OfferMultiSelect({ options, value, onChange }: { options: { token: stri
               </div>
             );
           })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ClientSearchSelect({ options, value, onChange }: { options: { id: string; name: string; brand: string; active: boolean }[]; value: string; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const close = useCallback(() => setOpen(false), []);
-  const ref = useDismiss(open, close);
-  const selected = options.find(o => o.id === value);
-  const label = (o: { name: string; active: boolean }) => (o.active ? o.name : `${o.name} (inactive)`);
-  const filtered = useMemo(() => {
-    const t = text.trim().toLowerCase();
-    return (t ? options.filter(o => o.name.toLowerCase().includes(t)) : options).slice(0, 80);
-  }, [options, text]);
-  return (
-    <div ref={ref} className="relative">
-      <input
-        type="text"
-        value={open ? text : (selected ? label(selected) : '')}
-        placeholder="All clients"
-        onFocus={() => { setOpen(true); setText(''); }}
-        onChange={e => setText(e.target.value)}
-        className={`${inputCls} w-52`}
-      />
-      {value && !open && (
-        <button type="button" onClick={() => onChange('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white text-xs" aria-label="Clear client">✕</button>
-      )}
-      {open && (
-        <div className="absolute z-30 mt-1 w-72 max-h-80 overflow-y-auto bg-slate-900 border border-slate-700 rounded-lg shadow-xl p-1">
-          <button type="button" onClick={() => { onChange(''); setOpen(false); }} className="w-full text-left text-sm text-slate-400 hover:bg-slate-800 px-2 py-1.5 rounded">All clients</button>
-          {filtered.map(o => (
-            <button key={o.id} type="button" onClick={() => { onChange(o.id); setOpen(false); }}
-              className={`w-full text-left text-sm px-2 py-1.5 rounded hover:bg-slate-800 ${o.id === value ? 'text-blue-300' : o.active ? 'text-slate-200' : 'text-slate-400'}`}>
-              {label(o)}
-            </button>
-          ))}
-          {filtered.length === 0 && <p className="text-xs text-slate-500 px-2 py-1.5">No match</p>}
         </div>
       )}
     </div>
@@ -534,7 +495,8 @@ export default function AssetLibrary({ initial, range, options }: {
       {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-2">
         <OfferMultiSelect options={visibleOffers} value={filters.offer} onChange={v => update({ offer: v })} />
-        <ClientSearchSelect options={visibleClients} value={filters.client} onChange={v => update({ client: v })} />
+        <ClientCombobox options={visibleClients.map(c => ({ id: c.id, name: c.name, tag: c.active ? undefined : 'inactive', muted: !c.active }))}
+          value={filters.client} onChange={v => update({ client: v })} width="w-56" inputClassName={`${inputCls} py-2`} />
         <select value={filters.brand} onChange={e => update({ brand: e.target.value })} className={inputCls}>
           <option value="">All brands</option>
           {visibleBrands.map(b => <option key={b} value={b}>{b}</option>)}
