@@ -3,12 +3,13 @@ import BmConnectionsManager from './BmConnectionsManager';
 import PageTokenManager from './PageTokenManager';
 import MarketersManager from './MarketersManager';
 import CoachesManager from './CoachesManager';
+import EmailSettings from './EmailSettings';
 
 export default async function SettingsPage() {
   const staff = await requireStaffPage(['settings.tokens', 'users.manage']);
   const tokens = can(staff, 'settings.tokens');
   const users = can(staff, 'users.manage');
-  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(users ? [['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
+  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(users ? [['email', 'Email'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
 
   return (
     <div className="p-6">
@@ -43,6 +44,12 @@ export default async function SettingsPage() {
         </>}
 
         {users && <>
+        <div id="email" className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
+          <h2 className="text-lg font-bold text-white mb-1">Email</h2>
+          <p className="text-sm text-slate-400 mb-5">The mailbox the app sends from: login details for new users, password resets and password-change notices.</p>
+          <EmailSettings />
+        </div>
+
         <div id="marketers" className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
           <h2 className="text-lg font-bold text-white mb-1">Marketing specialists</h2>
           <p className="text-sm text-slate-400 mb-5">

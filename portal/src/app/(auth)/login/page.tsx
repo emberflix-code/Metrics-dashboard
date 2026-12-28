@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { signIn } from 'next-auth/react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -104,6 +105,7 @@ function LoginForm() {
       >
         {loading ? 'Signing in…' : 'Sign in'}
       </button>
+      <p className="text-center text-sm"><Link href="/forgot-password" className="text-blue-300 hover:text-blue-200">Forgot your password?</Link></p>
     </form>
   );
 }

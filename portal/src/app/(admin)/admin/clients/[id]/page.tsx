@@ -27,6 +27,7 @@ import CpaConfigForm from './CpaConfigForm';
 import LtvConfigForm from './LtvConfigForm';
 import MetaKpiSheetConfigForm from './MetaKpiSheetConfigForm';
 import ResetPasswordForm from './ResetPasswordForm';
+import LoginEmailForm from '../../LoginEmailForm';
 import AutoLoginLink from './AutoLoginLink';
 import ImpersonateButton from './ImpersonateButton';
 import SectionNav from './SectionNav';
@@ -41,6 +42,8 @@ interface ClientDetail {
   email: string;
   created_at: string;
   auto_login_token: string | null;
+  user_id: string;
+  contact_email: string;
   campaign_filter: string;
   ad_account_ids: string[];
   show_account: boolean;
@@ -139,7 +142,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
            c.enable_page_image_fallback, c.show_meta_lead_names, c.show_marketing_changes,
            c.meta_kpi_sheet_id, c.meta_kpi_sheet_tab, c.show_meta_kpi_sheet,
            c.is_rollup, c.location_address, c.coach_name, c.monthly_ad_budget::text AS monthly_ad_budget, c.location_lat, c.location_lng, c.geocode_error,
-           c.created_at, u.email, u.auto_login_token
+           c.created_at, u.id AS user_id, u.email, u.auto_login_token, COALESCE(to_jsonb(u) ->> 'contact_email', '') AS contact_email
     FROM clients c
     JOIN client_users cu ON cu.client_id = c.id
     JOIN users u ON u.id = cu.user_id
@@ -504,7 +507,10 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
               <SubHead title="Auto-login link" desc="Use as the iframe src in GoHighLevel — the client lands on their dashboard with no password." />
               <AutoLoginLink clientId={client.id} initialToken={client.auto_login_token} />
               <Divider />
-              <SubHead title="Reset password" desc="Override this client's password; they sign in with the new one next time." />
+              <SubHead title="Email the client" desc="Send their login details or a password reset. They get a link to choose their own password; it’s never written in the email." />
+              <LoginEmailForm userId={client.user_id} loginEmail={client.email} contactEmail={client.contact_email} />
+              <Divider />
+              <SubHead title="Set password by hand" desc="Override this client's password; they sign in with the new one next time." />
               <ResetPasswordForm clientId={client.id} clientEmail={client.email} />
             </Section>}
           </div>

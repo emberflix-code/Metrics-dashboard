@@ -1,0 +1,139 @@
+// Set/reset-password links by email. Passwords themselves are never emailed:
+// the link lets the person choose one. Links work once, expire, and stop
+// working as soon as the login's password changes any other way.
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
+import { query } from './db';
+import { deliveryAddress, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
+
+export type LinkKind = 'invite' | 'reset';
+const VALID_MINUTES: Record<LinkKind, number> = { invite: 72 * 60, reset: 60 };
+const SELF_PER_HOUR = 3;
+const STAFF_PER_HOUR = 10;
+const SELF_TOTAL_PER_HOUR = 100;
+const PW_FP = `encode(sha256(convert_to(u.password_hash, 'UTF8')), 'hex')`;
+
+const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+
+/** From NEXTAUTH_URL, never the request's Host header (which a caller can forge). */
+function appUrl(path: string): string {
+  const base = process.env.NEXTAUTH_URL;
+  if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');
+  return new URL(path, base).toString();
+}
+
+export interface MailUser { id: string; email: string; contact_email: string | null; disabled_at: string | null }
+
+/** Emails a link to choose a password. actorEmail is set when staff send it. */
+export async function sendPasswordLink(user: MailUser, kind: LinkKind, actorEmail?: string): Promise<string> {
+  if (user.disabled_at) throw new MailError('This login is disabled.');
+  const settings = await getEmailSettings();
+  if (!settings.enabled || !settings.hasPassword) throw new MailError('Email isn’t set up yet. Add it in Settings → Email.');
+  const dest = deliveryAddress(user.email, user.contact_email, settings.blockedDomains);
+  if ('error' in dest) throw new MailError(dest.error);
+
+  const token = crypto.randomBytes(32).toString('base64url');
+  const made = await query(
+    `INSERT INTO password_reset_tokens (token_hash, user_id, kind, pw_fp, by_staff, expires_at)
+     SELECT $1, u.id, $3, ${PW_FP}, $4, NOW() + make_interval(mins => $5) FROM users u
+     WHERE u.id = $2 AND (SELECT count(*) FROM password_reset_tokens t
+                          WHERE t.user_id = $2 AND t.by_staff = $4 AND t.created_at > NOW() - interval '1 hour') < $6
+     RETURNING token_hash`,
+    [sha(token), user.id, kind, !!actorEmail, VALID_MINUTES[kind], actorEmail ? STAFF_PER_HOUR : SELF_PER_HOUR]
+  );
+  if (!made.length) throw new MailError('Too many emails to this login in the last hour. Try again later.');
+  query(`DELETE FROM password_reset_tokens WHERE created_at < NOW() - interval '30 days'`).catch(() => {});
+
+  // In the #fragment, so the token never reaches server logs or Referer headers.
+  const button = { label: kind === 'invite' ? 'Set your password' : 'Choose a new password', url: `${appUrl('/reset-password')}#token=${token}` };
+  const login = `Your login email is: ${user.email}`;
+  const mail = kind === 'invite'
+    ? renderEmail({
+        heading: 'Your GMN Ads Portal login', button,
+        lines: ['A login has been set up for you on the GMN Ads Portal.', login, 'Use the button below to choose your password.'],
+        footer: ['This link works once and expires in 3 days.', `After that, sign in at ${appUrl('/login')}`],
+      })
+    : renderEmail({
+        heading: 'Reset your password', button,
+        lines: ['We received a request to reset the password for your GMN Ads Portal login.', login],
+        footer: ['This link works once and expires in 1 hour.', 'If you didn’t ask for this, you can ignore this email. Your password hasn’t changed.'],
+      });
+  await sendMail({ to: dest.to, kind, subject: kind === 'invite' ? 'Your GMN Ads Portal login' : 'Reset your GMN Ads Portal password', ...mail, loginEmail: user.email, actorEmail });
+  return dest.to;
+}
+
+/** Why an invite to this (not yet created) login couldn't be sent, or null when it can. */
+export async function inviteProblem(loginEmail: string, contactEmail: string): Promise<string | null> {
+  const s = await getEmailSettings();
+  if (!s.enabled || !s.hasPassword) return 'Email isn’t set up yet. Add it in Settings → Email, or type a password instead.';
+  const dest = deliveryAddress(loginEmail, contactEmail, s.blockedDomains);
+  return 'error' in dest ? dest.error : null;
+}
+
+/** Sends the invite for a login that was just created; a failure is reported, not thrown. */
+export async function inviteNewLogin(user: { id: string; email: string; contactEmail: string }, actorEmail: string): Promise<{ emailed_to?: string; email_error?: string }> {
+  try {
+    return { emailed_to: await sendPasswordLink({ id: user.id, email: user.email, contact_email: user.contactEmail || null, disabled_at: null }, 'invite', actorEmail) };
+  } catch (e) {
+    if (!(e instanceof MailError)) console.error('[MAIL] invite failed', e);
+    return { email_error: e instanceof MailError ? e.message : 'Unexpected error.' };
+  }
+}
+
+/** Placeholder for a login whose owner sets the password from the emailed link. */
+export const randomPassword = () => crypto.randomBytes(32).toString('base64url');
+
+/**
+ * "Forgot password" from the public login page. Matches the login email or the
+ * contact email (one person may own several club logins, each gets its own
+ * link). The caller must answer the same way whatever happens here.
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  const users = await query<MailUser>(
+    `SELECT id, email, contact_email, disabled_at FROM users
+     WHERE (lower(email) = $1 OR lower(contact_email) = $1) AND disabled_at IS NULL ORDER BY email LIMIT 10`, [email]);
+  if (!users.length) return;
+  const [{ n }] = await query<{ n: string }>(`SELECT count(*) AS n FROM password_reset_tokens WHERE NOT by_staff AND created_at > NOW() - interval '1 hour'`);
+  if (Number(n) >= SELF_TOTAL_PER_HOUR) { console.warn('[SECURITY] password reset volume limit reached'); return; }
+  for (const u of users) {
+    await sendPasswordLink(u, 'reset').catch(e => console.warn('[MAIL] reset not sent', JSON.stringify({ login: u.email, reason: (e as Error).message })));
+  }
+}
+
+const VALID = `t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW() AND u.disabled_at IS NULL AND t.pw_fp = ${PW_FP}`;
+
+/** The login a link belongs to, or null when it's used, expired or replaced. */
+export async function checkLink(token: string): Promise<{ email: string; kind: LinkKind } | null> {
+  const [row] = await query<{ email: string; kind: LinkKind }>(
+    `SELECT u.email, t.kind FROM password_reset_tokens t JOIN users u ON u.id = t.user_id WHERE ${VALID}`, [sha(token)]);
+  return row ?? null;
+}
+
+/** Uses up the link and sets the password in one statement. False when the link isn't valid. */
+export async function consumeLink(token: string, password: string): Promise<boolean> {
+  if (!await checkLink(token)) return false; // before paying for bcrypt
+  const hash = await bcrypt.hash(password, 12);
+  const [user] = await query<MailUser>(
+    `WITH used AS (
+       UPDATE password_reset_tokens t SET used_at = NOW() FROM users u
+       WHERE u.id = t.user_id AND ${VALID} RETURNING t.user_id, t.pw_fp)
+     UPDATE users u SET password_hash = $2 FROM used
+     WHERE u.id = used.user_id AND used.pw_fp = ${PW_FP}
+     RETURNING u.id, u.email, u.contact_email, u.disabled_at`, [sha(token), hash]);
+  if (!user) return false;
+  // Someone locked out by wrong guesses can sign in right away.
+  await query(`DELETE FROM login_attempts WHERE email = $1 AND NOT success AND at > NOW() - interval '1 hour'`, [user.email.toLowerCase()]).catch(() => {});
+  notifyChanged(user).catch(e => console.warn('[MAIL] change notice not sent', (e as Error).message));
+  return true;
+}
+
+async function notifyChanged(user: MailUser): Promise<void> {
+  const dest = deliveryAddress(user.email, user.contact_email, (await getEmailSettings()).blockedDomains);
+  if ('error' in dest) return;
+  const mail = renderEmail({
+    heading: 'Your password was changed',
+    lines: ['The password for your GMN Ads Portal login was just changed.', `Login email: ${user.email}`],
+    footer: ['If this wasn’t you, reply to this email or contact your GMN coach right away.'],
+  });
+  await sendMail({ to: dest.to, kind: 'password_changed', subject: 'Your GMN Ads Portal password was changed', ...mail, loginEmail: user.email });
+}

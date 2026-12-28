@@ -1292,6 +1292,32 @@ pool.query(`CREATE TABLE IF NOT EXISTS client_monthly_reports (
   ]) await pool.query(sql).catch(() => {});
 })();
 
+// Outgoing email: SMTP settings, set/reset-password links, send log (migration 055,
+// lib/mailer.ts, lib/passwordEmail.ts). In order so each index lands after its table.
+(async () => {
+  for (const sql of [
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_email TEXT`,
+    `CREATE TABLE IF NOT EXISTS email_settings (
+  id INT PRIMARY KEY CHECK (id = 1),
+  enabled BOOLEAN NOT NULL DEFAULT false,
+  host TEXT NOT NULL DEFAULT '', port INT NOT NULL DEFAULT 465,
+  username TEXT NOT NULL DEFAULT '', password_enc TEXT NOT NULL DEFAULT '',
+  from_name TEXT NOT NULL DEFAULT '', from_email TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '',
+  blocked_domains TEXT NOT NULL DEFAULT 'gmn.com',
+  updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  token_hash TEXT PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, pw_fp TEXT NOT NULL, by_staff BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ)`,
+    `CREATE INDEX IF NOT EXISTS password_reset_tokens_user_idx ON password_reset_tokens (user_id, created_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS email_log (
+  id BIGSERIAL PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT NOW(), kind TEXT NOT NULL,
+  to_email TEXT NOT NULL, login_email TEXT NOT NULL DEFAULT '', actor_email TEXT NOT NULL DEFAULT '',
+  ok BOOLEAN NOT NULL, error TEXT NOT NULL DEFAULT '')`,
+    `CREATE INDEX IF NOT EXISTS email_log_at_idx ON email_log (at DESC)`,
+  ]) await pool.query(sql).catch(() => {});
+})();
+
 export async function query<T = Record<string, unknown>>(
   sql: string,
   params?: unknown[]

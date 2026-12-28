@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { PERMISSIONS, ROLE_DEFAULTS, ROLE_ALLOWED, ALL_PERMISSIONS, type Permission, type StaffRole } from '@/lib/permissions';
 import type { StaffListRow, AuditRow } from '@/lib/staffAdmin';
+import LoginEmailForm from '../LoginEmailForm';
 
 const ROLE_LABEL: Record<StaffRole, string> = { admin: 'Staff', coach: 'Coach', marketer: 'Marketer' };
 const ROLE_STYLE: Record<StaffRole, string> = {
@@ -66,7 +67,7 @@ function PermissionGrid({ value, onChange, disabled, role }: { value: Permission
   );
 }
 
-function UserEditor({ user, meId, onSaved }: { user: StaffListRow; meId: string; onSaved: (u: Partial<StaffListRow>, msg: string) => void }) {
+function UserEditor({ user, meId, onSaved, onEmailed }: { user: StaffListRow; meId: string; onEmailed: () => void; onSaved: (u: Partial<StaffListRow>, msg: string) => void }) {
   const [perms, setPerms] = useState<Permission[]>(user.perms);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -121,12 +122,13 @@ function UserEditor({ user, meId, onSaved }: { user: StaffListRow; meId: string;
           </button>
         )}
       </div>
+      {!user.disabled && <div className="border-t border-slate-800 pt-4"><LoginEmailForm userId={user.id} loginEmail={user.email} contactEmail={user.contactEmail} onChanged={onEmailed} /></div>}
     </div>
   );
 }
 
-function AddUser({ onCreated }: { onCreated: () => void }) {
-  const [f, setF] = useState({ email: '', password: '', role: 'admin' as StaffRole, coachName: '' });
+function AddUser({ onCreated }: { onCreated: (msg: string) => void }) {
+  const [f, setF] = useState({ email: '', password: '', role: 'admin' as StaffRole, coachName: '', sendInvite: false, contactEmail: '' });
   const [perms, setPerms] = useState<Permission[]>(PRESETS[2].perms);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -134,14 +136,19 @@ function AddUser({ onCreated }: { onCreated: () => void }) {
   return (
     <form className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4" onSubmit={async e => {
       e.preventDefault(); setBusy(true); setErr('');
-      try { await api('/api/admin/users', 'POST', { ...f, permissions: clamp(f.role, perms) }); onCreated(); }
+      try {
+        const d = await api('/api/admin/users', 'POST', { ...f, permissions: clamp(f.role, perms) });
+        onCreated(d.email_error ? `Login created, but the email wasn’t sent: ${d.email_error}` : d.emailed_to ? `Login created. Details sent to ${d.emailed_to}` : 'Login created');
+      }
       catch (x) { setErr((x as Error).message); }
       setBusy(false);
     }}>
       <h2 className="text-base font-semibold text-white">Add a login</h2>
       <div className="flex flex-wrap gap-2">
         <input className={`${input} flex-1 min-w-[200px]`} type="email" required placeholder="email@gmn.com" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} />
-        <input className={`${input} w-48`} type="password" required minLength={12} placeholder="Password (12+)" autoComplete="new-password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} />
+        {f.sendInvite
+          ? <input className={`${input} flex-1 min-w-[200px]`} type="email" placeholder="Contact email (if different)" value={f.contactEmail} onChange={e => setF({ ...f, contactEmail: e.target.value })} />
+          : <input className={`${input} w-48`} type="password" required minLength={12} placeholder="Password (12+)" autoComplete="new-password" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} />}
         <select className={input} value={f.role} onChange={e => { const role = e.target.value as StaffRole; setF({ ...f, role }); setPerms(role === 'admin' ? PRESETS[2].perms : ROLE_DEFAULTS[role]); }}>
           <option value="admin">Staff</option>
           <option value="coach">Coach</option>
@@ -149,6 +156,7 @@ function AddUser({ onCreated }: { onCreated: () => void }) {
         </select>
         {f.role === 'coach' && <input className={`${input} w-48`} required placeholder="Coach name (as on sheet)" value={f.coachName} onChange={e => setF({ ...f, coachName: e.target.value })} />}
       </div>
+      <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={f.sendInvite} onChange={e => setF({ ...f, sendInvite: e.target.checked, password: '' })} /> Email them a link to set their own password</label>
       <p className="text-xs text-slate-500">
         {f.role === 'coach' ? COACH_NOTE : f.role === 'marketer' ? 'Marketer logins land on /marketer.' : 'Staff logins land on the first admin page they can open.'}
       </p>
@@ -174,6 +182,9 @@ function describe(a: AuditRow): string {
     case 'password_reset': return 'set a new password';
     case 'delete': return `deleted the ${String(d.role || '')} login`;
     case 'rename': return `renamed the coach to "${String((a.detail as { coachName?: string }).coachName || '')}"`;
+    case 'login_email': return `emailed ${(a.detail as { kind?: string }).kind === 'invite' ? 'login details' : 'a password reset link'} to ${String((a.detail as { to?: string }).to || '')}`;
+    case 'contact_email': return (a.detail as { to?: string }).to ? `set the contact email to ${(a.detail as { to?: string }).to}` : 'cleared the contact email';
+    case 'email_settings': return 'changed the outgoing email settings';
     case 'login_link_rotated': return 'generated a new auto-login link';
     case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
     default: return a.action;
@@ -193,7 +204,7 @@ export default function UsersManager({ initialUsers, initialAudit, meId }: { ini
     const res = await fetch('/api/admin/users', { cache: 'no-store' });
     if (res.ok) { const d = await res.json(); setUsers(d.users); setAudit(d.audit); }
   };
-  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2500); };
+  const flash = (m: string) => { setToast(m); setTimeout(() => setToast(''), m.length > 40 ? 10000 : 2500); };
 
   const shown = useMemo(() => users.filter(u =>
     (type === 'disabled' ? u.disabled : !type || u.role === type) &&
@@ -210,7 +221,7 @@ export default function UsersManager({ initialUsers, initialAudit, meId }: { ini
         <button type="button" onClick={() => setAdding(a => !a)} className="bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold px-4 py-2 rounded-lg">{adding ? 'Close' : '+ Add login'}</button>
       </div>
 
-      {adding && <AddUser onCreated={async () => { setAdding(false); await reload(); flash('Login created'); }} />}
+      {adding && <AddUser onCreated={async msg => { setAdding(false); await reload(); flash(msg); }} />}
 
       <div className="flex flex-wrap items-center gap-2">
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search email or coach name…"
@@ -245,7 +256,7 @@ export default function UsersManager({ initialUsers, initialAudit, meId }: { ini
                 <span className="text-slate-600">{isOpen ? '▾' : '›'}</span>
               </button>
               {isOpen && (
-                <UserEditor key={`${u.id}:${u.perms.join(',')}:${u.disabled}`} user={u} meId={meId}
+                <UserEditor key={`${u.id}:${u.perms.join(',')}:${u.disabled}`} user={u} meId={meId} onEmailed={reload}
                   onSaved={(patch, msg) => { setUsers(us => us.map(x => x.id === u.id ? { ...x, ...patch } : x)); flash(msg); reload(); }} />
               )}
             </div>

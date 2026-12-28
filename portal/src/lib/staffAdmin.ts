@@ -22,6 +22,8 @@ export interface StaffListRow {
   email: string;
   role: StaffRole;
   coachName: string;
+  /** Where this login's email goes; '' = the login email itself. */
+  contactEmail: string;
   /** null = role defaults */
   stored: Permission[] | null;
   perms: Permission[];
@@ -34,14 +36,14 @@ export interface StaffListRow {
 const iso = (v: unknown): string | null => v == null ? null : v instanceof Date ? v.toISOString() : String(v);
 
 export async function listStaff(): Promise<StaffListRow[]> {
-  const rows = await query<{ id: string; email: string; role: string; coach_name: string | null; permissions: string[] | null; disabled_at: string | null; created_at: string; last_login: string | null }>(
-    `SELECT u.id, u.email, u.role, u.coach_name, u.permissions, u.disabled_at, u.created_at,
+  const rows = await query<{ id: string; email: string; role: string; coach_name: string | null; contact_email: string | null; permissions: string[] | null; disabled_at: string | null; created_at: string; last_login: string | null }>(
+    `SELECT u.id, u.email, u.role, u.coach_name, u.permissions, u.disabled_at, u.created_at, to_jsonb(u) ->> 'contact_email' AS contact_email,
             (SELECT max(a.at) FROM login_attempts a WHERE a.email = u.email AND a.success) AS last_login
      FROM users u WHERE u.role = ANY($1) ORDER BY u.role, u.email`,
     [STAFF_ROLES]
   );
   return rows.map(r => ({
-    id: r.id, email: r.email, role: r.role as StaffRole, coachName: (r.coach_name || '').trim(),
+    id: r.id, email: r.email, role: r.role as StaffRole, coachName: (r.coach_name || '').trim(), contactEmail: r.contact_email || '',
     stored: r.permissions == null ? null : effectivePermissions(r.role, r.permissions),
     perms: effectivePermissions(r.role, r.permissions),
     disabled: !!r.disabled_at,

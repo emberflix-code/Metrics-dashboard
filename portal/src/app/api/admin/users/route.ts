@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
 import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { inviteNewLogin, inviteProblem, randomPassword } from '@/lib/passwordEmail';
 import { listStaff, recentAccessAudit } from '@/lib/staffAdmin';
 import { ROLE_ALLOWED, ROLE_DEFAULTS, sanitizePermissions, STAFF_ROLES, type StaffRole } from '@/lib/permissions';
 
@@ -22,7 +23,10 @@ export async function POST(req: NextRequest) {
   if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
-  const password = String(body?.password || '');
+  const sendInvite = body?.sendInvite === true;
+  const contactEmail = sendInvite ? String(body?.contactEmail || '').toLowerCase().trim() : '';
+  // Invite: a password nobody knows; they choose their own from the emailed link.
+  const password = sendInvite ? randomPassword() : String(body?.password || '');
   const role = String(body?.role || 'admin') as StaffRole;
   const coachName = String(body?.coachName || '').trim();
   if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
@@ -35,11 +39,18 @@ export async function POST(req: NextRequest) {
   const [existing] = await query<{ role: string }>(`SELECT role FROM users WHERE lower(email) = $1`, [email]);
   if (existing) return NextResponse.json({ error: `That email already has a ${existing.role} login` }, { status: 409 });
 
+  if (sendInvite) {
+    const problem = await inviteProblem(email, contactEmail);
+    if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+  }
+
   const hash = await bcrypt.hash(password, 12);
   const [row] = await query<{ id: string }>(
-    `INSERT INTO users (email, password_hash, role, coach_name, permissions) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-    [email, hash, role, role === 'coach' ? coachName : '', perms]
+    `INSERT INTO users (email, password_hash, role, coach_name, permissions, contact_email) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+    [email, hash, role, role === 'coach' ? coachName : '', perms, contactEmail || null]
   );
   await logAccess(staff, { id: row.id, email }, 'create', { role, permissions: perms, ...(role === 'coach' ? { coachName } : {}) });
-  return NextResponse.json({ ok: true, id: row.id }, { status: 201 });
+  const mail = sendInvite ? await inviteNewLogin({ id: row.id, email, contactEmail }, staff.email) : {};
+  if (mail.emailed_to) await logAccess(staff, { id: row.id, email }, 'login_email', { kind: 'invite', to: mail.emailed_to });
+  return NextResponse.json({ ok: true, id: row.id, ...mail }, { status: 201 });
 }
