@@ -9,6 +9,7 @@ import { getAdminClientMetaScope, matchesCampaignFilter } from '../meta';
 import { normalizeCustomerId } from '../googleAds';
 import { addDaysToISODate, daysBetweenISO } from '../dateRange';
 import type { CoachClient } from './scope';
+import { costPerLead } from './rounding';
 
 export type MetricRow = Partial<Record<
   'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta'
@@ -106,15 +107,17 @@ export async function computeBoardMetrics(clients: CoachClient[], keys: string[]
     if (m) {
       if (want.has('spend')) row.spend = r2(m.spend);
       if (want.has('leads')) row.leads = m.results;
-      if (want.has('cpl')) row.cpl = m.results > 0 ? r2(m.spend / m.results) : null;
+      if (want.has('cpl')) row.cpl = costPerLead(m.spend, m.results);
       if (want.has('impressions')) row.impressions = m.impressions;
       if (want.has('reach')) row.reach = m.reach;
       if (want.has('link_clicks')) row.link_clicks = m.clicks;
       if (want.has('ctr')) row.ctr = m.impressions > 0 ? Math.round((m.clicks / m.impressions) * 10000) / 100 : null;
     }
     if (want.has('g_spend')) row.g_spend = g ? r2(g.spend) : null;
-    if (want.has('g_leads')) row.g_leads = g ? r2(g.results) : null;
-    if (want.has('g_cpl')) row.g_cpl = g && g.results > 0 ? r2(g.spend / g.results) : null;
+    // Google leads are shown to 2 decimals, so cost per lead divides by that number.
+    const gLeadsShown = g ? r2(g.results) : 0;
+    if (want.has('g_leads')) row.g_leads = g ? gLeadsShown : null;
+    if (want.has('g_cpl')) row.g_cpl = g ? costPerLead(g.spend, gLeadsShown) : null;
     const total = (m?.spend || 0) + (g?.spend || 0);
     const prevTotal = (m?.prevSpend || 0) + (g?.prevSpend || 0);
     if (want.has('total_spend')) row.total_spend = r2(total);

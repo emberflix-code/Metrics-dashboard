@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
 import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
+import { costPerLead } from '@/lib/coach/rounding';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
@@ -356,8 +357,8 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     const spend = sum('spend'), leads = sum('leads'), gSpend = sum('g_spend'), gLeads = sum('g_leads');
     return {
       ready, clients: base.length, rollups: visible.length - base.length,
-      spend, leads, cpl: leads > 0 ? spend / leads : null,
-      gSpend, gLeads, gCpl: gLeads > 0 ? gSpend / gLeads : null,
+      spend, leads, cpl: costPerLead(spend, leads),
+      gSpend, gLeads, gCpl: costPerLead(gSpend, gLeads),
       total: spend + gSpend,
       anyGoogle: base.some(c => c.hasGoogle),
     };
@@ -461,8 +462,8 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     switch (key) {
       case 'spend': case 'leads': case 'impressions': case 'reach': case 'link_clicks': case 'g_spend': case 'g_leads': case 'total_spend': case 'sheet_leads':
         return cs.some(c => rangeMetrics[c.id]?.[key] !== undefined) ? formatMetric(key, sum(key)) : '';
-      case 'cpl': { const l = sum('leads'); return l > 0 && cs.some(c => rangeMetrics[c.id]?.spend !== undefined) ? money(sum('spend') / l) : ''; }
-      case 'g_cpl': { const l = sum('g_leads'); return l > 0 ? money(sum('g_spend') / l) : ''; }
+      case 'cpl': { const v = costPerLead(sum('spend'), sum('leads')); return v !== null && cs.some(c => rangeMetrics[c.id]?.spend !== undefined) ? money(v) : ''; }
+      case 'g_cpl': { const v = costPerLead(sum('g_spend'), sum('g_leads')); return v !== null ? money(v) : ''; }
       case 'ctr': { const i = sum('impressions'); return i > 0 && columns.includes('link_clicks') ? (sum('link_clicks') / i * 100).toFixed(2) + '%' : ''; }
       // Rollups re-count their clubs' spend and have no budget: leave them out of these totals.
       case 'monthly_budget': case 'mtd_spend': {
