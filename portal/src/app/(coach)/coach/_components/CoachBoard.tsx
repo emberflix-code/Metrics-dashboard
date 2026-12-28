@@ -15,7 +15,7 @@ import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
 import { openClientDashboard } from './openDashboard';
-import type { ClubContacts, ReactivationClub } from '@/lib/coach/scope';
+import type { ClubBilling, ClubContacts, ReactivationClub } from '@/lib/coach/scope';
 import { EmailLink, PhoneLink } from './ContactLink';
 
 // Key in prefs.collapsed for the Reactivations & Reviews section.
@@ -34,6 +34,7 @@ export interface BoardClient {
   contactName: string;
   locationAddress: string;
   contacts: ClubContacts;
+  billing: ClubBilling;
   leadsSource: string;
   hasMeta: boolean;
   hasGoogle: boolean;
@@ -106,6 +107,7 @@ function configText(c: BoardClient, key: string): string {
     case 'owner_phone': return c.contacts.ownerPhone;
     case 'gym_email': return c.contacts.gymEmail;
     case 'gym_phone': return c.contacts.gymPhone;
+    case 'next_invoice_date': return c.billing.nextInvoiceDate;
     case 'location': return c.locationAddress;
     case 'launch_date': return c.launchDate;
     case 'leads_source': return c.leadsSource;
@@ -218,6 +220,14 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         // Spending platforms first: Meta+Google, then one, then set up but idle, then not set up.
         const score = (c: BoardClient) => { const r = rangeMetrics[c.id]; return ((Number(r?.spend) || 0) > 0 ? 4 : 0) + ((Number(r?.g_spend) || 0) > 0 ? 4 : 0) + (c.hasMeta ? 1 : 0) + (c.hasGoogle ? 1 : 0); };
         return (mul === 1 ? score(b) - score(a) : score(a) - score(b)) || a.name.localeCompare(b.name);
+      }
+      if (sortKey === 'retainer' || sortKey === 'next_invoice_amount') {
+        // Numbers, not text; rows without one sink to the bottom.
+        const pick = (c: BoardClient) => (sortKey === 'retainer' ? c.billing.retainer : c.billing.nextInvoiceAmount);
+        const va = pick(a), vb = pick(b);
+        if ((va === null) !== (vb === null)) return va === null ? 1 : -1;
+        if (va !== null && vb !== null && va !== vb) return mul * (va - vb);
+        return a.name.localeCompare(b.name);
       }
       const ta = configText(a, sortKey), tb = configText(b, sortKey);
       if (!ta !== !tb) return ta ? -1 : 1;
@@ -454,6 +464,9 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       case 'owner_phone': return <PhoneLink value={c.contacts.ownerPhone} />;
       case 'gym_email': return <EmailLink value={c.contacts.gymEmail} />;
       case 'gym_phone': return <PhoneLink value={c.contacts.gymPhone} />;
+      case 'retainer': return c.billing.retainer === null ? dash : <span className="tabular-nums">{money(c.billing.retainer)}</span>;
+      case 'next_invoice_amount': return c.billing.nextInvoiceAmount === null ? dash : <span className="tabular-nums">{money(c.billing.nextInvoiceAmount)}</span>;
+      case 'next_invoice_date': return <InvoiceDate day={c.billing.nextInvoiceDate} />;
       case 'launch_date': return <LaunchDate day={c.launchDate} />;
       case 'location': return <span className="text-slate-400">{c.locationAddress || '—'}</span>;
       case 'leads_source': return <span className="text-[11px] uppercase tracking-wide text-slate-400">{c.leadsSource}</span>;
@@ -871,6 +884,17 @@ function SortButton({ label, dir, onClick, align, extra }: { label: string; dir:
 }
 
 // Launch date + how long ago (in US Eastern days, like the date picker).
+function InvoiceDate({ day }: { day: string }) {
+  if (!day) return <span className="text-slate-600">—</span>;
+  const days = daysBetween(boardToday(), day);
+  const when = days === 0 ? 'today' : days > 0 ? `in ${days} day${days === 1 ? '' : 's'}` : `${-days} day${days === -1 ? '' : 's'} ago — the sheet may not be updated yet`;
+  return (
+    <span className={`tabular-nums ${days < 0 ? 'text-amber-300' : 'text-slate-200'}`} title={`Next invoice ${when}`}>
+      {formatRangeLabel(day, day)}
+    </span>
+  );
+}
+
 function LaunchDate({ day }: { day: string }) {
   if (!day) return <span className="text-slate-600">—</span>;
   const days = daysBetween(day, boardToday());

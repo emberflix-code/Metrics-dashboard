@@ -62,6 +62,11 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS owner_email TEXT NOT NU
   ADD COLUMN IF NOT EXISTS owner_phone TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS gym_email TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`).catch(() => {});
+// Migration 059: retainer + next ad-spend invoice from the marketing sheet (coach board columns).
+// Informational only: the CPA card keeps using retainer_mode / retainer_flat_amount / client_retainers.
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS sheet_retainer NUMERIC(12,2),
+  ADD COLUMN IF NOT EXISTS next_invoice_amount NUMERIC(12,2),
+  ADD COLUMN IF NOT EXISTS next_invoice_date DATE`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS coach_name TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS location_address TEXT NOT NULL DEFAULT ''`).catch(() => {});
 

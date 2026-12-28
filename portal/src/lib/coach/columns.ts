@@ -32,6 +32,9 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'owner_phone', label: 'Owner Phone', kind: 'config', cost: 'cheap', align: 'left', help: "Owner's Phone from the marketing sheet — click to call" },
   { key: 'gym_email', label: 'Gym Email', kind: 'config', cost: 'cheap', align: 'left', help: "Gym's Email from the marketing sheet — click to write an email" },
   { key: 'gym_phone', label: 'Gym Phone', kind: 'config', cost: 'cheap', align: 'left', help: "Gym's Phone from the marketing sheet — click to call" },
+  { key: 'retainer', label: 'Retainer', kind: 'config', cost: 'cheap', align: 'right', help: 'Monthly retainer from the marketing sheet’s “Retainer (Monthly)”. For reference only: the CPA card uses the retainer set in the client’s admin settings.' },
+  { key: 'next_invoice_amount', label: 'Next Invoice', kind: 'config', cost: 'cheap', align: 'right', help: 'Next ad-spend invoice amount from the marketing sheet’s “Next Invoice Amount (Ad Spend)”' },
+  { key: 'next_invoice_date', label: 'Next Invoice Date', kind: 'config', cost: 'cheap', align: 'left', help: 'From the marketing sheet’s “Next Invoice Date (Ad Spend)”. Amber = the date has passed, so the sheet may not be updated yet.' },
   { key: 'launch_date', label: 'Launch Date', kind: 'config', cost: 'cheap', align: 'left', help: 'From the marketing sheet — hover a date to see how long ago it was' },
   { key: 'location', label: 'Location', kind: 'config', cost: 'cheap', align: 'left' },
   { key: 'data_source', label: 'Meta Data', kind: 'config', cost: 'cheap', align: 'center', help: 'Cached = synced daily (fast); Live = fetched from Meta on every load' },
@@ -66,7 +69,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
 // Default column widths (px). 'name' = the Client column, 'actions' = the buttons column.
 const DEFAULT_WIDTHS: Record<string, number> = {
   name: 320, actions: 340, offer: 260, marketing_type: 150, coach: 170, channels: 140, leads_source: 110,
-  contact: 160, owner_email: 220, owner_phone: 140, gym_email: 220, gym_phone: 140, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
+  contact: 160, owner_email: 220, owner_phone: 140, gym_email: 220, gym_phone: 140, retainer: 110, next_invoice_amount: 120, next_invoice_date: 150, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
   bookings_on: 120, cpa_on: 90, ltv_on: 90, monthly_budget: 130, mtd_spend: 140,
 };
 export const MIN_COL_WIDTH = 60;
