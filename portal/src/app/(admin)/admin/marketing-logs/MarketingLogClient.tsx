@@ -30,6 +30,7 @@ const csvCell = (v: unknown) => { const s = v == null ? '' : String(v); return /
 
 export default function MarketingLogClient({ clients, initial, canClients, canHide }: { clients: ClientOpt[]; initial: Initial; canClients: boolean; canHide: boolean }) {
   const [tab, setTab] = useState<'changes' | 'qa'>(initial.tab);
+  const [qaVersion, setQaVersion] = useState(0); // reloads the queue after its settings change
   const [preset, setPreset] = useState(initial.preset);
   const [since, setSince] = useState(initial.since);
   const [until, setUntil] = useState(initial.until);
@@ -420,7 +421,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
         </>}
       </div>
 
-      {tab === 'qa' ? <>{canHide && <QaReminderPanel />}<QaPanel qs={qaQs} canClients={canClients} /></> : <>
+      {tab === 'qa' ? <>{canHide && <QaReminderPanel onSaved={() => setQaVersion(v => v + 1)} />}<QaPanel key={qaVersion} qs={qaQs} canClients={canClients} /></> : <>
       {refreshMsg && <p className="text-xs text-slate-400">{refreshMsg}</p>}
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
       {data?.restrictedToOwn && (

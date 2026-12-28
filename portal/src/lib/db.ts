@@ -1209,6 +1209,8 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       send_time TEXT NOT NULL DEFAULT '16:00', weekdays_only BOOLEAN NOT NULL DEFAULT true,
       cc_emails TEXT[] NOT NULL DEFAULT '{}', last_run_et_date TEXT, last_run_at TIMESTAMPTZ,
       last_result TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+    // Migration 065: who checks, and whose changes need no check (NULL = defaults in lib/marketingQa.ts).
+    `ALTER TABLE qa_reminder_settings ADD COLUMN IF NOT EXISTS checker_ids UUID[], ADD COLUMN IF NOT EXISTS exempt_ids UUID[]`,
   ]) await pool.query(sql).catch(() => {});
 })();
 

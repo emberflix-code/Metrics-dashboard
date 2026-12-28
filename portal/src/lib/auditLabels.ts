@@ -28,7 +28,7 @@ function label(a: { action: string; detail: Record<string, unknown> }): string {
     case 'credentials': { const c = a.detail as { via?: string; to?: string; auto_login?: boolean; set_password?: boolean }; const what = [c.auto_login ? 'auto-login link' : '', c.set_password ? 'set-password link' : ''].filter(Boolean).join(' + '); return c.via === 'copy' ? `copied login details (${what}) to send by hand` : `emailed login details (${what}) to ${String(c.to || '')}`; }
     case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
     case 'booking_calendars.save': return 'changed the booking calendars';
-    case 'qa_reminder_saved': return `changed the QA reminder email (${(a.detail as { enabled?: boolean }).enabled ? 'on' : 'off'})`;
+    case 'qa_reminder_saved': return `changed the QA check settings (reminder email ${(a.detail as { enabled?: boolean }).enabled ? 'on' : 'off'})`;
     case 'qa_reminder_sent': return 'sent the QA reminder email';
     case 'marketing_log.map_actor': return 'linked a Meta person in Marketing logs';
     case 'marketing_log.approved': return 'approved a change for the client in Marketing logs';

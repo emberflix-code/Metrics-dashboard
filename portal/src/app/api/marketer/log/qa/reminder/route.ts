@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, isSuperadmin, logAccess, type Staff } from '@/lib/staffAuth';
+import { listQaPeople } from '@/lib/marketingQa';
 import { MailError } from '@/lib/mailer';
 import { buildQaReminder, getQaReminder, saveQaReminder, sendQaReminderNow } from '@/lib/qaReminder';
 
@@ -22,8 +23,8 @@ export async function GET() {
   const staff = await superadminOnly();
   if (staff instanceof NextResponse) return staff;
   try {
-    const [settings, p] = await Promise.all([getQaReminder(), buildQaReminder()]);
-    return NextResponse.json({ settings, preview: { pending: p.pending, to: p.to, cc: p.cc, skipped: p.skipped, subject: p.subject, text: p.text } }, NO_STORE);
+    const [settings, p, people] = await Promise.all([getQaReminder(), buildQaReminder(), listQaPeople()]);
+    return NextResponse.json({ settings, people: people.map(({ id, email, checker, exempt }) => ({ id, email, checker, exempt })), preview: { pending: p.pending, to: p.to, cc: p.cc, skipped: p.skipped, subject: p.subject, text: p.text } }, NO_STORE);
   } catch (e) { return fail(e); }
 }
 
@@ -33,8 +34,9 @@ export async function PUT(req: NextRequest) {
   try {
     const b = await req.json().catch(() => ({}));
     await saveQaReminder(b, staff.email);
-    const s = await getQaReminder();
-    await logAccess(staff, { id: null, email: '' }, 'qa_reminder_saved', { enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc });
+    const [s, people] = await Promise.all([getQaReminder(), listQaPeople()]);
+    await logAccess(staff, { id: null, email: '' }, 'qa_reminder_saved', { enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc,
+      checkers: people.filter(p => p.checker).map(p => p.email), noCheckNeeded: people.filter(p => p.exempt).map(p => p.email) });
     return NextResponse.json({ ok: true });
   } catch (e) { return fail(e); }
 }

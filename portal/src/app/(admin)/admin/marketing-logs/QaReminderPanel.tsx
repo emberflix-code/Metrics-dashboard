@@ -1,14 +1,17 @@
 'use client';
 
-// Superadmins only: the daily "QA checks not done yet" email (lib/qaReminder.ts).
+// Superadmins only: who checks, whose work needs no check, and the daily "QA checks not done yet" email (lib/qaReminder.ts).
 import { useCallback, useEffect, useState } from 'react';
 import type { QaReminderSettings } from '@/lib/qaReminder';
 import { fmtEt } from './logUi';
 
 interface Preview { pending: number; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string }
+interface Person { id: string; email: string; checker: boolean; exempt: boolean }
 const API = '/api/marketer/log/qa/reminder';
 
-export default function QaReminderPanel() {
+export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
+  const [people, setPeople] = useState<Person[]>([]);
+  const [savedPeople, setSavedPeople] = useState('');
   const [saved, setSaved] = useState<QaReminderSettings | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [form, setForm] = useState({ enabled: false, sendTime: '16:00', weekdaysOnly: true, cc: '' });
@@ -22,7 +25,7 @@ export default function QaReminderPanel() {
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
     const s: QaReminderSettings = j.settings;
-    setSaved(s); setPreview(j.preview);
+    setSaved(s); setPreview(j.preview); setPeople(j.people); setSavedPeople(JSON.stringify(j.people));
     setForm({ enabled: s.enabled, sendTime: s.sendTime, weekdaysOnly: s.weekdaysOnly, cc: s.cc.join(', ') });
   }, []);
   useEffect(() => { load().catch(e => setMsg({ ok: false, text: e.message })); }, [load]);
@@ -31,17 +34,18 @@ export default function QaReminderPanel() {
     setBusy(true); setMsg(null);
     try {
       const res = await fetch(API, method === 'PUT'
-        ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, cc: form.cc.split(/[\s,;]+/).filter(Boolean) }) }
+        ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, checkerIds: people.filter(p => p.checker).map(p => p.id), exemptIds: people.filter(p => p.exempt).map(p => p.id), cc: form.cc.split(/[\s,;]+/).filter(Boolean) }) }
         : { method });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
       await load();
+      if (method === 'PUT') onSaved();
       setMsg({ ok: true, text: method === 'PUT' ? 'Saved.' : j.result });
     } catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : String(e) }); }
     finally { setBusy(false); }
   }
 
-  const dirty = !!saved && (form.enabled !== saved.enabled || form.sendTime !== saved.sendTime || form.weekdaysOnly !== saved.weekdaysOnly
+  const dirty = !!saved && (JSON.stringify(people) !== savedPeople || form.enabled !== saved.enabled || form.sendTime !== saved.sendTime || form.weekdaysOnly !== saved.weekdaysOnly
     || form.cc.split(/[\s,;]+/).filter(Boolean).join() !== saved.cc.join());
   const time = saved && new Date(`2000-01-01T${saved.sendTime}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const input = 'rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white';
@@ -50,13 +54,26 @@ export default function QaReminderPanel() {
     <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-300">
       <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-2 text-left">
         <span className="text-slate-400">{open ? '▾' : '▸'}</span>
-        <span className="font-semibold text-white">Email reminder</span>
-        {saved && <span className={saved.enabled ? 'text-emerald-300' : 'text-slate-500'}>{saved.enabled ? `On · ${time} ET${saved.weekdaysOnly ? ', Mon–Fri' : ', every day'}` : 'Off'}</span>}
+        <span className="font-semibold text-white">QA settings &amp; email reminder</span>
+        {saved && <span className={saved.enabled ? 'text-emerald-300' : 'text-slate-500'}>{saved.enabled ? `Reminder on · ${time} ET${saved.weekdaysOnly ? ', Mon–Fri' : ', every day'}` : 'Reminder off'}</span>}
         <span className="ml-auto text-[11px] text-slate-500">Superadmins only</span>
       </button>
       {open && (
         <div className="mt-3 space-y-3">
-          <p className="text-slate-400">Emails the marketers when changes from the last 7 days (through yesterday) are still unchecked. Nothing is sent when everything is checked.</p>
+          <div className="flex flex-wrap gap-x-10 gap-y-3">
+            {([['checker', 'Who checks', 'They get the reminder.'], ['exempt', 'No check needed for', 'Their changes stay out of the checking queue and the reminder.']] as const).map(([k, title, hint]) => (
+              <fieldset key={k}>
+                <legend className="font-semibold text-white">{title}</legend>
+                <p className="mb-1 text-[11px] text-slate-500">{hint}</p>
+                {people.map(p => (
+                  <label key={p.id} className="flex items-center gap-2 py-0.5">
+                    <input type="checkbox" checked={p[k]} onChange={e => setPeople(ps => ps.map(x => (x.id === p.id ? { ...x, [k]: e.target.checked } : x)))} /> {p.email}
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+          <p className="border-t border-slate-800 pt-3 text-slate-400">Emails the people who check when changes from the last 7 days (through yesterday) are still unchecked. Nothing is sent when everything is checked.</p>
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.enabled} onChange={e => setForm(f => ({ ...f, enabled: e.target.checked }))} /> Send automatically</label>
             <label className="flex items-center gap-2">at <input type="time" value={form.sendTime} onChange={e => setForm(f => ({ ...f, sendTime: e.target.value }))} className={`${input} [color-scheme:dark]`} /> ET</label>
@@ -68,7 +85,7 @@ export default function QaReminderPanel() {
           {preview && (
             <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
               {preview.pending
-                ? <>Unchecked now: <b className="text-amber-200">{preview.pending}</b>. Goes to {preview.to.join(', ') || <span className="text-red-300">no one: no marketer login can receive it</span>}.</>
+                ? <>Unchecked now: <b className="text-amber-200">{preview.pending}</b>. Goes to {preview.to.join(', ') || <span className="text-red-300">no one: none of the checkers can receive it</span>}.</>
                 : <span className="text-emerald-300">Everything is checked, so nothing would be sent now.</span>}
               {preview.skipped.length > 0 && <div className="mt-1 text-amber-300">Not a real inbox, skipped: {preview.skipped.join(', ')}. Add a contact email for them.</div>}
               {preview.pending > 0 && <button type="button" onClick={() => setShowMail(s => !s)} className="mt-1 block text-blue-300 hover:underline">{showMail ? 'Hide email' : 'Preview email'}</button>}

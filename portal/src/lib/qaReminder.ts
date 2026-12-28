@@ -1,8 +1,8 @@
-// QA reminder: one email a day to the marketers when changes in Marketing logs →
+// QA reminder: one email a day to the checkers when changes in Marketing logs →
 // QA checks are still unchecked, with fixed people on CC. Superadmins set it up
 // on the QA tab. Off until turned on. Server only.
 import { query } from './db';
-import { listQa, viewerKeys, type QaBundle } from './marketingQa';
+import { listQa, listQaPeople, viewerKeys, type QaBundle } from './marketingQa';
 import { deliveryAddress, EMAIL_RE, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
 
 const LOOKBACK_DAYS = 7;
@@ -36,6 +36,11 @@ export async function saveQaReminder(input: Record<string, unknown>, actorEmail:
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) throw new MailError('Pick a time.');
   const cc = Array.from(new Set((Array.isArray(input.cc) ? input.cc : []).map(e => String(e).trim().toLowerCase()).filter(Boolean)));
   if (cc.length > MAX_CC) throw new MailError(`At most ${MAX_CC} CC addresses.`);
+  const known = new Set((await listQaPeople()).map(p => p.id));
+  const ids = (k: string) => Array.from(new Set((Array.isArray(input[k]) ? input[k] as unknown[] : []).map(String)));
+  const checkers = ids('checkerIds'), exempt = ids('exemptIds');
+  if ([...checkers, ...exempt].some(i => !known.has(i))) throw new MailError('That login isn’t available any more. Reload the page.');
+  if (!checkers.length) throw new MailError('Pick at least one person who checks.');
   const { blockedDomains } = await getEmailSettings();
   for (const e of cc) {
     if (!EMAIL_RE.test(e)) throw new MailError(`“${e.slice(0, 80)}” isn’t a valid email address.`);
@@ -43,9 +48,9 @@ export async function saveQaReminder(input: Record<string, unknown>, actorEmail:
     if ('error' in d) throw new MailError(`${e} isn’t a real inbox. Use their work email.`);
   }
   await query(
-    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by) VALUES (1, $1, $2, $3, $4, $5)
-     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, updated_at = now()`,
-    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail]);
+    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by, checker_ids, exempt_ids) VALUES (1, $1, $2, $3, $4, $5, $6::uuid[], $7::uuid[])
+     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, checker_ids = $6::uuid[], exempt_ids = $7::uuid[], updated_at = now()`,
+    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail, checkers, exempt]);
 }
 
 /** Wall clock in New York (EST/EDT handled by Intl). */
@@ -71,7 +76,7 @@ export interface QaReminderPreview { pending: number; to: string[]; cc: string[]
 
 /**
  * What would go out now. Pending = unchecked (or changed since the check) in the
- * 7 days through yesterday; today's changes aren't due yet. To = marketers with
+ * 7 days through yesterday; today's changes aren't due yet. To = checkers with
  * something they may check (nobody can check their own work).
  */
 export async function buildQaReminder(): Promise<QaReminderPreview> {
@@ -81,11 +86,10 @@ export async function buildQaReminder(): Promise<QaReminderPreview> {
   const pending = bundles.filter(b => b.status === 'todo' || b.status === 'recheck')
     .sort((a, b) => a.day.localeCompare(b.day) || a.clientName.localeCompare(b.clientName));
 
-  const users = await query<{ id: string; email: string; contact_email: string | null }>(
-    `SELECT id::text, email, contact_email FROM users WHERE role = 'marketer' AND disabled_at IS NULL ORDER BY email`);
+  const users = (await listQaPeople()).filter(p => p.checker);
   const to: string[] = [], skipped: string[] = [];
   for (const u of users) {
-    const dest = deliveryAddress(u.email, u.contact_email, mail.blockedDomains);
+    const dest = deliveryAddress(u.email, u.contactEmail, mail.blockedDomains);
     if ('error' in dest) { skipped.push(u.email); continue; }
     if (settings.cc.includes(dest.to) || to.includes(dest.to)) continue;
     const own = await viewerKeys(u.id);
@@ -113,7 +117,7 @@ export async function buildQaReminder(): Promise<QaReminderPreview> {
 export async function sendQaReminder(actorEmail: string): Promise<{ sent: boolean; result: string }> {
   const p = await buildQaReminder();
   if (!p.pending) return { sent: false, result: 'Nothing sent: every change is checked.' };
-  if (!p.to.length) throw new MailError(`${p.pending} unchecked, but no marketer login can receive the reminder.`);
+  if (!p.to.length) throw new MailError(`${p.pending} unchecked, but none of the checkers can receive the reminder.`);
   await sendMail({ to: p.to.join(', '), cc: p.cc, kind: 'qa_reminder', subject: p.subject, text: p.text, html: p.html, actorEmail });
   return { sent: true, result: `Sent to ${p.to.join(', ')} (${p.pending} unchecked).` };
 }

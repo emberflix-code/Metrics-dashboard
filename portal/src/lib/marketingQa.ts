@@ -6,12 +6,13 @@
 // covered, so later changes that day send it back to "to check") and/or raises
 // an issue on single changes (meta_activity_qa_issues), which the author marks
 // fixed. Changes by automated rules / API tools have no author to check and
-// are left out. Staff only; nothing here reaches clients.
+// are left out. Some people's work needs no check at all (superadmins pick them,
+// QaReminderPanel): their bundles are 'exempt'. Staff only; nothing here reaches clients.
 import { query } from './db';
 import { listChanges, type LogRow } from './marketingLog';
 import { RULE_ACTOR } from './metaActivityFormat';
 
-export type QaStatus = 'issue' | 'todo' | 'recheck' | 'ok';
+export type QaStatus = 'issue' | 'todo' | 'recheck' | 'ok' | 'exempt';
 
 export interface QaIssue {
   accountId: string; eventKey: string; note: string; raisedEmail: string; raisedAt: string;
@@ -38,13 +39,36 @@ export async function viewerKeys(userId: string): Promise<Set<string>> {
   return new Set([`user:${userId}`, ...rows.map(r => `name:${r.n}`)]);
 }
 
-const STATUS_ORDER: Record<QaStatus, number> = { issue: 0, todo: 1, recheck: 2, ok: 3 };
+const STATUS_ORDER: Record<QaStatus, number> = { issue: 0, todo: 1, recheck: 2, ok: 3, exempt: 4 };
+
+// Until a superadmin saves other choices. Bradley Dean is the only one handling Alloy, so nobody cross-checks that work.
+const DEFAULT_CHECKERS = ['jane.deleon@gym-members-now.com', 'mitchie.ajido@gym-members-now.com', 'kemberly.magsino@gym-members-now.com'];
+const DEFAULT_EXEMPT = ['marketing@gym-members-now.com'];
+
+export interface QaPerson { id: string; email: string; contactEmail: string | null; checker: boolean; exempt: boolean }
+
+/** Active staff who can be a checker or an author: marketers, and anyone linked to a Meta person. */
+export async function listQaPeople(): Promise<QaPerson[]> {
+  const [s] = await query<{ checker_ids: string[] | null; exempt_ids: string[] | null }>(
+    `SELECT checker_ids::text[], exempt_ids::text[] FROM qa_reminder_settings WHERE id = 1`);
+  const users = await query<{ id: string; email: string; contact_email: string | null }>(
+    `SELECT id::text, email, contact_email FROM users u WHERE disabled_at IS NULL
+        AND (role = 'marketer' OR (role IN ('admin', 'coach') AND EXISTS (SELECT 1 FROM marketer_meta_actors a WHERE a.user_id = u.id)))
+      ORDER BY email`);
+  return users.map(u => ({
+    id: u.id, email: u.email, contactEmail: u.contact_email,
+    checker: s?.checker_ids ? s.checker_ids.includes(u.id) : DEFAULT_CHECKERS.includes(u.email.toLowerCase()),
+    exempt: s?.exempt_ids ? s.exempt_ids.includes(u.id) : DEFAULT_EXEMPT.includes(u.email.toLowerCase()),
+  }));
+}
 
 export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { since: string; until: string; clientId?: string }): Promise<{ bundles: QaBundle[]; truncated: boolean }> {
   // QA needs everyone's changes, whatever the viewer's own log scope is.
   const res = await listChanges({ userId: viewer.id, seeAll: true, canPublish: false, superadmin: !!viewer.superadmin }, { since: f.since, until: f.until, clientId: f.clientId });
   const rows = res.rows.filter(r => r.clientId && r.actorKind === 'person' && r.actorName !== RULE_ACTOR && !r.minor);
   const mineKeys = await viewerKeys(viewer.id);
+  const exempt = new Set<string>();
+  for (const p of await listQaPeople()) if (p.exempt) (await viewerKeys(p.id)).forEach(k => exempt.add(k));
 
   const byKey = new Map<string, QaBundle>();
   for (const r of rows) {
@@ -87,7 +111,7 @@ export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { 
       const through = new Date(c.checked_through).getTime();
       b.newSince = b.rows.filter(r => new Date(r.time).getTime() > through).length;
     }
-    b.status = b.openIssues ? 'issue' : !c ? 'todo' : b.newSince ? 'recheck' : 'ok';
+    b.status = b.openIssues ? 'issue' : exempt.has(b.authorKey) ? 'exempt' : !c ? 'todo' : b.newSince ? 'recheck' : 'ok';
   }
   bundles.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.flagged - a.flagged || b.day.localeCompare(a.day) || a.clientName.localeCompare(b.clientName));
   return { bundles, truncated: res.truncated };

@@ -12,6 +12,7 @@ const STATUS: Record<QaStatus, { label: string; cls: string }> = {
   issue: { label: 'Issue open', cls: 'border-red-500/40 bg-red-500/10 text-red-200' },
   todo: { label: 'To check', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-200' },
   recheck: { label: 'New changes since check', cls: 'border-sky-500/40 bg-sky-500/10 text-sky-200' },
+  exempt: { label: 'No check needed', cls: 'border-slate-600 bg-slate-700/30 text-slate-300' },
   ok: { label: 'Checked OK', cls: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' },
 };
 type View = 'mine_to_check' | 'issues' | 'my_work' | 'all';
@@ -70,7 +71,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-400">
         One item = everything one marketer changed on one client that day (Eastern time; all times here are ET). Open it, look over the changes, then
         <span className="text-emerald-300"> mark it checked</span> or <span className="text-red-300">raise an issue</span> on a change.
-        You can&apos;t check your own work. Automated rules and API tools aren&apos;t included.
+        You can&apos;t check your own work. Automated rules and API tools aren&apos;t included, and some people&apos;s work needs no check (it&apos;s under All).
       </div>
       <div className="flex flex-wrap gap-1.5">
         {VIEWS.map(([v, l]) => (
@@ -126,7 +127,7 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
           {b.flagged > 0 && <span className="rounded-full border border-red-500/40 bg-red-500/10 px-1.5 text-[10px] text-red-200">⚠ {b.flagged} tagged</span>}
         </button>
         <span className="ml-auto text-[11px] text-slate-500">
-          {b.checkedEmail ? <>checked by {shortName(b.checkedEmail)} · {fmtWhen(b.checkedAt!)}{b.comment ? ` · “${b.comment}”` : ''}</> : 'not checked yet'}
+          {b.checkedEmail ? <>checked by {shortName(b.checkedEmail)} · {fmtWhen(b.checkedAt!)}{b.comment ? ` · “${b.comment}”` : ''}</> : b.status === 'exempt' ? '' : 'not checked yet'}
         </span>
       </div>
 
@@ -137,7 +138,8 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
               <ChangeLine key={rowKey(r)} r={r} issue={issueFor(r)} mine={b.mine} clientId={b.clientId} busy={busy} post={post} canClients={canClients} onZoom={onZoom} />
             ))}
           </div>
-          {!b.mine && (
+          {b.status === 'exempt' && <p className="mt-3 border-t border-slate-800 pt-3 text-[11px] text-slate-500">This person&apos;s work doesn&apos;t need a check. You can still raise an issue on a change.</p>}
+          {!b.mine && b.status !== 'exempt' && (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
               <input value={comment} onChange={e => setComment(e.target.value)} maxLength={1000} placeholder="Optional comment for the check"
                 className="w-72 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-white placeholder:text-slate-500" />
@@ -153,7 +155,7 @@ function BundleCard({ b, open, onToggle, busy, post, canClients, onZoom }: {
               {b.openIssues > 0 && <span className="text-[11px] text-red-300">{b.openIssues} open issue{b.openIssues === 1 ? '' : 's'} — the item stays “Issue open” until they’re fixed.</span>}
             </div>
           )}
-          {b.mine && <p className="mt-3 border-t border-slate-800 pt-3 text-[11px] text-slate-500">This is your work — another marketer needs to check it.</p>}
+          {b.mine && b.status !== 'exempt' && <p className="mt-3 border-t border-slate-800 pt-3 text-[11px] text-slate-500">This is your work — another marketer needs to check it.</p>}
         </div>
       )}
     </div>
