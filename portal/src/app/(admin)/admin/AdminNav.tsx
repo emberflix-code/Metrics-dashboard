@@ -40,6 +40,7 @@ const MAIN: NavItem[] = [
 ];
 const OTHER: NavItem[] = [
   { href: '/coach', label: 'Coach board', icon: 'coach', match: () => false, perm: 'coach.view' },
+  { href: '/coach/fulfillment-sheet', label: 'Fulfillment sheet', icon: 'coach', match: () => false, perm: 'coach.view' },
   { href: '/marketer', label: 'Marketer', icon: 'marketer', match: () => false, perm: 'marketer.view' },
 ];
 
@@ -51,9 +52,9 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-export default function AdminNav({ email, versionLabel, metaMissing, perms }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[] }) {
+export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean }) {
   const main = MAIN.filter(i => hasAny(perms, i.perm));
-  const other = OTHER.filter(i => hasAny(perms, i.perm));
+  const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet'));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';
   const tab = useSearchParams().get('tab');

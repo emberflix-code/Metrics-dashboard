@@ -1,6 +1,9 @@
-import { requireStaffPage, can } from '@/lib/staffAuth';
+import { requireStaffPage, can, isSuperadmin } from '@/lib/staffAuth';
+import { featureEnabled } from '@/lib/staffFeatures';
 import BmConnectionsManager from './BmConnectionsManager';
 import PageTokenManager from './PageTokenManager';
+import MondayTokenManager from './MondayTokenManager';
+import FulfillmentSheetAccess from './FulfillmentSheetAccess';
 import MarketersManager from './MarketersManager';
 import CoachesManager from './CoachesManager';
 import StaffLoginsManager from './StaffLoginsManager';
@@ -10,7 +13,10 @@ export default async function SettingsPage() {
   const staff = await requireStaffPage(['settings.tokens', 'users.manage']);
   const tokens = can(staff, 'settings.tokens');
   const users = can(staff, 'users.manage');
-  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(users ? [['email', 'Email'], ['staff', 'Staff logins'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
+  const superMe = isSuperadmin(staff.email);
+  const sheetOn = await featureEnabled('fulfillment_sheet');
+  const monday = tokens && (superMe || sheetOn);
+  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(monday ? [['monday', 'monday.com']] : []), ...(users ? [['email', 'Email'], ['staff', 'Staff logins'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
 
   return (
     <div className="p-6">
@@ -42,6 +48,17 @@ export default async function SettingsPage() {
           </p>
           <PageTokenManager />
         </div>
+
+        {monday && (
+          <div id="monday" className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
+            <h2 className="text-lg font-bold text-white mb-1">monday.com</h2>
+            <p className="text-sm text-slate-400 mb-5">
+              The agency&apos;s monday.com API token. The <a href="/coach/fulfillment-sheet" className="text-blue-300 hover:text-blue-200">Fulfillment sheet</a> page reads the active client list, cost per lead and launches from the “Marketing &amp; Coaching Material” board with it.
+            </p>
+            {superMe && <FulfillmentSheetAccess initial={sheetOn} />}
+            <MondayTokenManager />
+          </div>
+        )}
         </>}
 
         {users && <>

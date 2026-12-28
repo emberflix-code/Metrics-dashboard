@@ -15,7 +15,8 @@ import { query } from './db';
 import { leadRule, classifyLead, scoreCalendars, type LeadInfo, scopeStatus, SCOPE_LABEL, type DetectionResult, type CalendarRow, type EventRow, type ScopeStatus } from './bookingCalendarScore';
 export * from './bookingCalendarScore';
 
-async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag: string): Promise<Map<string, LeadInfo>> {
+/** For each contact: is it our ad lead (Leads Tag; with no tag set, a tracked campaign)? */
+export async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag: string): Promise<Map<string, LeadInfo>> {
   const out = new Map<string, LeadInfo>();
   if (!contactIds.length) return out;
   const rule = leadRule(leadsTag);

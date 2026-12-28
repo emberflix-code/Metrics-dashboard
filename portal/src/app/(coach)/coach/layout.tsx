@@ -1,5 +1,6 @@
 import { requireCoachSession } from '@/lib/coachAuth';
 import { getStaff } from '@/lib/staffAuth';
+import { canSeeFeature } from '@/lib/staffFeatures';
 import { ADMIN_PAGES, hasAny } from '@/lib/permissions';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
@@ -14,6 +15,7 @@ export default async function CoachLayout({ children }: { children: React.ReactN
   const staff = (await getStaff())?.staff;
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
   const showMarketer = !!staff && staff.role === 'marketer' && hasAny(staff.perms, 'marketer.view');
+  const showSheet = await canSeeFeature('fulfillment_sheet', session.user.email);
 
   return (
     <div className="min-h-screen bg-slate-950">
@@ -30,7 +32,17 @@ export default async function CoachLayout({ children }: { children: React.ReactN
               <p className="text-[11px] text-slate-500 leading-tight">{session.user.email}</p>
             </div>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {showSheet && (
+              <>
+                <a href="/coach" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
+                  Board
+                </a>
+                <a href="/coach/fulfillment-sheet" className="text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 border border-blue-500 px-4 py-2 rounded-lg transition-colors">
+                  Fulfillment sheet
+                </a>
+              </>
+            )}
             <a href="/coach/scorecard" className="text-sm font-medium text-emerald-200 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 hover:border-emerald-400/60 px-3 py-2 rounded-lg transition-colors">
               Weekly scorecard
             </a>

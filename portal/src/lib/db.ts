@@ -1233,6 +1233,23 @@ pool.query(`CREATE TABLE IF NOT EXISTS reactivation_clubs (
   ADD COLUMN IF NOT EXISTS gym_email TEXT NOT NULL DEFAULT '',
   ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`)).catch(() => {});
 
+// Migration 061: agency monday.com API token (Admin → Settings), read-only use by the Fulfillment sheet page,
+// and the pages kept to superadmins until turned on for the team (lib/staffFeatures.ts).
+pool.query(`CREATE TABLE IF NOT EXISTS agency_monday_token (
+  id           INTEGER PRIMARY KEY CHECK (id = 1),
+  token_enc    TEXT,
+  account_name TEXT NOT NULL DEFAULT '',
+  user_name    TEXT NOT NULL DEFAULT '',
+  updated_by   TEXT NOT NULL DEFAULT '',
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(() => {});
+pool.query(`CREATE TABLE IF NOT EXISTS staff_features (
+  key        TEXT PRIMARY KEY,
+  enabled    BOOLEAN NOT NULL DEFAULT false,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(() => {});
+
 // Phase 3 — alert dismissals (marketer UI).
 pool.query(`CREATE TABLE IF NOT EXISTS marketer_alert_dismissals (
   alert_key     TEXT PRIMARY KEY,
