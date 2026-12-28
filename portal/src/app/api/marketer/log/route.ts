@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, can } from '@/lib/staffAuth';
+import { requireStaffApi, can, isSuperadmin } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { listChanges, logRange } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   const client = sp.get('client') || '';
   const categories = (sp.get('categories') || '').split(',').filter((c): c is ChangeCategory => c in CATEGORY_LABEL);
   const result = await listChanges(
-    { userId: staff.id, seeAll: can(staff, 'users.manage') || can(staff, 'marketing_log.publish'), canPublish: can(staff, 'marketing_log.publish') },
+    { userId: staff.id, seeAll: can(staff, 'users.manage') || can(staff, 'marketing_log.publish'), canPublish: can(staff, 'marketing_log.publish'), superadmin: isSuperadmin(staff.email) },
     {
       since: range.since, until: range.until,
       clientId: UUID.test(client) ? client : undefined,

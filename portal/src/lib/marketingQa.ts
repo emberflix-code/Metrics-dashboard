@@ -40,9 +40,9 @@ async function viewerKeys(userId: string): Promise<Set<string>> {
 
 const STATUS_ORDER: Record<QaStatus, number> = { issue: 0, todo: 1, recheck: 2, ok: 3 };
 
-export async function listQa(viewer: { id: string }, f: { since: string; until: string; clientId?: string }): Promise<{ bundles: QaBundle[]; truncated: boolean }> {
+export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { since: string; until: string; clientId?: string }): Promise<{ bundles: QaBundle[]; truncated: boolean }> {
   // QA needs everyone's changes, whatever the viewer's own log scope is.
-  const res = await listChanges({ userId: viewer.id, seeAll: true, canPublish: false }, { since: f.since, until: f.until, clientId: f.clientId });
+  const res = await listChanges({ userId: viewer.id, seeAll: true, canPublish: false, superadmin: !!viewer.superadmin }, { since: f.since, until: f.until, clientId: f.clientId });
   const rows = res.rows.filter(r => r.clientId && r.actorKind === 'person' && r.actorName !== RULE_ACTOR && !r.minor);
   const mineKeys = await viewerKeys(viewer.id);
 

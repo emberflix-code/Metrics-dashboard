@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, can } from '@/lib/staffAuth';
+import { requireStaffApi, can, isSuperadmin } from '@/lib/staffAuth';
 import { logRange } from '@/lib/marketingLog';
 import { listQa, markChecked, raiseIssue, resolveIssue } from '@/lib/marketingQa';
 
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const range = logRange(sp.get('preset'), sp.get('since'), sp.get('until'));
   const client = sp.get('client') || '';
-  const r = await listQa(staff, { since: range.since, until: range.until, clientId: UUID.test(client) ? client : undefined });
+  const r = await listQa({ id: staff.id, superadmin: isSuperadmin(staff.email) }, { since: range.since, until: range.until, clientId: UUID.test(client) ? client : undefined });
   return NextResponse.json({ ...r, range }, NO_STORE);
 }
 

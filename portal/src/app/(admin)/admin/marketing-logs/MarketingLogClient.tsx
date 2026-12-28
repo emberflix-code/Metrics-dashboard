@@ -27,7 +27,7 @@ const CATS = Object.keys(CATEGORY_LABEL) as ChangeCategory[];
 const fmtTime = fmtEt;
 const csvCell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-export default function MarketingLogClient({ clients, initial, canClients }: { clients: ClientOpt[]; initial: Initial; canClients: boolean }) {
+export default function MarketingLogClient({ clients, initial, canClients, canHide }: { clients: ClientOpt[]; initial: Initial; canClients: boolean; canHide: boolean }) {
   const [tab, setTab] = useState<'changes' | 'qa'>(initial.tab);
   const [preset, setPreset] = useState(initial.preset);
   const [since, setSince] = useState(initial.since);
@@ -271,7 +271,7 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
               <span className="text-slate-100 break-words"><ChangeText text={r.text} /></span>
             </div>
             <Context r={r} canClients={!!data?.canClients} hideObject={false} />
-            <Flags flags={r.flags} row={r} onChange={fl => setData(d => d && { ...d, rows: d.rows.map(x => (x.accountId === r.accountId && x.eventKey === r.eventKey ? { ...x, flags: fl } : x)) })} />
+            <Flags flags={r.flags} row={canHide ? r : undefined} onChange={canHide ? fl => setData(d => d && { ...d, rows: d.rows.map(x => (x.accountId === r.accountId && x.eventKey === r.eventKey ? { ...x, flags: fl } : x)) }) : undefined} />
             {isLibrary(r) && <div className="mt-1.5"><LibraryThumb accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} /></div>}
             {r.eventType === 'update_ad_creative' && (
               <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">

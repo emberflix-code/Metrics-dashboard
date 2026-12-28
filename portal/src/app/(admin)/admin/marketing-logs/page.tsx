@@ -1,4 +1,4 @@
-import { requireStaffPage, can } from '@/lib/staffAuth';
+import { requireStaffPage, can, isSuperadmin } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import MarketingLogClient from './MarketingLogClient';
 
@@ -24,6 +24,7 @@ export default async function MarketingLogPage({ searchParams }: { searchParams:
       </p>
       <MarketingLogClient
         canClients={can(staff, 'clients.view')}
+        canHide={isSuperadmin(staff.email)}
         clients={clients.map(c => ({ id: c.id, name: c.name, rollup: c.is_rollup, shows: c.show_marketing_changes }))}
         initial={{
           preset: first(searchParams.preset) || '7', since: first(searchParams.since), until: first(searchParams.until),

@@ -46,7 +46,7 @@ export function logRange(preset: string | null, since: string | null, until: str
 }
 
 
-export interface LogViewer { userId: string; seeAll: boolean; canPublish: boolean }
+export interface LogViewer { userId: string; seeAll: boolean; canPublish: boolean; /** Superadmins still see tags they hid (collapsed, with Unhide); nobody else does. */ superadmin?: boolean }
 
 export interface LogFilters {
   since: string; until: string; // YYYY-MM-DD, inclusive, agency (ET) days
@@ -258,7 +258,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
       note: r.note, noteBy: r.note_by,
       decision: d?.decision === 'approved' || d?.decision === 'internal' ? d.decision : null,
       clientText: d?.client_text ?? null, decidedBy: viewer.canPublish ? d?.decided_email ?? null : null,
-      flags: flagMap.get(r.event_key) ?? [],
+      flags: (flagMap.get(r.event_key) ?? []).filter(fl => viewer.superadmin || !fl.hidden),
     };
     if (f.toReview && !(row.clientId && row.clientShows && !row.decision && !row.minor)) continue;
     if (q && ![row.text, row.objectName, row.campaignName, row.actorName, row.clientName, row.note, row.marketerEmail].some(s => (s || '').toLowerCase().includes(q))) continue;
@@ -307,7 +307,7 @@ async function loadFlags(rows: DbRow[], ctx: AttributionCtx): Promise<Map<string
         ORDER BY e.event_time LIMIT 2000`,
       [flagged.map(r => r.account_id), flagged.map(r => r.object_id), flagged.map(r => r.event_type), newest]) : [];
     const out = later.length ? flagChanges(rows, ctxFlags, later) : first;
-    // Tags staff hid ("not a mistake" / dealt with) stay on the row, collapsed.
+    // Tags a superadmin hid ("not a mistake" / dealt with): collapsed for superadmins, gone for everyone else (listChanges).
     const keys = Array.from(out.keys());
     const hid = keys.length ? await query<{ event_key: string; code: string; hidden_email: string; hidden_at: Date }>(
       `SELECT event_key, code, hidden_email, hidden_at FROM meta_activity_flag_hidden WHERE event_key = ANY($1)`, [keys]).catch(() => []) : [];
