@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import type { QaBundle, QaIssue, QaStatus } from '@/lib/marketingQa';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL } from '@/lib/metaActivityFormat';
-import { Avatar, CAT_CLS, ChangeText, Context, CreativeDiffPanel, Flags, LibraryThumb, Lightbox, fmtClock, isLibrary, rowKey, shortName } from './logUi';
+import { Avatar, CAT_CLS, fmtEt, ChangeText, Context, CreativeDiffPanel, Flags, LibraryThumb, Lightbox, fmtClock, isLibrary, rowKey, shortName } from './logUi';
 
 const STATUS: Record<QaStatus, { label: string; cls: string }> = {
   issue: { label: 'Issue open', cls: 'border-red-500/40 bg-red-500/10 text-red-200' },
@@ -18,7 +18,7 @@ type View = 'mine_to_check' | 'issues' | 'my_work' | 'all';
 const VIEWS: [View, string][] = [['mine_to_check', 'Needs checking (not mine)'], ['issues', 'Open issues'], ['my_work', 'My work'], ['all', 'All']];
 
 const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-const fmtWhen = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtWhen = (iso: string) => `${fmtEt(iso)} ET`;
 
 export default function QaPanel({ qs, canClients }: { qs: string; canClients: boolean }) {
   const [bundles, setBundles] = useState<QaBundle[] | null>(null);
@@ -68,7 +68,7 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 text-xs text-slate-400">
-        One item = everything one marketer changed on one client that day (ET). Open it, look over the changes, then
+        One item = everything one marketer changed on one client that day (Eastern time; all times here are ET). Open it, look over the changes, then
         <span className="text-emerald-300"> mark it checked</span> or <span className="text-red-300">raise an issue</span> on a change.
         You can&apos;t check your own work. Automated rules and API tools aren&apos;t included.
       </div>

@@ -144,25 +144,28 @@ export function CreativeDiffPanel({ accountId, eventKey, onZoom }: { accountId: 
   );
 }
 
-export const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+/** The marketing log runs on agency time: every time and day on the page is Eastern (New York). */
+export const ET = 'America/New_York';
+export const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: ET });
+export const fmtEt = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: ET });
+const etKey = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: ET });
 export const shortName = (s: string) => (s.includes('@') ? s.split('@')[0] : s);
 
 export function dayLabel(d: Date): string {
-  const today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  const base = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  return same(d, today) ? `Today · ${base}` : same(d, y) ? `Yesterday · ${base}` : base;
+  const today = etKey(new Date()), yesterday = etKey(new Date(Date.now() - 86_400_000)), k = etKey(d);
+  const base = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: ET });
+  return k === today ? `Today · ${base}` : k === yesterday ? `Yesterday · ${base}` : base;
 }
 
 export type Item = { kind: 'row'; r: LogRow } | { kind: 'bulk'; key: string; rows: LogRow[] };
 export interface Day { day: string; label: string; count: number; items: Item[] }
-/** Changes per day (viewer's time); runs of 3+ of the same change by one person on one campaign within 15 min fold into one line. */
+/** Changes per ET day; runs of 3+ of the same change by one person on one campaign within 15 min fold into one line. */
 export function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
   const out: Day[] = [];
   const sig = (r: LogRow) => `${r.actorId}|${r.eventType}|${r.clientId ?? r.accountId}|${r.campaignId ?? ''}`;
   for (const r of rows) {
     const t = new Date(r.time);
-    const dayKey = t.toLocaleDateString('en-CA');
+    const dayKey = etKey(t);
     let day = out[out.length - 1];
     if (!day || day.day !== dayKey) { day = { day: dayKey, label: dayLabel(t), count: 0, items: [] }; out.push(day); }
     day.count++;

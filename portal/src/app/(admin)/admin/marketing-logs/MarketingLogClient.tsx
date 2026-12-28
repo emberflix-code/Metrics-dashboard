@@ -5,7 +5,7 @@ import QaPanel from './QaPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 import {
-  CAT_CLS, rowKey, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
+  CAT_CLS, fmtEt, rowKey, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
 } from './logUi';
 
 interface ClientOpt { id: string; name: string; rollup: boolean; shows: boolean }
@@ -23,8 +23,7 @@ const PRESETS: [string, string][] = [
   ['90', 'Last 90 days'], ['this_month', 'This month'], ['last_month', 'Last month'], ['custom', 'Custom…'],
 ];
 const CATS = Object.keys(CATEGORY_LABEL) as ChangeCategory[];
-const fmtTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const tzName = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return 'local time'; } })();
+const fmtTime = fmtEt;
 const csvCell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export default function MarketingLogClient({ clients, initial, canClients }: { clients: ClientOpt[]; initial: Initial; canClients: boolean }) {
@@ -386,7 +385,7 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
           <thead className="sticky top-0 z-10 bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
             <tr>
               {data?.canPublish && <th className="w-8 px-2 py-2"></th>}
-              <th className="w-20 px-3 py-2 text-left whitespace-nowrap">Time</th>
+              <th className="w-20 px-3 py-2 text-left whitespace-nowrap">Time (ET)</th>
               <th className="px-3 py-2 text-left">Change</th>
               <th className="w-48 px-3 py-2 text-left">Who</th>
               <th className="w-48 px-3 py-2 text-left">Note</th>
@@ -449,7 +448,7 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
       </div>
       {data && (
         <p className="text-[11px] text-slate-500">
-          {rows.length} change{rows.length === 1 ? '' : 's'} · times in {tzName}{data.truncated ? ' (first 5,000 in range — narrow the range or filters)' : ''} · {data.range.since} to {data.range.until} (ET days)
+          {rows.length} change{rows.length === 1 ? '' : 's'} · all times Eastern (ET){data.truncated ? ' (first 5,000 in range — narrow the range or filters)' : ''} · {data.range.since} to {data.range.until} (ET days)
           {data.lastRunAt ? ` · last read from Meta ${fmtTime(data.lastRunAt)}` : ' · not read from Meta yet'}
           {!minor && ' · minor changes (automatic status flips, setup defaults) hidden'}
         </p>
