@@ -50,6 +50,16 @@ export async function getStaff(): Promise<{ session: Session; staff: Staff } | n
   return { session, staff };
 }
 
+/**
+ * Superadmins (Railway env SUPERADMIN_EMAILS, comma-separated) can also "view
+ * as" admin logins. Kept out of the database on purpose: "Manage users" can
+ * grant any permission, so a permission here could be self-granted.
+ */
+export function isSuperadmin(email: string | null | undefined): boolean {
+  if (!email) return false;
+  return (process.env.SUPERADMIN_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean).includes(email.trim().toLowerCase());
+}
+
 export function can(staff: Staff | null | undefined, need: Permission | Permission[]): boolean {
   return !!staff && hasAny(staff.perms, need);
 }
@@ -66,6 +76,11 @@ export async function requireStaffPage(need: Permission | Permission[]): Promise
 export async function requireStaffApi(need: Permission | Permission[]): Promise<Staff | NextResponse> {
   const ctx = await getStaff();
   if (!ctx) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Viewing as someone ("View as"): no user management, so access and
+  // credentials can't be changed while acting as another login.
+  if (ctx.session.user.impersonatedBy && (Array.isArray(need) ? need : [need]).includes('users.manage')) {
+    return NextResponse.json({ error: 'Not while viewing as someone. Go back to your own login first.' }, { status: 403 });
+  }
   if (!can(ctx.staff, need)) {
     console.warn('[SECURITY] permission denied', JSON.stringify({ user: ctx.staff.email, need }));
     const message = 'You don’t have permission to do that.';

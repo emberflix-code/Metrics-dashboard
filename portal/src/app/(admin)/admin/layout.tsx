@@ -2,6 +2,9 @@ import { query } from '@/lib/db';
 import { requireStaffPage } from '@/lib/staffAuth';
 import { ADMIN_PAGES, type Permission } from '@/lib/permissions';
 import AdminNav from './AdminNav';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import ImpersonationBanner from '@/components/ImpersonationBanner';
 
 // marketer.view: Marketing logs lives in this shell too (a marketer-only login still lands on /marketer, see homeFor).
 const ADMIN_AREA_PERMS = Array.from(new Set([...ADMIN_PAGES.flatMap(p => (Array.isArray(p.perm) ? p.perm : [p.perm])), 'marketer.view']).values()) as Permission[];
@@ -12,6 +15,7 @@ const ADMIN_AREA_PERMS = Array.from(new Set([...ADMIN_PAGES.flatMap(p => (Array.
 // (lib/staffAuth.ts re-reads it from the database on every request).
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const staff = await requireStaffPage(ADMIN_AREA_PERMS);
+  const by = (await getServerSession(authOptions))?.user.impersonatedBy;
 
   const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
   const version = process.env.NEXT_PUBLIC_VERSION;
@@ -19,9 +23,17 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const versionLabel = !version || version === sha ? `v.${sha}` : `${version} (${sha})`;
 
   return (
+    <>
+    {by && (
+      <div className="sticky top-0 z-50">
+        <ImpersonationBanner adminEmail={by.email} clientName={`${staff.email} (staff)`} returnTo={by.returnTo}
+          backLabel={by.returnTo === '/admin/settings' ? 'Back to settings' : 'Back to Users & Access'} />
+      </div>
+    )}
     <div className="min-h-screen bg-slate-950 lg:flex">
       <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} />
       <div className="flex-1 min-w-0">{children}</div>
     </div>
+    </>
   );
 }

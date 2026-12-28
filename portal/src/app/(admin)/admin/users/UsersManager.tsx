@@ -68,7 +68,7 @@ function PermissionGrid({ value, onChange, disabled, role }: { value: Permission
   );
 }
 
-function UserEditor({ user, meId, onSaved, onEmailed }: { user: StaffListRow; meId: string; onEmailed: () => void; onSaved: (u: Partial<StaffListRow>, msg: string) => void }) {
+function UserEditor({ user, meId, canViewAs, onSaved, onEmailed }: { user: StaffListRow; meId: string; canViewAs: boolean; onEmailed: () => void; onSaved: (u: Partial<StaffListRow>, msg: string) => void }) {
   const [perms, setPerms] = useState<Permission[]>(user.perms);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -115,7 +115,7 @@ function UserEditor({ user, meId, onSaved, onEmailed }: { user: StaffListRow; me
             className="h-9 w-44 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-lg px-2.5 text-sm text-white placeholder-slate-500 outline-none" />
           <button type="submit" disabled={busy || pw.length < 12} className="h-9 px-3 text-sm rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40">Set password</button>
         </form>
-        {user.id !== meId && !user.disabled && user.role !== 'admin' && (
+        {canViewAs && (
           <ViewAsUserButton userId={user.id} email={user.email} from="/admin/users"
             className="h-9 px-3 text-sm rounded-lg border border-amber-600/40 text-amber-300 hover:bg-amber-500/10 disabled:opacity-50" />
         )}
@@ -198,7 +198,7 @@ function describe(a: AuditRow): string {
   }
 }
 
-export default function UsersManager({ initialUsers, initialAudit, meId }: { initialUsers: StaffListRow[]; initialAudit: AuditRow[]; meId: string }) {
+export default function UsersManager({ initialUsers, initialAudit, meId, viewAsIds = [] }: { initialUsers: StaffListRow[]; initialAudit: AuditRow[]; meId: string; viewAsIds?: string[] }) {
   const [users, setUsers] = useState(initialUsers);
   const [audit, setAudit] = useState(initialAudit);
   const [open, setOpen] = useState<string | null>(null);
@@ -263,7 +263,7 @@ export default function UsersManager({ initialUsers, initialAudit, meId }: { ini
                 <span className="text-slate-600">{isOpen ? '▾' : '›'}</span>
               </button>
               {isOpen && (
-                <UserEditor key={`${u.id}:${u.perms.join(',')}:${u.disabled}`} user={u} meId={meId} onEmailed={reload}
+                <UserEditor key={`${u.id}:${u.perms.join(',')}:${u.disabled}`} user={u} meId={meId} canViewAs={viewAsIds.includes(u.id) && !u.disabled} onEmailed={reload}
                   onSaved={(patch, msg) => { setUsers(us => us.map(x => x.id === u.id ? { ...x, ...patch } : x)); flash(msg); reload(); }} />
               )}
             </div>
