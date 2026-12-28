@@ -376,6 +376,35 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   );
 }
 
+const MIXED = '__mixed__';
+
+interface ActorGroup {
+  key: string; name: string; ids: string[]; apps: string[]; events: number; lastSeen: string | null;
+  userId: string | null; mixedUser: boolean; kind: string | null; // kind null = IDs disagree
+}
+
+function groupActors(actors: ActorRow[]): ActorGroup[] {
+  const byName = new Map<string, ActorRow[]>();
+  for (const a of actors) {
+    const k = a.actorName.trim().toLowerCase() || `id:${a.actorId}`;
+    byName.set(k, [...(byName.get(k) ?? []), a]);
+  }
+  const groups: ActorGroup[] = [];
+  for (const [key, rows] of Array.from(byName.entries())) {
+    const users = new Set(rows.map(r => r.userId ?? ''));
+    const kinds = new Set(rows.map(r => r.kind));
+    const lastSeen = rows.map(r => r.lastSeen).filter((x): x is string => !!x).sort().pop() ?? null;
+    groups.push({
+      key, name: rows[0].actorName, ids: rows.map(r => r.actorId),
+      apps: Array.from(new Set(rows.flatMap(r => r.apps))),
+      events: rows.reduce((s, r) => s + r.events, 0), lastSeen,
+      userId: users.size === 1 ? (rows[0].userId ?? null) : null, mixedUser: users.size > 1,
+      kind: kinds.size === 1 ? rows[0].kind : null,
+    });
+  }
+  return groups.sort((a, b) => (b.lastSeen ?? '').localeCompare(a.lastSeen ?? ''));
+}
+
 function MetaPeople({ onChanged }: { onChanged: () => void }) {
   const [actors, setActors] = useState<ActorRow[] | null>(null);
   const [staff, setStaff] = useState<{ id: string; email: string; role: string }[]>([]);
@@ -392,51 +421,67 @@ function MetaPeople({ onChanged }: { onChanged: () => void }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  async function save(a: ActorRow, userId: string | null, kind: string) {
-    setSavingId(a.actorId); setError(null);
+  // Meta gives one person a separate ID per business, so IDs with the same name
+  // are shown as one row and a link/kind choice is saved to every ID in it.
+  async function save(g: ActorGroup, userId: string | null, kind: string) {
+    setSavingId(g.key); setError(null);
     try {
-      const res = await fetch('/api/marketer/log/actors', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actorId: a.actorId, userId, kind }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      for (const id of g.ids) {
+        const res = await fetch('/api/marketer/log/actors', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actorId: id, userId, kind }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally {
       await load();
       onChanged();
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setSavingId(null); }
+      setSavingId(null);
+    }
   }
 
-  if (error) return <p className="mt-2 text-sm text-red-300">{error}</p>;
-  if (!actors) return <p className="mt-2 text-xs text-slate-500">Loading…</p>;
+  if (!actors) return error ? <p className="mt-2 text-sm text-red-300">{error}</p> : <p className="mt-2 text-xs text-slate-500">Loading…</p>;
   if (!actors.length) return <p className="mt-2 text-xs text-slate-500">No one seen yet — the activity logs haven&apos;t been read.</p>;
+  const groups = groupActors(actors);
   return (
     <div className="mt-3 overflow-x-auto">
+      {error && <p className="mb-2 text-sm text-red-300">{error}</p>}
       <p className="mb-2 text-xs text-slate-500">
-        One person can appear more than once (Meta gives each person a separate ID per business). Mark tools and scripts as
-        &ldquo;API / automation&rdquo;, and anything that shouldn&apos;t be in the log as &ldquo;Ignore&rdquo;.
+        Meta gives each person a separate ID per business, so IDs with the same name are shown together, and a login or kind
+        you pick is saved to all of them. Mark tools and scripts as &ldquo;API / automation&rdquo;, and anything that
+        shouldn&apos;t be in the log as &ldquo;Ignore&rdquo;.
       </p>
       <table className="w-full text-xs">
         <thead className="text-[10px] uppercase tracking-wider text-slate-500">
           <tr><th className="px-2 py-1 text-left">Meta person</th><th className="px-2 py-1 text-left">Tools</th><th className="px-2 py-1 text-right">Changes</th><th className="px-2 py-1 text-left">Last seen</th><th className="px-2 py-1 text-left">Portal login</th><th className="px-2 py-1 text-left">Kind</th></tr>
         </thead>
         <tbody>
-          {actors.map(a => (
-            <tr key={a.actorId} className="border-t border-slate-800/70">
-              <td className="px-2 py-1.5 text-slate-200">{a.actorName}<span className="block text-[10px] text-slate-600">{a.actorId}</span></td>
-              <td className="px-2 py-1.5 text-slate-400">{a.apps.join(', ') || '—'}</td>
-              <td className="px-2 py-1.5 text-right text-slate-300">{a.events}</td>
-              <td className="px-2 py-1.5 text-slate-400">{a.lastSeen ? fmtTime(a.lastSeen) : '—'}</td>
+          {groups.map(g => (
+            <tr key={g.key} className="border-t border-slate-800/70">
+              <td className="px-2 py-1.5 text-slate-200">
+                {g.name}
+                {g.ids.length > 1 && <span className="ml-1.5 rounded bg-slate-800 px-1 py-px text-[10px] text-slate-400">{g.ids.length} IDs</span>}
+                <span className="block text-[10px] text-slate-600">{g.ids.join(' · ')}</span>
+              </td>
+              <td className="px-2 py-1.5 text-slate-400">{g.apps.join(', ') || '—'}</td>
+              <td className="px-2 py-1.5 text-right text-slate-300">{g.events}</td>
+              <td className="px-2 py-1.5 text-slate-400">{g.lastSeen ? fmtTime(g.lastSeen) : '—'}</td>
               <td className="px-2 py-1.5">
-                <select value={a.userId ?? ''} disabled={savingId === a.actorId} onChange={e => save(a, e.target.value || null, a.kind)}
+                <select value={g.userId ?? (g.mixedUser ? MIXED : '')} disabled={savingId === g.key}
+                  onChange={e => { if (e.target.value !== MIXED) save(g, e.target.value || null, g.kind ?? 'person'); }}
                   className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white">
+                  {g.mixedUser && <option value={MIXED} disabled>— mixed, pick one for all —</option>}
                   <option value="">— not linked —</option>
                   {staff.map(s => <option key={s.id} value={s.id}>{s.email} ({s.role})</option>)}
                 </select>
               </td>
               <td className="px-2 py-1.5">
-                <select value={a.kind} disabled={savingId === a.actorId} onChange={e => save(a, a.userId, e.target.value)}
+                <select value={g.kind ?? MIXED} disabled={savingId === g.key}
+                  onChange={e => { if (e.target.value !== MIXED) save(g, g.userId, e.target.value); }}
                   className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white">
+                  {g.kind === null && <option value={MIXED} disabled>— mixed —</option>}
                   <option value="person">Person</option>
                   <option value="automation">API / automation</option>
                   <option value="ignore">Ignore</option>
