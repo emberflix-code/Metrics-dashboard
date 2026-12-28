@@ -59,6 +59,9 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const [showPeople, setShowPeople] = useState(false);
   const [diffOpen, setDiffOpen] = useState<Set<string>>(new Set());
   const toggleDiff = (k: string) => setDiffOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const [bulkOpen, setBulkOpen] = useState<Set<string>>(new Set());
+  const toggleBulk = (k: string) => setBulkOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const [groupBulk, setGroupBulk] = useState(true);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -82,7 +85,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
       setData(j); setSelected(new Set());
       // Keep the URL shareable without a navigation.
       const keep = new URLSearchParams(qs); keep.delete('q'); keep.delete('categories'); keep.delete('minor');
-      window.history.replaceState(null, '', `/marketer/log?${keep.toString()}`);
+      window.history.replaceState(null, '', `/admin/marketing-logs?${keep.toString()}`);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setLoading(false); }
   }, [qs]);
@@ -144,12 +147,107 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
     URL.revokeObjectURL(a.href);
   }
 
-  const rows = data?.rows ?? [];
+  const rows = useMemo(() => data?.rows ?? [], [data]);
   const reviewable = (r: LogRow) => !!data?.canPublish && !!r.clientId && r.clientShows && !r.decision;
   const selectedRows = rows.filter(r => selected.has(rowKey(r)));
   const toggleCat = (c: ChangeCategory) => setCats(s => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
   const toggleSel = (r: LogRow) => setSelected(s => { const n = new Set(s); const k = rowKey(r); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const clientOpt = clients.find(c => c.id === client);
+  const days = useMemo(() => groupByDay(rows, groupBulk), [rows, groupBulk]);
+  const catCounts = useMemo(() => { const m: Partial<Record<ChangeCategory, number>> = {}; for (const r of rows) m[r.category] = (m[r.category] ?? 0) + 1; return m; }, [rows]);
+  const filtersOn = !!client || !!marketer || cats.size > 0 || !!search.trim() || minor || review;
+  const resetFilters = () => { setClient(''); setMarketer(''); setCats(new Set()); setSearch(''); setMinor(false); setReview(false); };
+
+  const COLS = data?.canPublish ? 6 : 4;
+
+  function renderRow(r: LogRow, nested = false) {
+    const k = rowKey(r);
+    return (
+      <Fragment key={k}>
+        <tr className={`border-t border-slate-800/70 align-top hover:bg-slate-900/40 ${r.minor ? 'opacity-60' : ''} ${nested ? 'bg-slate-950/40' : ''}`}>
+          {data?.canPublish && (
+            <td className="px-2 py-2.5 text-center">
+              {reviewable(r) && <input type="checkbox" checked={selected.has(k)} onChange={() => toggleSel(r)} aria-label="Select change" />}
+            </td>
+          )}
+          <td className={`px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap ${nested ? 'pl-6' : ''}`}>{fmtClock(r.time)}</td>
+          <td className="px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[r.category]}`}>{CATEGORY_LABEL[r.category]}</span>
+              <span className="text-slate-100 break-words"><ChangeText text={r.text} /></span>
+            </div>
+            <Context r={r} canClients={!!data?.canClients} hideObject={false} />
+            {r.eventType === 'update_ad_creative' && (
+              <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">
+                {diffOpen.has(k) ? '▾ Hide what changed' : '▸ What was removed / added'}
+              </button>
+            )}
+          </td>
+          <td className="px-3 py-2.5"><Who r={r} /></td>
+          <td className="px-3 py-2.5 text-xs">
+            {noting === k ? (
+              <div className="space-y-1">
+                <textarea value={noteDraft} onChange={e => setNoteDraft(e.target.value)} rows={2} maxLength={2000} autoFocus
+                  className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white" placeholder="Why, or who ran it (internal)" />
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => saveNote(r)} className="text-blue-400 hover:underline">Save</button>
+                  <button type="button" onClick={() => setNoting(null)} className="text-slate-500 hover:underline">Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <button type="button" onClick={() => { setNoting(k); setNoteDraft(r.note ?? ''); }} className="text-left">
+                {r.note ? <span className="text-slate-300">{r.note}<span className="block text-[10px] text-slate-500">{r.noteBy}</span></span> : <span className="text-slate-600 hover:text-slate-400">+ note</span>}
+              </button>
+            )}
+          </td>
+          {data?.canPublish && (
+            <td className="px-3 py-2.5 text-xs">
+              {!r.clientId ? <span className="text-slate-600">—</span>
+                : r.decision === 'approved' ? (
+                  <div>
+                    <span className="text-emerald-300">“{r.clientText}”</span>
+                    <div className="text-[10px] text-slate-500">
+                      approved{r.decidedBy ? ` by ${r.decidedBy}` : ''}{!r.clientShows && ' · switch off, not visible yet'} ·{' '}
+                      <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'clear' }])} className="text-red-300 hover:underline">un-publish</button>
+                    </div>
+                  </div>
+                ) : r.decision === 'internal' ? (
+                  <span className="text-slate-500">Kept internal · <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'clear' }])} className="hover:underline">undo</button></span>
+                ) : !r.clientShows ? (
+                  <span className="text-slate-600" title="Turn on “Show approved changes” in the client's settings to review changes for them">Switch off — not shown</span>
+                ) : (
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} onClick={() => { setApproving(k); setDraft(r.suggestedClientText); }} className="text-emerald-300 hover:underline">Approve…</button>
+                    <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'internal' }])} className="text-slate-400 hover:underline">Keep internal</button>
+                  </div>
+                )}
+            </td>
+          )}
+        </tr>
+        {diffOpen.has(k) && (
+          <tr className="bg-slate-950/60">
+            <td colSpan={COLS} className="px-3 py-3"><CreativeDiffPanel accountId={r.accountId} eventKey={r.eventKey} /></td>
+          </tr>
+        )}
+        {approving === k && (
+          <tr className="bg-slate-950/60">
+            <td colSpan={COLS} className="px-3 py-3">
+              <div className="max-w-2xl space-y-2">
+                <p className="text-xs text-slate-400">What <span className="text-white">{r.clientName}</span> will read on their dashboard (no internal names; keep it short and positive):</p>
+                <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={2} maxLength={500}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white" placeholder="e.g. Raised the daily budget to get more leads." />
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy || !draft.trim()} onClick={() => decide([{ r, decision: 'approved', text: draft }])}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-500 disabled:opacity-50">Approve for client</button>
+                  <button type="button" onClick={() => setApproving(null)} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300">Cancel</button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        )}
+      </Fragment>
+    );
+  }
 
   return (
     <div className="mt-5 space-y-4">
@@ -178,9 +276,13 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
         )}
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search changes, names, notes"
           className="w-56 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white placeholder:text-slate-500" />
-        <label className="flex items-center gap-1.5 text-xs text-slate-400">
+        <label className="flex items-center gap-1.5 text-xs text-slate-400" title="Automatic status flips and setup defaults">
           <input type="checkbox" checked={minor} onChange={e => setMinor(e.target.checked)} /> Show minor
         </label>
+        <label className="flex items-center gap-1.5 text-xs text-slate-400" title="Fold runs of the same change by the same person on one campaign into one line">
+          <input type="checkbox" checked={groupBulk} onChange={e => setGroupBulk(e.target.checked)} /> Group bulk edits
+        </label>
+        {filtersOn && <button type="button" onClick={resetFilters} className="text-xs text-slate-400 hover:text-white underline-offset-2 hover:underline">Reset filters</button>}
         {data?.canPublish && (
           <button type="button" onClick={() => setReview(v => !v)}
             className={`rounded-lg px-3 py-1.5 text-xs ${review ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40' : 'border border-slate-700 text-slate-300 hover:text-white'}`}>
@@ -195,7 +297,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
           {CATS.map(c => (
             <button key={c} type="button" onClick={() => toggleCat(c)}
               className={`rounded-full border px-2 py-0.5 text-[11px] ${cats.has(c) ? CAT_CLS[c] : 'border-slate-700 text-slate-500 hover:text-slate-300'}`}>
-              {CATEGORY_LABEL[c]}
+              {CATEGORY_LABEL[c]}{!cats.size && catCounts[c] ? <span className="ml-1 opacity-70">{catCounts[c]}</span> : null}
             </button>
           ))}
         </div>
@@ -218,15 +320,20 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
         </p>
       )}
 
-      {/* Summary strip */}
+      {/* Summary strip: changes per person */}
       {data && data.summary.length > 0 && (
-        <div className="flex gap-3 overflow-x-auto pb-1">
-          {data.summary.slice(0, 12).map(s => (
-            <div key={s.marketer} className="min-w-[180px] rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
-              <div className="truncate text-xs text-slate-400" title={s.marketer}>{s.marketer}</div>
-              <div className="text-xl font-semibold text-white">{s.total}</div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {Object.entries(s.byCategory).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).slice(0, 4).map(([c, n]) => (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {data.summary.slice(0, 10).map(s => (
+            <div key={s.marketer} className="min-w-[170px] rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+              <div className="flex items-center gap-2">
+                <Avatar name={s.marketer} />
+                <div className="min-w-0">
+                  <div className="truncate text-xs text-slate-300" title={s.marketer}>{shortName(s.marketer)}</div>
+                  <div className="text-[11px] text-slate-500"><span className="text-base font-semibold text-white">{s.total}</span> change{s.total === 1 ? '' : 's'}</div>
+                </div>
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {Object.entries(s.byCategory).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).slice(0, 3).map(([c, n]) => (
                   <span key={c} className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[c as ChangeCategory]}`}>{CATEGORY_LABEL[c as ChangeCategory]} {n}</span>
                 ))}
               </div>
@@ -237,7 +344,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
 
       {/* Bulk actions */}
       {data?.canPublish && selectedRows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-100">
+        <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/30 bg-slate-950/95 px-3 py-2 text-xs text-amber-100 shadow-lg">
           {selectedRows.length} selected
           <button type="button" disabled={busy} onClick={() => decide(selectedRows.filter(r => r.suggestedClientText).map(r => ({ r, decision: 'approved', text: r.suggestedClientText })))}
             className="rounded-lg bg-emerald-600 px-2.5 py-1 text-white hover:bg-emerald-500 disabled:opacity-50">
@@ -247,134 +354,72 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
             className="rounded-lg border border-slate-600 px-2.5 py-1 text-slate-200 hover:text-white disabled:opacity-50">
             Keep internal
           </button>
+          <button type="button" onClick={() => setSelected(new Set())} className="text-slate-400 hover:text-white">Clear</button>
           {selectedRows.some(r => !r.suggestedClientText) && <span className="text-amber-300/80">Rows without a suggested wording are skipped by bulk approve — approve them one by one.</span>}
         </div>
       )}
 
       {/* Table */}
-      <div className="overflow-x-auto rounded-xl border border-slate-800">
+      <div className="rounded-xl border border-slate-800 overflow-x-auto xl:overflow-visible">
         <table className="w-full text-sm">
-          <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
+          <thead className="sticky top-0 z-10 bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
             <tr>
               {data?.canPublish && <th className="w-8 px-2 py-2"></th>}
-              <th className="px-3 py-2 text-left whitespace-nowrap">When <span className="normal-case tracking-normal text-slate-600">({tzName})</span></th>
-              <th className="px-3 py-2 text-left">Who</th>
-              <th className="px-3 py-2 text-left">Client</th>
+              <th className="w-20 px-3 py-2 text-left whitespace-nowrap">Time</th>
               <th className="px-3 py-2 text-left">Change</th>
-              <th className="px-3 py-2 text-left">Note</th>
-              {data?.canPublish && <th className="px-3 py-2 text-left">Client sees</th>}
+              <th className="w-48 px-3 py-2 text-left">Who</th>
+              <th className="w-48 px-3 py-2 text-left">Note</th>
+              {data?.canPublish && <th className="w-56 px-3 py-2 text-left">Client sees</th>}
             </tr>
           </thead>
           <tbody>
-            {!data && loading && <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">Loading…</td></tr>}
-            {data && rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">{review ? 'Nothing waiting for review.' : 'No changes in this range.'}</td></tr>}
-            {rows.map(r => {
-              const k = rowKey(r);
-              return (
-                <Fragment key={k}>
-                  <tr className={`border-t border-slate-800/70 align-top hover:bg-slate-900/40 ${r.minor ? 'opacity-60' : ''}`}>
-                    {data?.canPublish && (
-                      <td className="px-2 py-2 text-center">
-                        {reviewable(r) && <input type="checkbox" checked={selected.has(k)} onChange={() => toggleSel(r)} aria-label="Select change" />}
-                      </td>
-                    )}
-                    <td className="px-3 py-2 text-xs text-slate-400 whitespace-nowrap">{fmtTime(r.time)}</td>
-                    <td className="px-3 py-2 text-xs">
-                      <div className="text-slate-200">{r.marketerEmail ?? r.actorName}</div>
-                      {r.marketerEmail && <div className="text-slate-500">{r.actorName}</div>}
-                      {!r.marketerUserId && r.actorKind === 'person' && <span className="text-[10px] text-amber-300/80">not linked to a login</span>}
-                      {r.actorKind === 'automation' && <span className="text-[10px] text-slate-400">API / automation</span>}
-                      {r.app && r.app !== 'Power Editor' && <div className="text-[10px] text-slate-500">via {r.app}</div>}
-                    </td>
-                    <td className="px-3 py-2 text-xs text-slate-300">
-                      {!r.clientName ? <span className="text-slate-500">— (account-level)</span>
-                        : data?.canClients && r.clientId
-                          ? <a href={`/admin/clients/${r.clientId}`} className="text-slate-200 hover:text-blue-300 hover:underline">{r.clientName}</a>
-                          : r.clientName}
-                      {r.campaignName && <div className="mt-0.5 max-w-[260px] truncate text-[11px] text-slate-500" title={`Campaign: ${r.campaignName}`}>{r.campaignName}</div>}
-                    </td>
-                    <td className="px-3 py-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[r.category]}`}>{CATEGORY_LABEL[r.category]}</span>
-                        <span className="text-[11px] text-slate-500">{r.level}{r.objectName ? ` · ${r.objectName}` : ''}</span>
-                      </div>
-                      <div className="mt-0.5 text-slate-200 break-words">{r.text}</div>
-                      {r.eventType === 'update_ad_creative' && (
-                        <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">
-                          {diffOpen.has(k) ? '▾ Hide what changed' : '▸ What was removed / added'}
-                        </button>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-xs max-w-[220px]">
-                      {noting === k ? (
-                        <div className="space-y-1">
-                          <textarea value={noteDraft} onChange={e => setNoteDraft(e.target.value)} rows={2} maxLength={2000}
-                            className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white" placeholder="Why, or who ran it (internal)" />
-                          <div className="flex gap-2">
-                            <button type="button" disabled={busy} onClick={() => saveNote(r)} className="text-blue-400 hover:underline">Save</button>
-                            <button type="button" onClick={() => setNoting(null)} className="text-slate-500 hover:underline">Cancel</button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button type="button" onClick={() => { setNoting(k); setNoteDraft(r.note ?? ''); }} className="text-left">
-                          {r.note ? <span className="text-slate-300">{r.note}<span className="block text-[10px] text-slate-500">{r.noteBy}</span></span> : <span className="text-slate-600 hover:text-slate-400">+ note</span>}
-                        </button>
-                      )}
-                    </td>
-                    {data?.canPublish && (
-                      <td className="px-3 py-2 text-xs max-w-[260px]">
-                        {!r.clientId ? <span className="text-slate-600">—</span>
-                          : r.decision === 'approved' ? (
-                            <div>
-                              <span className="text-emerald-300">“{r.clientText}”</span>
-                              <div className="text-[10px] text-slate-500">
-                                approved{r.decidedBy ? ` by ${r.decidedBy}` : ''}{!r.clientShows && ' · switch off, not visible yet'} ·{' '}
-                                <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'clear' }])} className="text-red-300 hover:underline">un-publish</button>
-                              </div>
-                            </div>
-                          ) : r.decision === 'internal' ? (
-                            <span className="text-slate-500">Kept internal · <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'clear' }])} className="hover:underline">undo</button></span>
-                          ) : !r.clientShows ? (
-                            <span className="text-slate-600" title="Turn on “Show approved changes” in the client's settings to review changes for them">Switch off — not shown</span>
-                          ) : (
-                            <div className="flex gap-2">
-                              <button type="button" disabled={busy} onClick={() => { setApproving(k); setDraft(r.suggestedClientText); }} className="text-emerald-300 hover:underline">Approve…</button>
-                              <button type="button" disabled={busy} onClick={() => decide([{ r, decision: 'internal' }])} className="text-slate-400 hover:underline">Keep internal</button>
-                            </div>
+            {!data && loading && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">Loading…</td></tr>}
+            {data && rows.length === 0 && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">{review ? 'Nothing waiting for review.' : 'No changes in this range.'}</td></tr>}
+            {days.map(d => (
+              <Fragment key={d.day}>
+                <tr className="bg-slate-900/80">
+                  <td colSpan={COLS} className="px-3 py-1.5 text-xs font-semibold text-slate-300">
+                    {d.label} <span className="font-normal text-slate-500">· {d.count} change{d.count === 1 ? '' : 's'}</span>
+                  </td>
+                </tr>
+                {d.items.map(it => it.kind === 'row' ? renderRow(it.r) : (
+                  <Fragment key={`bulk:${it.key}`}>
+                    <tr className="border-t border-slate-800/70 align-top bg-slate-900/30 hover:bg-slate-900/50">
+                      {data?.canPublish && (
+                        <td className="px-2 py-2.5 text-center">
+                          {it.rows.some(reviewable) && (
+                            <input type="checkbox" aria-label="Select all changes in this group"
+                              checked={it.rows.filter(reviewable).every(r => selected.has(rowKey(r)))}
+                              onChange={e => setSelected(s => { const n = new Set(s); for (const r of it.rows.filter(reviewable)) { if (e.target.checked) n.add(rowKey(r)); else n.delete(rowKey(r)); } return n; })} />
                           )}
-                      </td>
-                    )}
-                  </tr>
-                  {diffOpen.has(k) && (
-                    <tr className="bg-slate-950/60">
-                      <td colSpan={7} className="px-3 py-3"><CreativeDiffPanel accountId={r.accountId} eventKey={r.eventKey} /></td>
-                    </tr>
-                  )}
-                  {approving === k && (
-                    <tr className="bg-slate-950/60">
-                      <td colSpan={7} className="px-3 py-3">
-                        <div className="max-w-2xl space-y-2">
-                          <p className="text-xs text-slate-400">What <span className="text-white">{r.clientName}</span> will read on their dashboard (no internal names; keep it short and positive):</p>
-                          <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={2} maxLength={500}
-                            className="w-full rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-white" placeholder="e.g. Raised the daily budget to get more leads." />
-                          <div className="flex gap-2">
-                            <button type="button" disabled={busy || !draft.trim()} onClick={() => decide([{ r, decision: 'approved', text: draft }])}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-500 disabled:opacity-50">Approve for client</button>
-                            <button type="button" onClick={() => setApproving(null)} className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300">Cancel</button>
-                          </div>
+                        </td>
+                      )}
+                      <td className="px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap">{fmtClock(it.rows[it.rows.length - 1].time)}<span className="block text-slate-600">– {fmtClock(it.rows[0].time)}</span></td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[it.rows[0].category]}`}>{CATEGORY_LABEL[it.rows[0].category]}</span>
+                          <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
                         </div>
+                        <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
+                        <button type="button" onClick={() => toggleBulk(it.key)} className="mt-1 text-[11px] text-blue-300 hover:underline">
+                          {bulkOpen.has(it.key) ? '▾ Hide the' : '▸ Show all'} {it.rows.length} changes
+                        </button>
                       </td>
+                      <td className="px-3 py-2.5"><Who r={it.rows[0]} /></td>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">—</td>
+                      {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(it.rows)}</td>}
                     </tr>
-                  )}
-                </Fragment>
-              );
-            })}
+                    {bulkOpen.has(it.key) && it.rows.map(r => renderRow(r, true))}
+                  </Fragment>
+                ))}
+              </Fragment>
+            ))}
           </tbody>
         </table>
       </div>
       {data && (
         <p className="text-[11px] text-slate-500">
-          {rows.length} change{rows.length === 1 ? '' : 's'}{data.truncated ? ' (first 5,000 in range — narrow the range or filters)' : ''} · {data.range.since} to {data.range.until} (ET days)
+          {rows.length} change{rows.length === 1 ? '' : 's'} · times in {tzName}{data.truncated ? ' (first 5,000 in range — narrow the range or filters)' : ''} · {data.range.since} to {data.range.until} (ET days)
           {data.lastRunAt ? ` · last read from Meta ${fmtTime(data.lastRunAt)}` : ' · not read from Meta yet'}
           {!minor && ' · minor changes (automatic status flips, setup defaults) hidden'}
         </p>
@@ -567,6 +612,100 @@ function CreativeDiffPanel({ accountId, eventKey }: { accountId: string; eventKe
         </div>
       ))}
       <p className="text-[10px] text-slate-600">Creative {d.oldId ?? '—'} → {d.newId ?? '—'}</p>
+    </div>
+  );
+}
+
+const fmtClock = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const shortName = (s: string) => (s.includes('@') ? s.split('@')[0] : s);
+
+function dayLabel(d: Date): string {
+  const today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
+  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+  const base = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return same(d, today) ? `Today · ${base}` : same(d, y) ? `Yesterday · ${base}` : base;
+}
+
+type Item = { kind: 'row'; r: LogRow } | { kind: 'bulk'; key: string; rows: LogRow[] };
+interface Day { day: string; label: string; count: number; items: Item[] }
+/** Changes per day (viewer's time); runs of 3+ of the same change by one person on one campaign within 15 min fold into one line. */
+function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
+  const out: Day[] = [];
+  const sig = (r: LogRow) => `${r.actorId}|${r.eventType}|${r.clientId ?? r.accountId}|${r.campaignId ?? ''}`;
+  for (const r of rows) {
+    const t = new Date(r.time);
+    const dayKey = t.toLocaleDateString('en-CA');
+    let day = out[out.length - 1];
+    if (!day || day.day !== dayKey) { day = { day: dayKey, label: dayLabel(t), count: 0, items: [] }; out.push(day); }
+    day.count++;
+    const last = day.items[day.items.length - 1];
+    const prev = !last ? null : last.kind === 'row' ? last.r : last.rows[last.rows.length - 1];
+    if (bulk && last && prev && sig(prev) === sig(r) && Math.abs(new Date(prev.time).getTime() - t.getTime()) <= 15 * 60_000) {
+      if (last.kind === 'row') day.items[day.items.length - 1] = { kind: 'bulk', key: rowKey(last.r), rows: [last.r, r] };
+      else last.rows.push(r);
+    } else day.items.push({ kind: 'row', r });
+  }
+  for (const d of out) d.items = d.items.flatMap((it): Item[] => (it.kind === 'bulk' && it.rows.length < 3 ? it.rows.map(r => ({ kind: 'row' as const, r })) : [it]));
+  return out;
+}
+
+function bulkTitle(rows: LogRow[]): string {
+  const texts = new Set(rows.map(r => r.text));
+  const objects = new Set(rows.map(r => r.objectName).filter(Boolean)).size;
+  const lvl = rows[0].level.toLowerCase();
+  if (texts.size === 1) return `${rows[0].text}${objects > 1 ? ` — on ${objects} ${lvl}s` : ` × ${rows.length}`}`;
+  return `${rows.length} ${CATEGORY_LABEL[rows[0].category].toLowerCase()} changes${objects > 1 ? ` across ${objects} ${lvl}s` : ''}`;
+}
+
+function bulkDecision(rows: LogRow[]): string {
+  if (!rows[0].clientId) return '—';
+  const a = rows.filter(r => r.decision === 'approved').length, i = rows.filter(r => r.decision === 'internal').length;
+  const open = rows.length - a - i;
+  return [a && `${a} approved`, i && `${i} internal`, open && `${open} to review`].filter(Boolean).join(' · ') || '—';
+}
+
+/** "old → new" with the arrow and the new value emphasised. */
+function ChangeText({ text }: { text: string }) {
+  const parts = text.split(' → ');
+  if (parts.length !== 2) return <>{text}</>;
+  return <>{parts[0]} <span className="text-slate-500">→</span> <span className="font-medium text-white">{parts[1]}</span></>;
+}
+
+/** Client › Campaign › object, under the change. */
+function Context({ r, canClients, hideObject }: { r: LogRow; canClients: boolean; hideObject: boolean }) {
+  const showObject = !hideObject && r.objectName && r.objectName !== r.campaignName;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-slate-500">
+      {!r.clientName ? <span>Account-level</span>
+        : canClients && r.clientId
+          ? <a href={`/admin/clients/${r.clientId}`} className="text-slate-300 hover:text-blue-300 hover:underline">{r.clientName}</a>
+          : <span className="text-slate-300">{r.clientName}</span>}
+      {r.campaignName && <><span className="text-slate-700">›</span><span className="max-w-[340px] truncate" title={`Campaign: ${r.campaignName}`}>{r.campaignName}</span></>}
+      {showObject && <><span className="text-slate-700">›</span><span className="max-w-[280px] truncate" title={`${r.level}: ${r.objectName}`}>{r.level}: {r.objectName}</span></>}
+      {!showObject && !hideObject && !r.campaignName && r.level && <><span className="text-slate-700">›</span><span>{r.level}</span></>}
+    </div>
+  );
+}
+
+function Avatar({ name }: { name: string }) {
+  const n = shortName(name).replace(/[^a-zA-Z ]/g, ' ').trim().split(/\s+|(?=[A-Z])/).filter(Boolean);
+  const ini = ((n[0]?.[0] ?? '?') + (n[1]?.[0] ?? '')).toUpperCase();
+  let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-white" style={{ background: `hsl(${h} 45% 35%)` }} aria-hidden="true">{ini}</span>;
+}
+
+function Who({ r }: { r: LogRow }) {
+  const name = r.marketerEmail ? shortName(r.marketerEmail) : r.actorName;
+  return (
+    <div className="flex items-start gap-2 text-xs">
+      <Avatar name={r.marketerEmail ?? r.actorName} />
+      <div className="min-w-0">
+        <div className="truncate text-slate-200" title={r.marketerEmail ?? r.actorName}>{name}</div>
+        {r.marketerEmail && <div className="truncate text-[10px] text-slate-500">{r.actorName} in Meta</div>}
+        {!r.marketerUserId && r.actorKind === 'person' && <div className="text-[10px] text-amber-300/80">not linked to a login</div>}
+        {r.actorKind === 'automation' && <div className="text-[10px] text-slate-400">API / automation</div>}
+        {r.app && r.app !== 'Power Editor' && <div className="truncate text-[10px] text-slate-500">via {r.app}</div>}
+      </div>
     </div>
   );
 }

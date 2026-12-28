@@ -3,7 +3,8 @@ import { requireStaffPage } from '@/lib/staffAuth';
 import { ADMIN_PAGES, type Permission } from '@/lib/permissions';
 import AdminNav from './AdminNav';
 
-const ADMIN_AREA_PERMS = Array.from(new Set(ADMIN_PAGES.flatMap(p => (Array.isArray(p.perm) ? p.perm : [p.perm]))).values()) as Permission[];
+// marketer.view: Marketing logs lives in this shell too (a marketer-only login still lands on /marketer, see homeFor).
+const ADMIN_AREA_PERMS = Array.from(new Set([...ADMIN_PAGES.flatMap(p => (Array.isArray(p.perm) ? p.perm : [p.perm])), 'marketer.view']).values()) as Permission[];
 
 // Shared shell for every /admin page: a sidebar that stays put (top bar +
 // slide-out menu on small screens). Any staff login with at least one admin

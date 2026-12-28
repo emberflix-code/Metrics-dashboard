@@ -20,6 +20,7 @@ const ICONS = {
   marketer: 'M11 3.06A9 9 0 1020.94 13H11V3.06zM20.49 9H15V3.51A9.03 9.03 0 0120.49 9z',
   plus: 'M12 4v16m8-8H4',
   activity: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.46 12C3.73 7.94 7.52 5 12 5c4.48 0 8.27 2.94 9.54 7-1.27 4.06-5.06 7-9.54 7-4.48 0-8.27-2.94-9.54-7z',
+  logs: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
   users: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
 } as const;
 
@@ -28,6 +29,7 @@ const MAIN: NavItem[] = [
   { href: '/admin/overview', label: 'Agency Overview', icon: 'overview', match: p => p.startsWith('/admin/overview'), perm: 'overview.view' },
   { href: '/admin/leads-check', label: 'Leads check', icon: 'leadscheck', match: p => p.startsWith('/admin/leads-check'), perm: 'overview.view' },
   { href: '/admin/booking-calendars', label: 'Booking calendars', icon: 'calendar', match: p => p.startsWith('/admin/booking-calendars'), perm: 'clients.edit' },
+  { href: '/admin/marketing-logs', label: 'Marketing logs', icon: 'logs', match: p => p.startsWith('/admin/marketing-logs'), perm: 'marketer.view' },
   { href: '/admin/monitoring', label: 'Monitoring', icon: 'monitoring', match: p => p.startsWith('/admin/monitoring'), perm: 'monitoring.view' },
   { href: '/admin/previews', label: 'Blurry previews', icon: 'previews', match: p => p.startsWith('/admin/previews'), perm: 'sync.run' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings', match: p => p.startsWith('/admin/settings'), perm: ['settings.tokens', 'users.manage'] },

@@ -12,6 +12,7 @@ const ADMIN_PAGES: Record<string, string> = {
   '/admin/settings': 'Admin · Settings',
   '/admin/users': 'Admin · Users & Access',
   '/admin/activity': 'Admin · Activity',
+  '/admin/marketing-logs': 'Admin · Marketing logs',
   '/admin/clients/new': 'Admin · New client',
 };
 

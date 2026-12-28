@@ -36,7 +36,7 @@ export default function ShowMarketingChangesToggle({ clientId, current }: { clie
           Lists the Meta changes an admin approved for this client in the marketing log, in the approved wording. Nothing is shown
           automatically: unapproved changes, marketer names and internal notes never reach the client.
         </p>
-        <a href={`/marketer/log?client=${clientId}&preset=30`} className="text-xs text-blue-400 hover:underline mt-1 inline-block">
+        <a href={`/admin/marketing-logs?client=${clientId}&preset=30`} className="text-xs text-blue-400 hover:underline mt-1 inline-block">
           Open this client&apos;s marketing log →
         </a>
       </div>
