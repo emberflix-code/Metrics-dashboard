@@ -16,7 +16,9 @@
 import { query } from './db';
 import { matchesCampaignFilter } from './meta';
 import { loadMarketerScope, type MarketerClient } from './marketerScope';
-import { formatActivity, type ChangeCategory } from './metaActivityFormat';
+import { formatActivity, RULE_ACTOR, type ChangeCategory } from './metaActivityFormat';
+import { flagChanges, type ChangeFlag } from './metaActivityFlags';
+import { creativeIdsFromExtra, type CreativeSnapshot } from './metaCreativeDiff';
 
 const MAX_ROWS = 20000;
 
@@ -44,6 +46,8 @@ export interface LogRow {
   clientId: string | null; clientName: string | null; clientShows: boolean;
   note: string | null; noteBy: string | null;
   decision: 'approved' | 'internal' | null; clientText: string | null; decidedBy: string | null;
+  /** Possible mistakes (lib/metaActivityFlags.ts). */
+  flags: ChangeFlag[];
 }
 
 export interface LogResult {
@@ -203,6 +207,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   const ctx = await loadAttribution(Array.from(new Set(rows.map(r => r.account_id))));
   const showsRows = await query<{ id: string; show_marketing_changes: boolean }>(`SELECT id, show_marketing_changes FROM clients`);
   const showsMap = new Map(showsRows.map(x => [x.id, x.show_marketing_changes]));
+  const flagMap = await loadFlags(rows.slice(0, MAX_ROWS), ctx);
 
   const q = (f.search || '').trim().toLowerCase();
   const cats = f.categories?.length ? new Set(f.categories) : null;
@@ -227,6 +232,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
       note: r.note, noteBy: r.note_by,
       decision: d?.decision === 'approved' || d?.decision === 'internal' ? d.decision : null,
       clientText: d?.client_text ?? null, decidedBy: viewer.canPublish ? d?.decided_email ?? null : null,
+      flags: flagMap.get(r.event_key) ?? [],
     };
     if (f.toReview && !(row.clientId && row.clientShows && !row.decision && !row.minor)) continue;
     if (q && ![row.text, row.objectName, row.campaignName, row.actorName, row.clientName, row.note, row.marketerEmail].some(s => (s || '').toLowerCase().includes(q))) continue;
@@ -243,6 +249,29 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
     sum.set(k, s);
   }
   return { rows: out, truncated, summary: Array.from(sum.values()).sort((a, b) => b.total - a.total), restrictedToOwn, ownActorCount: own.length };
+}
+
+/** Possible-mistake tags for the loaded events (every one, minor included, so "undone" pairs are seen). */
+async function loadFlags(rows: DbRow[], ctx: AttributionCtx): Promise<Map<string, ChangeFlag[]>> {
+  const ids = (x: unknown) => creativeIdsFromExtra(typeof x === 'string' ? x : JSON.stringify(x ?? null));
+  const creativeIds = Array.from(new Set(rows.filter(r => r.event_type === 'update_ad_creative')
+    .flatMap(r => { const c = ids(r.extra_data); return [c.oldId, c.newId]; }).filter((x): x is string => !!x)));
+  const snaps = creativeIds.length
+    ? await query<{ creative_id: string; data: CreativeSnapshot }>(`SELECT creative_id, data FROM meta_creative_snapshots WHERE creative_id = ANY($1)`, [creativeIds])
+    : [];
+  try {
+    return flagChanges(rows, {
+      clientsForName: (accountId, name) => Array.from(ctx.attribute(accountId, null, name).all)
+        .map(id => ctx.clientById.get(id)).filter((c): c is MarketerClient => !!c).map(c => ({ id: c.id, name: c.name })),
+      snapshots: new Map(snaps.map(s => [s.creative_id, s.data])),
+      creativeIds: ids,
+      ruleActor: RULE_ACTOR,
+    });
+  } catch (err) {
+    // Tags are advice: a bad rule must never take the log down.
+    console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'flags', error: err instanceof Error ? err.message : String(err) }));
+    return new Map();
+  }
 }
 
 /** The change, if it belongs to `clientId` under the log's attribution rules. */

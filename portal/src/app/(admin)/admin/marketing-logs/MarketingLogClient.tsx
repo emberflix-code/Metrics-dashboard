@@ -63,6 +63,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const [bulkOpen, setBulkOpen] = useState<Set<string>>(new Set());
   const toggleBulk = (k: string) => setBulkOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [groupBulk, setGroupBulk] = useState(true);
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -136,9 +137,9 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
 
   function exportCsv() {
     if (!data) return;
-    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording'];
+    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording', 'Possible mistake'];
     const lines = [head.join(',')].concat(data.rows.map(r => [
-      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '',
+      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '', (r.flags ?? []).map(f => f.text).join(' | '),
     ].map(csvCell).join(',')));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -154,10 +155,12 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const toggleCat = (c: ChangeCategory) => setCats(s => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; });
   const toggleSel = (r: LogRow) => setSelected(s => { const n = new Set(s); const k = rowKey(r); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const clientOpt = clients.find(c => c.id === client);
-  const days = useMemo(() => groupByDay(rows, groupBulk), [rows, groupBulk]);
+  const flaggedCount = useMemo(() => rows.filter(r => r.flags?.length).length, [rows]);
+  const shownRows = useMemo(() => (onlyFlagged ? rows.filter(r => r.flags?.length) : rows), [rows, onlyFlagged]);
+  const days = useMemo(() => groupByDay(shownRows, groupBulk), [shownRows, groupBulk]);
   const catCounts = useMemo(() => { const m: Partial<Record<ChangeCategory, number>> = {}; for (const r of rows) m[r.category] = (m[r.category] ?? 0) + 1; return m; }, [rows]);
-  const filtersOn = !!client || !!marketer || cats.size > 0 || !!search.trim() || minor || review;
-  const resetFilters = () => { setClient(''); setMarketer(''); setCats(new Set()); setSearch(''); setMinor(false); setReview(false); };
+  const filtersOn = !!client || !!marketer || cats.size > 0 || !!search.trim() || minor || review || onlyFlagged;
+  const resetFilters = () => { setClient(''); setMarketer(''); setCats(new Set()); setSearch(''); setMinor(false); setReview(false); setOnlyFlagged(false); };
 
   const COLS = data?.canPublish ? 6 : 4;
 
@@ -165,7 +168,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
     const k = rowKey(r);
     return (
       <Fragment key={k}>
-        <tr className={`border-t border-slate-800/70 align-top hover:bg-slate-900/40 ${r.minor ? 'opacity-60' : ''} ${nested ? 'bg-slate-950/40' : ''}`}>
+        <tr className={`border-t border-slate-800/70 align-top hover:bg-slate-900/40 ${r.minor ? 'opacity-60' : ''} ${nested ? 'bg-slate-950/40' : ''} ${flagTint(r.flags)}`}>
           {data?.canPublish && (
             <td className="px-2 py-2.5 text-center">
               {reviewable(r) && <input type="checkbox" checked={selected.has(k)} onChange={() => toggleSel(r)} aria-label="Select change" />}
@@ -178,6 +181,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
               <span className="text-slate-100 break-words"><ChangeText text={r.text} /></span>
             </div>
             <Context r={r} canClients={!!data?.canClients} hideObject={false} />
+            <Flags flags={r.flags} />
             {isLibrary(r) && <div className="mt-1.5"><LibraryThumb accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} /></div>}
             {r.eventType === 'update_ad_creative' && (
               <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">
@@ -285,6 +289,11 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
           <input type="checkbox" checked={groupBulk} onChange={e => setGroupBulk(e.target.checked)} /> Group bulk edits
         </label>
         {filtersOn && <button type="button" onClick={resetFilters} className="text-xs text-slate-400 hover:text-white underline-offset-2 hover:underline">Reset filters</button>}
+        <button type="button" onClick={() => setOnlyFlagged(v => !v)} disabled={!flaggedCount && !onlyFlagged}
+          title="Changes that match a possible-mistake rule: budget off by 10×, change undone soon after, targeting outside the club's state, copy with a placeholder or state code, lost link, end date already past…"
+          className={`rounded-lg px-3 py-1.5 text-xs disabled:opacity-40 ${onlyFlagged ? 'bg-red-500/20 text-red-200 border border-red-500/40' : 'border border-slate-700 text-slate-300 hover:text-white'}`}>
+          ⚠ Possible mistakes{flaggedCount ? ` (${flaggedCount})` : ''}
+        </button>
         {data?.canPublish && (
           <button type="button" onClick={() => setReview(v => !v)}
             className={`rounded-lg px-3 py-1.5 text-xs ${review ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40' : 'border border-slate-700 text-slate-300 hover:text-white'}`}>
@@ -376,7 +385,7 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
           </thead>
           <tbody>
             {!data && loading && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">Loading…</td></tr>}
-            {data && rows.length === 0 && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">{review ? 'Nothing waiting for review.' : 'No changes in this range.'}</td></tr>}
+            {data && shownRows.length === 0 && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">{onlyFlagged ? 'No possible mistakes in this range.' : review ? 'Nothing waiting for review.' : 'No changes in this range.'}</td></tr>}
             {days.map(d => (
               <Fragment key={d.day}>
                 <tr className="bg-slate-900/80">
@@ -403,6 +412,9 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                           <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
                         </div>
                         <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
+                        {it.rows.some(r => r.flags?.length) && (
+                          <div className="mt-1 text-[11px] text-red-300">⚠ {it.rows.filter(r => r.flags?.length).length} of these {it.rows.length} may be a mistake — expand to see which</div>
+                        )}
                         {isLibrary(it.rows[0]) && (
                           <div className="mt-1.5 flex flex-wrap gap-1.5">
                             {it.rows.slice(0, 12).map(r => <LibraryThumb key={r.eventKey} accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} size="sm" />)}
@@ -786,3 +798,22 @@ function Who({ r }: { r: LogRow }) {
 }
 
 const isLibrary = (r: LogRow) => r.eventType === 'add_images' || r.eventType === 'edit_images';
+
+type Flag = LogRow['flags'][number];
+const flagTint = (flags: Flag[] | undefined) =>
+  !flags?.length ? '' : flags.some(f => f.level === 'high') ? 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]' : 'shadow-[inset_3px_0_0_0_rgb(251_191_36)]';
+
+/** Possible-mistake tags under a change: red = likely wrong, amber = worth a look. */
+function Flags({ flags }: { flags: Flag[] | undefined }) {
+  if (!flags?.length) return null;
+  return (
+    <div className="mt-1.5 flex flex-col gap-1">
+      {flags.map(f => (
+        <span key={f.code} className={`inline-flex w-fit items-start gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${f.level === 'high' ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>
+          <span aria-hidden="true">{f.level === 'high' ? '⚠' : '?'}</span>
+          <span><span className="font-semibold">{f.level === 'high' ? 'Likely mistake: ' : 'Check: '}</span>{f.text}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
