@@ -36,7 +36,7 @@ export interface LogFilters {
 }
 
 export interface LogRow {
-  accountId: string; eventKey: string; time: string;
+  accountId: string; eventKey: string; time: string; eventType: string;
   actorId: string; actorName: string; app: string;
   marketerUserId: string | null; marketerEmail: string | null; actorKind: string;
   level: string; objectName: string; campaignId: string | null; campaignName: string | null;
@@ -218,7 +218,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
     const d = client ? (r.decisions ?? []).find(x => x.client_id === client.id) : undefined;
     const shows = !!client && !!showsMap.get(client.id);
     const row: LogRow = {
-      accountId: r.account_id, eventKey: r.event_key, time: r.event_time,
+      accountId: r.account_id, eventKey: r.event_key, time: r.event_time, eventType: r.event_type,
       actorId: r.actor_id, actorName: r.actor_name, app: r.application_name,
       marketerUserId: r.user_id, marketerEmail: r.user_email, actorKind: r.kind || 'person',
       level: fm.level, objectName: r.object_name, campaignId: r.campaign_id, campaignName: r.campaign_name,

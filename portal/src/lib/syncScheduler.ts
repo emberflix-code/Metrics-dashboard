@@ -22,6 +22,7 @@ import { getAllGoogleCustomerIds, syncGoogleAdsCustomer } from './googleAds';
 import { getChatgptAdsClientIds, syncChatgptAdsClient } from './chatgptAds';
 import { syncAllGhlCaches } from './ghlCache';
 import { syncAccountActivity } from './metaActivity';
+import { prefetchCreativeSnapshots } from './metaCreativeDiff';
 
 const RUN_INTERVAL_MS = 24 * 60 * 60 * 1000; // once a day
 const PAUSE_BETWEEN_ACCOUNTS_MS = 20_000; // same deliberate pacing as the manual backfill queue, to avoid Meta rate limits
@@ -175,6 +176,11 @@ async function runDailySync() {
     try {
       const r = await syncAccountActivity(accountId);
       console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: r.error ? 'run:metaActivity:error' : 'run:metaActivity:done', ...r }));
+      // "Ad updated" before → after: snapshot new changes' creatives ahead of time.
+      if (!r.error) {
+        const c = await prefetchCreativeSnapshots(accountId.replace(/^act_/, '')).catch(err => ({ error: err instanceof Error ? err.message.replace(/access_token=[^&\s"]+/g, 'access_token=***') : String(err) }));
+        console.log('[SYNC-SCHEDULER]', JSON.stringify({ step: 'run:creativeSnapshots', accountId, ...c }));
+      }
     } catch (err) {
       console.error('[SYNC-SCHEDULER]', JSON.stringify({ step: 'run:metaActivity:threw', accountId, error: err instanceof Error ? err.message : String(err) }));
     }

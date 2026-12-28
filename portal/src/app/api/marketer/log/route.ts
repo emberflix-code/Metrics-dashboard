@@ -64,5 +64,6 @@ export async function GET(req: NextRequest) {
     ...result, range, marketers: marketers.sort((a, b) => Number(b.linked) - Number(a.linked) || a.label.localeCompare(b.label)),
     lastRunAt: state?.last_run_at ?? null,
     canPublish: can(staff, 'marketing_log.publish'), canMap: can(staff, 'users.manage'), seeAll: can(staff, 'users.manage') || can(staff, 'marketing_log.publish'),
+    canClients: can(staff, 'clients.view'),
   }, NO_STORE);
 }

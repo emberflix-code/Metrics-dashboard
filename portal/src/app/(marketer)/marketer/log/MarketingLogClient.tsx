@@ -10,7 +10,7 @@ interface Resp extends LogResult {
   range: { preset: string; since: string; until: string };
   marketers: { value: string; label: string; linked: boolean }[];
   lastRunAt: string | null;
-  canPublish: boolean; canMap: boolean; seeAll: boolean;
+  canPublish: boolean; canMap: boolean; seeAll: boolean; canClients?: boolean;
 }
 interface ActorRow { actorId: string; actorName: string; userId: string | null; userEmail: string | null; kind: string; events: number; lastSeen: string | null; apps: string[] }
 
@@ -57,6 +57,8 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
   const [noteDraft, setNoteDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [diffOpen, setDiffOpen] = useState<Set<string>>(new Set());
+  const toggleDiff = (k: string) => setDiffOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   const qs = useMemo(() => {
     const p = new URLSearchParams();
@@ -130,9 +132,9 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
 
   function exportCsv() {
     if (!data) return;
-    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording'];
+    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording'];
     const lines = [head.join(',')].concat(data.rows.map(r => [
-      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '',
+      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '',
     ].map(csvCell).join(',')));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -285,7 +287,11 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                       {r.app && r.app !== 'Power Editor' && <div className="text-[10px] text-slate-500">via {r.app}</div>}
                     </td>
                     <td className="px-3 py-2 text-xs text-slate-300">
-                      {r.clientName ?? <span className="text-slate-500">— (account-level)</span>}
+                      {!r.clientName ? <span className="text-slate-500">— (account-level)</span>
+                        : data?.canClients && r.clientId
+                          ? <a href={`/admin/clients/${r.clientId}`} className="text-slate-200 hover:text-blue-300 hover:underline">{r.clientName}</a>
+                          : r.clientName}
+                      {r.campaignName && <div className="mt-0.5 max-w-[260px] truncate text-[11px] text-slate-500" title={`Campaign: ${r.campaignName}`}>{r.campaignName}</div>}
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -293,6 +299,11 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                         <span className="text-[11px] text-slate-500">{r.level}{r.objectName ? ` · ${r.objectName}` : ''}</span>
                       </div>
                       <div className="mt-0.5 text-slate-200 break-words">{r.text}</div>
+                      {r.eventType === 'update_ad_creative' && (
+                        <button type="button" onClick={() => toggleDiff(k)} className="mt-1 text-[11px] text-fuchsia-300 hover:underline">
+                          {diffOpen.has(k) ? '▾ Hide what changed' : '▸ What was removed / added'}
+                        </button>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-xs max-w-[220px]">
                       {noting === k ? (
@@ -334,6 +345,11 @@ export default function MarketingLogClient({ clients, initial }: { clients: Clie
                       </td>
                     )}
                   </tr>
+                  {diffOpen.has(k) && (
+                    <tr className="bg-slate-950/60">
+                      <td colSpan={7} className="px-3 py-3"><CreativeDiffPanel accountId={r.accountId} eventKey={r.eventKey} /></td>
+                    </tr>
+                  )}
                   {approving === k && (
                     <tr className="bg-slate-950/60">
                       <td colSpan={7} className="px-3 py-3">
@@ -491,6 +507,66 @@ function MetaPeople({ onChanged }: { onChanged: () => void }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+interface AssetRef { key: string; kind: 'image' | 'video'; id: string; hasThumb: boolean }
+interface TextDiff { field: string; before: string[]; after: string[]; changed: boolean }
+interface CreativeDiff {
+  oldId: string | null; newId: string | null; oldOk: boolean; newOk: boolean;
+  removed: AssetRef[]; added: AssetRef[]; kept: AssetRef[]; text: TextDiff[];
+}
+
+/** "Ad updated" before → after: images / videos removed and added, text changes. Loaded on first open. */
+function CreativeDiffPanel({ accountId, eventKey }: { accountId: string; eventKey: string }) {
+  const [d, setD] = useState<CreativeDiff | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/marketer/log/creative?accountId=${accountId}&eventKey=${eventKey}`)
+      .then(async res => { const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`); return j as CreativeDiff; })
+      .then(j => { if (live) setD(j); }, e => { if (live) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { live = false; };
+  }, [accountId, eventKey]);
+  if (err) return <p className="text-xs text-red-300">{err}</p>;
+  if (!d) return <p className="text-xs text-slate-500">Loading the creatives from Meta…</p>;
+  const thumb = (a: AssetRef, tone: string) => (
+    <figure key={a.key} className={`w-24 rounded-lg border ${tone} p-1`}>
+      {a.hasThumb
+        // eslint-disable-next-line @next/next/no-img-element
+        ? <img src={`/api/marketer/log/creative/thumb?accountId=${accountId}&key=${encodeURIComponent(a.key)}`} alt="" className="h-20 w-full rounded object-cover" loading="lazy" />
+        : <div className="flex h-20 items-center justify-center rounded bg-slate-800 text-[10px] text-slate-500">no preview</div>}
+      <figcaption className="mt-0.5 truncate text-[10px] text-slate-500" title={`${a.kind} ${a.id}`}>{a.kind === 'video' ? '▶ video' : 'image'} {a.id.slice(0, 8)}</figcaption>
+    </figure>
+  );
+  const changedText = d.text.filter(t => t.changed);
+  return (
+    <div className="space-y-3 text-xs">
+      {(!d.oldOk || !d.newOk) && (
+        <p className="text-amber-300/90">
+          {!d.oldOk && !d.newOk ? 'Meta no longer has either version of this ad, so the change can’t be shown.'
+            : !d.oldOk ? 'The previous version of this ad is no longer available in Meta, so only the new version is shown.'
+              : 'The new version of this ad is no longer available in Meta.'}
+        </p>
+      )}
+      {d.oldOk && d.newOk && !d.removed.length && !d.added.length && !changedText.length && (
+        <p className="text-slate-400">Same images, videos and text — the change was to another setting (e.g. call to action, placement crops or tracking).</p>
+      )}
+      {d.removed.length > 0 && (
+        <div><div className="mb-1 text-red-300">Removed ({d.removed.length})</div><div className="flex flex-wrap gap-2">{d.removed.map(a => thumb(a, 'border-red-500/40'))}</div></div>
+      )}
+      {d.added.length > 0 && (
+        <div><div className="mb-1 text-emerald-300">{d.oldOk ? 'Added' : 'In the new version'} ({d.added.length})</div><div className="flex flex-wrap gap-2">{d.added.map(a => thumb(a, 'border-emerald-500/40'))}</div></div>
+      )}
+      {d.kept.length > 0 && <p className="text-slate-500">{d.kept.length} image{d.kept.length === 1 ? '' : 's'}/video{d.kept.length === 1 ? '' : 's'} unchanged.</p>}
+      {changedText.map(t => (
+        <div key={t.field} className="grid gap-2 md:grid-cols-2">
+          <div><div className="text-slate-500">{t.field} — before</div>{t.before.length ? t.before.map((x, i) => <p key={i} className="mt-0.5 whitespace-pre-wrap rounded bg-red-500/5 px-2 py-1 text-red-200/90">{t.after.includes(x) ? <span className="text-slate-400">{x}</span> : x}</p>) : <p className="text-slate-600">(none)</p>}</div>
+          <div><div className="text-slate-500">{t.field} — after</div>{t.after.length ? t.after.map((x, i) => <p key={i} className="mt-0.5 whitespace-pre-wrap rounded bg-emerald-500/5 px-2 py-1 text-emerald-200/90">{t.before.includes(x) ? <span className="text-slate-400">{x}</span> : x}</p>) : <p className="text-slate-600">(none)</p>}</div>
+        </div>
+      ))}
+      <p className="text-[10px] text-slate-600">Creative {d.oldId ?? '—'} → {d.newId ?? '—'}</p>
     </div>
   );
 }

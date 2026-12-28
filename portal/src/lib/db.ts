@@ -1160,6 +1160,16 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       PRIMARY KEY (account_id, event_key, client_id))`,
     `CREATE INDEX IF NOT EXISTS idx_meta_activity_client_view_client ON meta_activity_client_view (client_id, decision)`,
     `ALTER TABLE clients ADD COLUMN IF NOT EXISTS show_marketing_changes BOOLEAN NOT NULL DEFAULT false`,
+    // Migration 053 (lib/metaCreativeDiff.ts): "Ad updated" before → after. One
+    // normalized snapshot per creative id (creatives never change once made) and
+    // small thumbnails for their images / videos (Meta's URLs expire).
+    `CREATE TABLE IF NOT EXISTS meta_creative_snapshots (
+      creative_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, ok BOOLEAN NOT NULL,
+      data JSONB NOT NULL, fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+    `CREATE TABLE IF NOT EXISTS meta_activity_asset_thumbs (
+      account_id TEXT NOT NULL, asset_key TEXT NOT NULL, bytes BYTEA NOT NULL,
+      content_type TEXT NOT NULL DEFAULT 'image/jpeg', fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (account_id, asset_key))`,
   ]) await pool.query(sql).catch(() => {});
 })();
 
