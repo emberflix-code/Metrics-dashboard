@@ -51,7 +51,7 @@ export interface LogViewer { userId: string; seeAll: boolean; canPublish: boolea
 export interface LogFilters {
   since: string; until: string; // YYYY-MM-DD, inclusive, agency (ET) days
   clientId?: string;
-  /** A staff user id (their linked Meta people), 'actor:<id>' for one Meta person, or 'unlinked'. */
+  /** A staff user id (their linked Meta people), 'actor:<id>' for one Meta person, 'name:<Meta name>' (all of a person's per-business IDs), or 'unlinked'. */
   marketer?: string;
   accountId?: string;
   categories?: ChangeCategory[];
@@ -78,7 +78,8 @@ export interface LogResult {
   rows: LogRow[];
   truncated: boolean;
   /** Changes per marketer and category (non-minor) in the filtered set. */
-  summary: { marketer: string; total: number; byCategory: Partial<Record<ChangeCategory, number>> }[];
+  /** `filter` = the marketer filter value that shows only this person (their login, or their Meta name). */
+  summary: { marketer: string; filter: string; total: number; byCategory: Partial<Record<ChangeCategory, number>> }[];
   restrictedToOwn: boolean;
   ownActorCount: number;
 }
@@ -224,6 +225,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   if (f.marketer === 'unlinked') where.push(`a.user_id IS NULL`);
   else if (f.marketer && /^[0-9a-f-]{36}$/i.test(f.marketer)) where.push(`a.user_id = ${p(f.marketer)}`);
   else if (f.marketer && f.marketer.startsWith('actor:')) where.push(`e.actor_id = ${p(f.marketer.slice(6))}`);
+  else if (f.marketer && f.marketer.startsWith('name:')) where.push(`lower(trim(e.actor_name)) = lower(trim(${p(f.marketer.slice(5, 205))}))`);
   where.push(`COALESCE(a.kind, 'person') <> 'ignore'`);
 
   const rows = await query<DbRow>(`${ROW_SQL} WHERE ${where.join(' AND ')} ORDER BY e.event_time DESC LIMIT ${MAX_ROWS + 1}`, params);
@@ -263,11 +265,11 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
     out.push(row);
   }
 
-  const sum = new Map<string, { marketer: string; total: number; byCategory: Partial<Record<ChangeCategory, number>> }>();
+  const sum = new Map<string, { marketer: string; filter: string; total: number; byCategory: Partial<Record<ChangeCategory, number>> }>();
   for (const r of out) {
     if (r.minor) continue;
     const k = r.marketerEmail || r.actorName || 'Unknown';
-    const s = sum.get(k) ?? { marketer: k, total: 0, byCategory: {} };
+    const s = sum.get(k) ?? { marketer: k, filter: r.marketerUserId ?? `name:${r.actorName}`, total: 0, byCategory: {} };
     s.total++;
     s.byCategory[r.category] = (s.byCategory[r.category] ?? 0) + 1;
     sum.set(k, s);

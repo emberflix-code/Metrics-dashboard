@@ -160,24 +160,61 @@ export function dayLabel(d: Date): string {
 export type Item = { kind: 'row'; r: LogRow } | { kind: 'bulk'; key: string; rows: LogRow[] };
 export interface Day { day: string; label: string; count: number; items: Item[] }
 /** Changes per ET day; runs of 3+ of the same change by one person on one campaign within 15 min fold into one line. */
-export function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
-  const out: Day[] = [];
+/** Fold runs of 3+ of the same change by one person on one campaign within 15 min into one line. Rows newest first. */
+export function foldBulk(rows: LogRow[], bulk: boolean): Item[] {
+  const items: Item[] = [];
   const sig = (r: LogRow) => `${r.actorId}|${r.eventType}|${r.clientId ?? r.accountId}|${r.campaignId ?? ''}`;
   for (const r of rows) {
-    const t = new Date(r.time);
-    const dayKey = etKey(t);
-    let day = out[out.length - 1];
-    if (!day || day.day !== dayKey) { day = { day: dayKey, label: dayLabel(t), count: 0, items: [] }; out.push(day); }
-    day.count++;
-    const last = day.items[day.items.length - 1];
+    const last = items[items.length - 1];
     const prev = !last ? null : last.kind === 'row' ? last.r : last.rows[last.rows.length - 1];
-    if (bulk && last && prev && sig(prev) === sig(r) && Math.abs(new Date(prev.time).getTime() - t.getTime()) <= 15 * 60_000) {
-      if (last.kind === 'row') day.items[day.items.length - 1] = { kind: 'bulk', key: rowKey(last.r), rows: [last.r, r] };
+    if (bulk && last && prev && sig(prev) === sig(r) && Math.abs(new Date(prev.time).getTime() - new Date(r.time).getTime()) <= 15 * 60_000) {
+      if (last.kind === 'row') items[items.length - 1] = { kind: 'bulk', key: rowKey(last.r), rows: [last.r, r] };
       else last.rows.push(r);
-    } else day.items.push({ kind: 'row', r });
+    } else items.push({ kind: 'row', r });
   }
-  for (const d of out) d.items = d.items.flatMap((it): Item[] => (it.kind === 'bulk' && it.rows.length < 3 ? it.rows.map(r => ({ kind: 'row' as const, r })) : [it]));
-  return out;
+  return items.flatMap((it): Item[] => (it.kind === 'bulk' && it.rows.length < 3 ? it.rows.map(r => ({ kind: 'row' as const, r })) : [it]));
+}
+
+/** Changes per ET day, newest first. */
+export function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
+  const out: { day: string; label: string; rows: LogRow[] }[] = [];
+  for (const r of rows) {
+    const t = new Date(r.time);
+    const k = etKey(t);
+    let day = out[out.length - 1];
+    if (!day || day.day !== k) { day = { day: k, label: dayLabel(t), rows: [] }; out.push(day); }
+    day.rows.push(r);
+  }
+  return out.map(d => ({ day: d.day, label: d.label, count: d.rows.length, items: foldBulk(d.rows, bulk) }));
+}
+
+export interface ClientGroup {
+  key: string; clientId: string | null; clientName: string; accountId: string;
+  rows: LogRow[]; items: Item[]; flagged: number; people: string[]; cats: [ChangeCategory, number][];
+}
+export interface ClientDay { day: string; label: string; count: number; groups: ClientGroup[]; items: Item[] }
+
+/** Changes per ET day, then per client (the client with the latest change first); bulk edits folded inside each client. */
+export function groupByClientDay(rows: LogRow[], bulk: boolean): ClientDay[] {
+  return groupByDay(rows, false).map(d => {
+    const dayRows = d.items.map(it => (it.kind === 'row' ? it.r : it.rows[0]));
+    const by = new Map<string, LogRow[]>();
+    for (const r of dayRows) {
+      const k = r.clientId ?? `acct:${r.accountId}`;
+      by.set(k, [...(by.get(k) ?? []), r]);
+    }
+    const groups = Array.from(by.entries()).map(([k, rs]): ClientGroup => {
+      const cats = new Map<ChangeCategory, number>();
+      for (const r of rs) cats.set(r.category, (cats.get(r.category) ?? 0) + 1);
+      return {
+        key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? `No client — ad account ${rs[0].accountId}`, accountId: rs[0].accountId,
+        rows: rs, items: foldBulk(rs, bulk), flagged: rs.filter(r => r.flags?.some(f => !f.fixed)).length,
+        people: Array.from(new Set(rs.map(r => r.marketerEmail ?? r.actorName))),
+        cats: Array.from(cats.entries()).sort((x, y) => y[1] - x[1]),
+      };
+    });
+    return { day: d.day, label: d.label, count: d.count, groups, items: [] };
+  });
 }
 
 export function bulkTitle(rows: LogRow[]): string {

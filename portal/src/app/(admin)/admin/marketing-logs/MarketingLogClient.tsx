@@ -5,7 +5,7 @@ import QaPanel from './QaPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 import {
-  CAT_CLS, fmtEt, rowKey, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
+  CAT_CLS, fmtEt, rowKey, groupByClientDay, type ClientGroup, type Item, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
 } from './logUi';
 
 interface ClientOpt { id: string; name: string; rollup: boolean; shows: boolean }
@@ -54,6 +54,10 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
   const [bulkOpen, setBulkOpen] = useState<Set<string>>(new Set());
   const toggleBulk = (k: string) => setBulkOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [groupBulk, setGroupBulk] = useState(true);
+  const [byClient, setByClient] = useState(true);
+  const [clientOpen, setClientOpen] = useState<Set<string>>(new Set());
+  const [allOpen, setAllOpen] = useState(false);
+  const toggleClient = (k: string) => setClientOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const [onlyFlagged, setOnlyFlagged] = useState(false);
 
   const qs = useMemo(() => {
@@ -157,12 +161,97 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
   const clientOpt = clients.find(c => c.id === client);
   const flaggedCount = useMemo(() => rows.filter(r => openFlags(r.flags).length).length, [rows]);
   const shownRows = useMemo(() => (onlyFlagged ? rows.filter(r => r.flags?.length) : rows), [rows, onlyFlagged]);
-  const days = useMemo(() => groupByDay(shownRows, groupBulk), [shownRows, groupBulk]);
+  const days = useMemo(() => (byClient ? groupByClientDay(shownRows, groupBulk) : groupByDay(shownRows, groupBulk).map(d => ({ ...d, groups: [] as ClientGroup[] }))), [shownRows, groupBulk, byClient]);
   const catCounts = useMemo(() => { const m: Partial<Record<ChangeCategory, number>> = {}; for (const r of rows) m[r.category] = (m[r.category] ?? 0) + 1; return m; }, [rows]);
   const filtersOn = !!client || !!marketer || cats.size > 0 || !!search.trim() || minor || review || onlyFlagged;
   const resetFilters = () => { setClient(''); setMarketer(''); setCats(new Set()); setSearch(''); setMinor(false); setReview(false); setOnlyFlagged(false); };
 
   const COLS = data?.canPublish ? 6 : 4;
+
+  function renderItem(it: Item) {
+    if (it.kind === 'row') return renderRow(it.r);
+    return (
+                  <Fragment key={`bulk:${it.key}`}>
+                    <tr className="border-t border-slate-800/70 align-top bg-slate-900/30 hover:bg-slate-900/50">
+                      {data?.canPublish && (
+                        <td className="px-2 py-2.5 text-center">
+                          {it.rows.some(reviewable) && (
+                            <input type="checkbox" aria-label="Select all changes in this group"
+                              checked={it.rows.filter(reviewable).every(r => selected.has(rowKey(r)))}
+                              onChange={e => setSelected(s => { const n = new Set(s); for (const r of it.rows.filter(reviewable)) { if (e.target.checked) n.add(rowKey(r)); else n.delete(rowKey(r)); } return n; })} />
+                          )}
+                        </td>
+                      )}
+                      <td className="px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap">{fmtClock(it.rows[it.rows.length - 1].time)}<span className="block text-slate-600">– {fmtClock(it.rows[0].time)}</span></td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[it.rows[0].category]}`}>{CATEGORY_LABEL[it.rows[0].category]}</span>
+                          <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
+                        </div>
+                        <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
+                        {it.rows.some(r => openFlags(r.flags).length) && (
+                          <div className="mt-1 text-[11px] text-red-300">⚠ {it.rows.filter(r => openFlags(r.flags).length).length} of these {it.rows.length} may be a mistake — expand to see which</div>
+                        )}
+                        {isLibrary(it.rows[0]) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {it.rows.slice(0, 12).map(r => <LibraryThumb key={r.eventKey} accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} size="sm" />)}
+                            {it.rows.length > 12 && <span className="self-center text-[11px] text-slate-500">+{it.rows.length - 12} more</span>}
+                          </div>
+                        )}
+                        <button type="button" onClick={() => toggleBulk(it.key)} className="mt-1 text-[11px] text-blue-300 hover:underline">
+                          {bulkOpen.has(it.key) ? '▾ Hide the' : '▸ Show all'} {it.rows.length} changes
+                        </button>
+                      </td>
+                      <td className="px-3 py-2.5"><Who r={it.rows[0]} /></td>
+                      <td className="px-3 py-2.5 text-xs text-slate-600">—</td>
+                      {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(it.rows)}</td>}
+                    </tr>
+                    {bulkOpen.has(it.key) && it.rows.map(r => renderRow(r, true))}
+                  </Fragment>
+    );
+  }
+
+  function renderClientGroup(g: ClientGroup) {
+    const open = !!client || allOpen || clientOpen.has(g.key);
+    const rev = g.rows.filter(reviewable);
+    const first = g.rows[g.rows.length - 1].time, latest = g.rows[0].time;
+    return (
+      <Fragment key={g.key}>
+        <tr className={`border-t border-slate-800 align-top cursor-pointer bg-slate-900/50 hover:bg-slate-900/80 ${g.flagged ? 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]' : ''}`}
+          onClick={() => toggleClient(g.key)}>
+          {data?.canPublish && (
+            <td className="px-2 py-2.5 text-center" onClick={e => e.stopPropagation()}>
+              {rev.length > 0 && (
+                <input type="checkbox" aria-label={`Select ${g.clientName}'s changes`} checked={rev.every(r => selected.has(rowKey(r)))}
+                  onChange={e => setSelected(s => { const n = new Set(s); for (const r of rev) { if (e.target.checked) n.add(rowKey(r)); else n.delete(rowKey(r)); } return n; })} />
+              )}
+            </td>
+          )}
+          <td className="px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap">{fmtClock(latest)}{first !== latest && <span className="block text-slate-600">from {fmtClock(first)}</span>}</td>
+          <td className="px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-slate-500" aria-hidden="true">{open ? '▾' : '▸'}</span>
+              {g.clientId && data?.canClients
+                ? <a href={`/admin/clients/${g.clientId}`} onClick={e => e.stopPropagation()} className="font-semibold text-slate-100 hover:text-blue-300 hover:underline">{g.clientName}</a>
+                : <span className={`font-semibold ${g.clientId ? 'text-slate-100' : 'text-slate-400'}`}>{g.clientName}</span>}
+              <span className="text-xs text-slate-400">{g.rows.length} change{g.rows.length === 1 ? '' : 's'}</span>
+              {g.cats.slice(0, 4).map(([c, n]) => <span key={c} className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[c]}`}>{CATEGORY_LABEL[c]} {n}</span>)}
+              {g.flagged > 0 && <span className="rounded-full border border-red-500/40 bg-red-500/10 px-1.5 text-[10px] text-red-200">⚠ {g.flagged} possible mistake{g.flagged === 1 ? '' : 's'}</span>}
+            </div>
+          </td>
+          <td className="px-3 py-2.5">
+            <div className="flex items-center gap-1">
+              {g.people.slice(0, 3).map(p => <span key={p} title={p}><Avatar name={p} /></span>)}
+              <span className="ml-1 truncate text-xs text-slate-400">{g.people.slice(0, 2).map(shortName).join(', ')}{g.people.length > 2 ? ` +${g.people.length - 2}` : ''}</span>
+            </div>
+          </td>
+          <td className="px-3 py-2.5 text-xs text-slate-600">{g.rows.some(r => r.note) ? `${g.rows.filter(r => r.note).length} note(s)` : ''}</td>
+          {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(g.rows)}</td>}
+        </tr>
+        {open && g.items.map(renderItem)}
+      </Fragment>
+    );
+  }
 
   function renderRow(r: LogRow, nested = false) {
     const k = rowKey(r);
@@ -285,6 +374,7 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
             <option value="">Everyone</option>
             {data.marketers.map(m => <option key={m.value} value={m.value}>{m.label}{m.linked ? '' : ' (not linked)'}</option>)}
             <option value="unlinked">All people not linked to a login</option>
+            {marketer.startsWith('name:') && <option value={marketer}>{marketer.slice(5)}</option>}
           </select>
         )}
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search changes, names, notes"
@@ -292,6 +382,14 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
         <label className="flex items-center gap-1.5 text-xs text-slate-400" title="Automatic status flips and setup defaults">
           <input type="checkbox" checked={minor} onChange={e => setMinor(e.target.checked)} /> Show minor
         </label>
+        <label className="flex items-center gap-1.5 text-xs text-slate-400" title="One line per client per day; click it to see that client's changes">
+          <input type="checkbox" checked={byClient} onChange={e => setByClient(e.target.checked)} /> Group by client
+        </label>
+        {byClient && !client && (
+          <button type="button" onClick={() => { setAllOpen(v => !v); setClientOpen(new Set()); }} className="text-xs text-slate-400 hover:text-white hover:underline">
+            {allOpen ? 'Collapse all' : 'Expand all'}
+          </button>
+        )}
         <label className="flex items-center gap-1.5 text-xs text-slate-400" title="Fold runs of the same change by the same person on one campaign into one line">
           <input type="checkbox" checked={groupBulk} onChange={e => setGroupBulk(e.target.checked)} /> Group bulk edits
         </label>
@@ -343,8 +441,14 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
       {/* Summary strip: changes per person */}
       {data && data.summary.length > 0 && (
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {data.summary.slice(0, 10).map(s => (
-            <div key={s.marketer} className="min-w-[170px] rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+          {data.summary.slice(0, 12).map(s => {
+            const active = marketer === s.filter;
+            return (
+            <div key={s.marketer} role="button" tabIndex={0} aria-pressed={active}
+              title={active ? 'Showing only this person — click to show everyone' : `Show only ${shortName(s.marketer)}'s changes`}
+              onClick={() => { setMarketer(active ? '' : s.filter); if (active) setCats(new Set()); }}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setMarketer(active ? '' : s.filter); } }}
+              className={`min-w-[170px] cursor-pointer rounded-xl border px-3 py-2 transition-colors ${active ? 'border-blue-500/60 bg-blue-500/10 ring-1 ring-blue-500/40' : 'border-slate-800 bg-slate-900/60 hover:border-slate-600 hover:bg-slate-900'}`}>
               <div className="flex items-center gap-2">
                 <Avatar name={s.marketer} />
                 <div className="min-w-0">
@@ -353,12 +457,21 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
                 </div>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1">
-                {Object.entries(s.byCategory).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).slice(0, 3).map(([c, n]) => (
-                  <span key={c} className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[c as ChangeCategory]}`}>{CATEGORY_LABEL[c as ChangeCategory]} {n}</span>
-                ))}
+                {Object.entries(s.byCategory).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0)).slice(0, 4).map(([c, n]) => {
+                  const cat = c as ChangeCategory;
+                  const on = active && cats.size === 1 && cats.has(cat);
+                  return (
+                    <button key={c} type="button" title={`Show only ${shortName(s.marketer)}'s ${CATEGORY_LABEL[cat].toLowerCase()} changes`}
+                      onClick={e => { e.stopPropagation(); if (on) { setCats(new Set()); } else { setMarketer(s.filter); setCats(new Set([cat])); } }}
+                      className={`rounded-full border px-1.5 text-[10px] hover:brightness-150 ${CAT_CLS[cat]} ${on ? 'ring-1 ring-white/60' : ''}`}>
+                      {CATEGORY_LABEL[cat]} {n}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -399,48 +512,10 @@ export default function MarketingLogClient({ clients, initial, canClients }: { c
               <Fragment key={d.day}>
                 <tr className="bg-slate-900/80">
                   <td colSpan={COLS} className="px-3 py-1.5 text-xs font-semibold text-slate-300">
-                    {d.label} <span className="font-normal text-slate-500">· {d.count} change{d.count === 1 ? '' : 's'}</span>
+                    {d.label} <span className="font-normal text-slate-500">· {d.count} change{d.count === 1 ? '' : 's'}{byClient ? ` · ${d.groups.length} client${d.groups.length === 1 ? '' : 's'}` : ''}</span>
                   </td>
                 </tr>
-                {d.items.map(it => it.kind === 'row' ? renderRow(it.r) : (
-                  <Fragment key={`bulk:${it.key}`}>
-                    <tr className="border-t border-slate-800/70 align-top bg-slate-900/30 hover:bg-slate-900/50">
-                      {data?.canPublish && (
-                        <td className="px-2 py-2.5 text-center">
-                          {it.rows.some(reviewable) && (
-                            <input type="checkbox" aria-label="Select all changes in this group"
-                              checked={it.rows.filter(reviewable).every(r => selected.has(rowKey(r)))}
-                              onChange={e => setSelected(s => { const n = new Set(s); for (const r of it.rows.filter(reviewable)) { if (e.target.checked) n.add(rowKey(r)); else n.delete(rowKey(r)); } return n; })} />
-                          )}
-                        </td>
-                      )}
-                      <td className="px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap">{fmtClock(it.rows[it.rows.length - 1].time)}<span className="block text-slate-600">– {fmtClock(it.rows[0].time)}</span></td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className={`rounded-full border px-1.5 text-[10px] ${CAT_CLS[it.rows[0].category]}`}>{CATEGORY_LABEL[it.rows[0].category]}</span>
-                          <span className="font-medium text-slate-100">{bulkTitle(it.rows)}</span>
-                        </div>
-                        <Context r={it.rows[0]} canClients={!!data?.canClients} hideObject />
-                        {it.rows.some(r => openFlags(r.flags).length) && (
-                          <div className="mt-1 text-[11px] text-red-300">⚠ {it.rows.filter(r => openFlags(r.flags).length).length} of these {it.rows.length} may be a mistake — expand to see which</div>
-                        )}
-                        {isLibrary(it.rows[0]) && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5">
-                            {it.rows.slice(0, 12).map(r => <LibraryThumb key={r.eventKey} accountId={r.accountId} eventKey={r.eventKey} onZoom={setZoom} size="sm" />)}
-                            {it.rows.length > 12 && <span className="self-center text-[11px] text-slate-500">+{it.rows.length - 12} more</span>}
-                          </div>
-                        )}
-                        <button type="button" onClick={() => toggleBulk(it.key)} className="mt-1 text-[11px] text-blue-300 hover:underline">
-                          {bulkOpen.has(it.key) ? '▾ Hide the' : '▸ Show all'} {it.rows.length} changes
-                        </button>
-                      </td>
-                      <td className="px-3 py-2.5"><Who r={it.rows[0]} /></td>
-                      <td className="px-3 py-2.5 text-xs text-slate-600">—</td>
-                      {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(it.rows)}</td>}
-                    </tr>
-                    {bulkOpen.has(it.key) && it.rows.map(r => renderRow(r, true))}
-                  </Fragment>
-                ))}
+                {byClient ? d.groups.map(renderClientGroup) : d.items.map(renderItem)}
               </Fragment>
             ))}
           </tbody>
