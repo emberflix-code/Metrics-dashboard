@@ -5,6 +5,7 @@ import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET
 import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
 import { adDaysFor, AD_DAYS_LABEL } from '@/lib/coach/adDays';
+import { cplBand, cplLimits } from '@/lib/coach/cplBands';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
@@ -464,6 +465,13 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         ? `${money(s)} spent of ${money(b)} this month${typeof t === 'number' ? `; ${money(t)} due by yesterday` : ''} (${v < 100 ? 'under' : 'over'} pace). Ads run ${days}.`
         : undefined;
       return <span className={`text-[12px] px-1.5 py-0.5 rounded ${tone}`} title={tip}>{formatMetric(key, v)}</span>;
+    }
+    if ((key === 'cpl' || key === 'g_cpl') && typeof v === 'number') {
+      const band = cplBand(c.name, v);
+      const { yellowFrom, redFrom } = cplLimits(c.name);
+      const tone = band === 'green' ? 'bg-emerald-500/15 text-emerald-300' : band === 'yellow' ? 'bg-amber-500/15 text-amber-300' : 'bg-rose-500/15 text-rose-300';
+      return <span className={`text-[12px] px-1.5 py-0.5 rounded ${tone}`}
+        title={`Green under ${money(yellowFrom)}, yellow ${money(yellowFrom)}–${money(redFrom - 0.01)}, red ${money(redFrom)} and up`}>{formatMetric(key, v)}</span>;
     }
     if ((key === 'spend' || key === 'g_spend' || key === 'total_spend' || key === 'mtd_spend') && v === 0) return <span className="text-slate-500">{formatMetric(key, v)}</span>;
     return formatMetric(key, v);
