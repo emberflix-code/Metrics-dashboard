@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, can, isSuperadmin } from '@/lib/staffAuth';
 import { logRange } from '@/lib/marketingLog';
-import { listQa, markChecked, raiseIssue, resolveIssue } from '@/lib/marketingQa';
+import { listQa, markChecked, raiseIssue, resolveIssue, undoCheck } from '@/lib/marketingQa';
+import { TARGET_RE } from '@/lib/marketingTargets';
 
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -19,25 +20,20 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ ...r, range }, NO_STORE);
 }
 
-// { op: 'check' | 'uncheck' | 'issue' | 'fixed' | 'reopen' | 'withdraw', ... }
+// { op: 'check' | 'uncheck' | 'issue' | 'fixed' | 'reopen' | 'withdraw', clientId, authorKey, day, campaignId ('' = the whole client), ... }
 export async function POST(req: NextRequest) {
   const staff = await requireStaffApi('marketer.view');
   if (staff instanceof NextResponse) return staff;
   const b = await req.json().catch(() => ({}));
   const op = String(b.op || '');
-  const clientId = String(b.clientId || '');
-  if (!UUID.test(clientId)) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
+  const t = { clientId: String(b.clientId || ''), authorKey: String(b.authorKey || ''), day: String(b.day || ''), campaignId: String(b.campaignId ?? '') };
+  if (!UUID.test(t.clientId) || !KEY.test(t.authorKey) || !DAY.test(t.day) || Number.isNaN(Date.parse(t.day)) || !TARGET_RE.test(t.campaignId)) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
+  const note = String(b.note ?? '');
   let r: { ok: boolean; error?: string };
-  if (op === 'check' || op === 'uncheck') {
-    const authorKey = String(b.authorKey || ''), day = String(b.day || '');
-    if (!KEY.test(authorKey) || !DAY.test(day)) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
-    r = await markChecked(staff, { clientId, authorKey, day, checkedThrough: String(b.checkedThrough || ''), comment: String(b.comment ?? ''), undo: op === 'uncheck' });
-  } else {
-    const accountId = String(b.accountId || ''), eventKey = String(b.eventKey || '');
-    if (!/^\d+$/.test(accountId) || !/^[0-9a-f]{40}$/.test(eventKey)) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
-    if (op === 'issue') r = await raiseIssue(staff, { accountId, eventKey, clientId, note: String(b.note ?? '') });
-    else if (op === 'fixed' || op === 'reopen' || op === 'withdraw') r = await resolveIssue({ ...staff, canManage: can(staff, 'users.manage') }, { accountId, eventKey, clientId, action: op, note: String(b.note ?? '') });
-    else return NextResponse.json({ error: 'Bad request' }, { status: 400 });
-  }
+  if (op === 'check') r = await markChecked(staff, t, { checkedThrough: String(b.checkedThrough || ''), comment: String(b.comment ?? '') });
+  else if (op === 'uncheck') r = await undoCheck(staff, t);
+  else if (op === 'issue') r = await raiseIssue(staff, t, note);
+  else if (op === 'fixed' || op === 'reopen' || op === 'withdraw') r = await resolveIssue({ ...staff, canManage: can(staff, 'users.manage') }, t, op, note);
+  else return NextResponse.json({ error: 'Bad request' }, { status: 400 });
   return r.ok ? NextResponse.json({ ok: true }) : NextResponse.json({ error: r.error }, { status: 400 });
 }

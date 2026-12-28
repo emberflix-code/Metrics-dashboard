@@ -1163,10 +1163,6 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       actor_id TEXT PRIMARY KEY, actor_name TEXT NOT NULL DEFAULT '',
       user_id UUID REFERENCES users(id) ON DELETE SET NULL,
       kind TEXT NOT NULL DEFAULT 'person', set_by UUID, set_at TIMESTAMPTZ)`,
-    `CREATE TABLE IF NOT EXISTS meta_activity_notes (
-      account_id TEXT NOT NULL, event_key TEXT NOT NULL, note TEXT NOT NULL,
-      author_id UUID, author_email TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (account_id, event_key))`,
     // One row per (change, client) an admin decided on: approved (client_text shown
     // to the client) or kept internal. No row = not reviewed = never shown.
     `CREATE TABLE IF NOT EXISTS meta_activity_client_view (
@@ -1188,16 +1184,6 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       PRIMARY KEY (account_id, asset_key))`,
     // Migration 054 (lib/marketingQa.ts): QA — a marketer checks another's changes,
     // one client × author × ET day at a time; issues raised on single changes.
-    `CREATE TABLE IF NOT EXISTS meta_activity_qa (
-      client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE, author_key TEXT NOT NULL, qa_day DATE NOT NULL,
-      checked_by UUID, checked_email TEXT NOT NULL DEFAULT '', checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      checked_through TIMESTAMPTZ NOT NULL, comment TEXT NOT NULL DEFAULT '',
-      PRIMARY KEY (client_id, author_key, qa_day))`,
-    `CREATE TABLE IF NOT EXISTS meta_activity_qa_issues (
-      account_id TEXT NOT NULL, event_key TEXT NOT NULL, client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
-      note TEXT NOT NULL, raised_by UUID, raised_email TEXT NOT NULL DEFAULT '', raised_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      fixed_by UUID, fixed_email TEXT, fixed_at TIMESTAMPTZ, fix_note TEXT NOT NULL DEFAULT '',
-      PRIMARY KEY (account_id, event_key, client_id))`,
     // Possible-mistake tags hidden by staff ("not a mistake" / dealt with), per change and tag (migration 060).
     `CREATE TABLE IF NOT EXISTS meta_activity_flag_hidden (
       account_id TEXT NOT NULL, event_key TEXT NOT NULL, code TEXT NOT NULL,
@@ -1210,6 +1196,18 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       cc_emails TEXT[] NOT NULL DEFAULT '{}', last_run_et_date TEXT, last_run_at TIMESTAMPTZ,
       last_result TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
     // Migration 065: who checks, and whose changes need no check (NULL = defaults in lib/marketingQa.ts).
+    // Migration 066 (lib/marketingTargets.ts): notes, QA checks and issues per client or campaign and ET day.
+    `CREATE TABLE IF NOT EXISTS marketing_log_notes (
+      scope TEXT NOT NULL, day DATE NOT NULL, note TEXT NOT NULL,
+      author_id UUID, author_email TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY (scope, day))`,
+    `CREATE TABLE IF NOT EXISTS marketing_qa_checks (
+      client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE, author_key TEXT NOT NULL, qa_day DATE NOT NULL, campaign_id TEXT NOT NULL DEFAULT '',
+      checked_by UUID, checked_email TEXT NOT NULL DEFAULT '', checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      checked_through TIMESTAMPTZ NOT NULL, comment TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, author_key, qa_day, campaign_id))`,
+    `CREATE TABLE IF NOT EXISTS marketing_qa_issues (
+      client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE, author_key TEXT NOT NULL, qa_day DATE NOT NULL, campaign_id TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL, raised_by UUID, raised_email TEXT NOT NULL DEFAULT '', raised_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      fixed_by UUID, fixed_email TEXT, fixed_at TIMESTAMPTZ, fix_note TEXT NOT NULL DEFAULT '', PRIMARY KEY (client_id, author_key, qa_day, campaign_id))`,
     `ALTER TABLE qa_reminder_settings ADD COLUMN IF NOT EXISTS checker_ids UUID[], ADD COLUMN IF NOT EXISTS exempt_ids UUID[]`,
   ]) await pool.query(sql).catch(() => {});
 })();

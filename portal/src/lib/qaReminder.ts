@@ -4,6 +4,7 @@
 import { query } from './db';
 import { refreshAllActivity } from './metaActivity';
 import { listQa, listQaPeople, viewerKeys, type QaBundle } from './marketingQa';
+import { needsCheck } from './marketingTargets';
 import { deliveryAddress, EMAIL_RE, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
 
 /** A restart may delay a send, but never by more than this: a "4 PM" reminder shouldn't arrive at midnight. */
@@ -81,7 +82,7 @@ export interface QaReminderPreview { pending: number; to: string[]; cc: string[]
 export async function buildQaReminder(day = etNow().date): Promise<QaReminderPreview> {
   const [settings, mail] = await Promise.all([getQaReminder(), getEmailSettings()]);
   const { bundles } = await listQa({ id: NOBODY }, { since: day, until: day });
-  const pending = bundles.filter(b => b.status === 'todo' || b.status === 'recheck')
+  const pending = bundles.filter(b => b.toCheck)
     .sort((a, b) => a.clientName.localeCompare(b.clientName) || a.authorLabel.localeCompare(b.authorLabel));
 
   const users = (await listQaPeople()).filter(p => p.checker);
@@ -95,7 +96,7 @@ export async function buildQaReminder(day = etNow().date): Promise<QaReminderPre
   }
 
   const n = pending.length, items = `${n} item${n === 1 ? '' : 's'}`;
-  const line = (b: QaBundle) => `• ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
+  const line = (b: QaBundle) => `• ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : b.campaigns.some(c => !needsCheck(c)) ? `${b.campaigns.filter(needsCheck).length} of ${b.campaigns.length} campaigns not checked, changed` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
   const base = process.env.NEXTAUTH_URL;
   if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');
   const subject = `Reminder: ${items} from today still waiting for a QA check (${dayLabel(day)})`;

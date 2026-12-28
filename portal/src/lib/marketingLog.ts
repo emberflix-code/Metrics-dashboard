@@ -13,6 +13,7 @@
 // Visibility rule (2026-12-23): staff-only. A client sees a change only when an
 // admin approved it (meta_activity_client_view.decision = 'approved', with the
 // client wording) AND the client's show_marketing_changes switch is on.
+import { etDay, noteKey, type LogNote } from './marketingTargets';
 import { query } from './db';
 import { matchesCampaignFilter } from './meta';
 import { loadMarketerScope, type MarketerClient } from './marketerScope';
@@ -68,7 +69,6 @@ export interface LogRow {
   level: string; objectName: string; campaignId: string | null; campaignName: string | null;
   category: ChangeCategory; text: string; minor: boolean; suggestedClientText: string;
   clientId: string | null; clientName: string | null; clientShows: boolean;
-  note: string | null; noteBy: string | null;
   decision: 'approved' | 'internal' | null; clientText: string | null; decidedBy: string | null;
   /** Possible mistakes (lib/metaActivityFlags.ts). */
   flags: ChangeFlag[];
@@ -76,6 +76,8 @@ export interface LogRow {
 
 export interface LogResult {
   rows: LogRow[];
+  /** Notes on the clients / campaigns in range, by noteKey(). */
+  notes: Record<string, LogNote>;
   truncated: boolean;
   /** Changes per marketer and category (non-minor) in the filtered set. */
   /** `filter` = the marketer filter value that shows only this person (their login, or their Meta name). */
@@ -90,7 +92,6 @@ interface DbRow {
   actor_id: string; actor_name: string; application_name: string; object_type: string; object_id: string; object_name: string;
   campaign_id: string | null; campaign_name: string | null; extra_data: unknown;
   user_id: string | null; user_email: string | null; kind: string | null;
-  note: string | null; note_by: string | null;
   decisions: Decided[] | null;
 }
 
@@ -189,13 +190,11 @@ const ROW_SQL = `
          e.event_type, e.translated_event_type, e.actor_id, e.actor_name, e.application_name,
          e.object_type, e.object_id, e.object_name, e.campaign_id, e.campaign_name, e.extra_data,
          a.user_id, u.email AS user_email, a.kind,
-         n.note, n.author_email AS note_by,
          (SELECT json_agg(json_build_object('client_id', cv.client_id, 'decision', cv.decision, 'client_text', cv.client_text, 'decided_email', cv.decided_email))
             FROM meta_activity_client_view cv WHERE cv.account_id = e.account_id AND cv.event_key = e.event_key) AS decisions
     FROM meta_activity_events e
     LEFT JOIN marketer_meta_actors a ON a.actor_id = e.actor_id
-    LEFT JOIN users u ON u.id = a.user_id
-    LEFT JOIN meta_activity_notes n ON n.account_id = e.account_id AND n.event_key = e.event_key`;
+    LEFT JOIN users u ON u.id = a.user_id`;
 
 export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<LogResult> {
   const params: unknown[] = [];
@@ -211,7 +210,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   const scope = await loadMarketerScope({ includeInactive: true });
   const filterClient = f.clientId ? scope.clientById.get(f.clientId) : undefined;
   if (f.clientId) {
-    if (!filterClient) return { rows: [], truncated: false, summary: [], restrictedToOwn: false, ownActorCount: 0 };
+    if (!filterClient) return { rows: [], notes: {}, truncated: false, summary: [], restrictedToOwn: false, ownActorCount: 0 };
     where.push(`e.account_id = ANY(${p(filterClient.adAccountIds)}::text[])`);
   }
 
@@ -235,6 +234,9 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
   const showsMap = new Map(showsRows.map(x => [x.id, x.show_marketing_changes]));
   const flagMap = await loadFlags(rows.slice(0, MAX_ROWS), ctx);
 
+  const notes = await loadNotes(f.since, f.until);
+  const noteText = (row: LogRow) => { const d = etDay(row.time); return [row.clientId && notes[noteKey({ clientId: row.clientId }, d)]?.note, row.campaignId && notes[noteKey({ campaignId: row.campaignId }, d)]?.note]; };
+
   const q = (f.search || '').trim().toLowerCase();
   const cats = f.categories?.length ? new Set(f.categories) : null;
   const out: LogRow[] = [];
@@ -255,13 +257,12 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
       level: fm.level, objectName: r.object_name, campaignId: r.campaign_id, campaignName: r.campaign_name,
       category: fm.category, text: fm.text, minor: fm.minor, suggestedClientText: fm.clientText,
       clientId: client?.id ?? null, clientName: client?.name ?? null, clientShows: shows,
-      note: r.note, noteBy: r.note_by,
       decision: d?.decision === 'approved' || d?.decision === 'internal' ? d.decision : null,
       clientText: d?.client_text ?? null, decidedBy: viewer.canPublish ? d?.decided_email ?? null : null,
       flags: (flagMap.get(r.event_key) ?? []).filter(fl => viewer.superadmin || !fl.hidden),
     };
     if (f.toReview && !(row.clientId && row.clientShows && !row.decision && !row.minor)) continue;
-    if (q && ![row.text, row.objectName, row.campaignName, row.actorName, row.clientName, row.note, row.marketerEmail].some(s => (s || '').toLowerCase().includes(q))) continue;
+    if (q && ![row.text, row.objectName, row.campaignName, row.actorName, row.clientName, row.marketerEmail, ...noteText(row)].some(s => (s || '').toLowerCase().includes(q))) continue;
     out.push(row);
   }
 
@@ -274,7 +275,7 @@ export async function listChanges(viewer: LogViewer, f: LogFilters): Promise<Log
     s.byCategory[r.category] = (s.byCategory[r.category] ?? 0) + 1;
     sum.set(k, s);
   }
-  return { rows: out, truncated, summary: Array.from(sum.values()).sort((a, b) => b.total - a.total), restrictedToOwn, ownActorCount: own.length };
+  return { rows: out, notes, truncated, summary: Array.from(sum.values()).sort((a, b) => b.total - a.total), restrictedToOwn, ownActorCount: own.length };
 }
 
 /** Possible-mistake tags for the loaded events (every one, minor included, so "undone" pairs are seen). */
@@ -331,18 +332,26 @@ async function eventForClient(accountId: string, eventKey: string, clientId: str
   return ctx.attribute(row.account_id, row.campaign_id, row.campaign_name).all.has(clientId) ? row : null;
 }
 
-export async function setNote(staff: { id: string; email: string }, accountId: string, eventKey: string, note: string): Promise<{ ok: boolean; error?: string }> {
-  const [ev] = await query(`SELECT 1 FROM meta_activity_events WHERE account_id = $1 AND event_key = $2`, [accountId, eventKey]);
-  if (!ev) return { ok: false, error: 'Change not found.' };
+async function loadNotes(since: string, until: string): Promise<Record<string, LogNote>> {
+  const rows = await query<{ scope: string; day: string; note: string; author_email: string }>(
+    `SELECT scope, to_char(day, 'YYYY-MM-DD') AS day, note, author_email FROM marketing_log_notes WHERE day BETWEEN $1::date AND $2::date`, [since, until]);
+  return Object.fromEntries(rows.map(r => [`${r.scope}|${r.day}`, { note: r.note, by: r.author_email }]));
+}
+
+/** Note on one client's or campaign's changes on an ET day; empty text removes it. */
+export async function setNote(staff: { id: string; email: string }, target: { clientId: string } | { campaignId: string }, day: string, note: string): Promise<{ ok: boolean; error?: string }> {
+  const [found] = 'clientId' in target
+    ? await query(`SELECT 1 FROM clients WHERE id = $1`, [target.clientId])
+    : await query(`SELECT 1 FROM meta_activity_events WHERE campaign_id = $1 AND event_time >= ($2::date::timestamp AT TIME ZONE 'America/New_York')
+        AND event_time < (($2::date + 1)::timestamp AT TIME ZONE 'America/New_York') LIMIT 1`, [target.campaignId, day]);
+  if (!found) return { ok: false, error: 'Nothing to put a note on.' };
+  const scope = noteKey(target, day).split('|')[0];
   const text = note.trim().slice(0, 2000);
-  if (!text) {
-    await query(`DELETE FROM meta_activity_notes WHERE account_id = $1 AND event_key = $2`, [accountId, eventKey]);
-    return { ok: true };
-  }
-  await query(
-    `INSERT INTO meta_activity_notes (account_id, event_key, note, author_id, author_email) VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (account_id, event_key) DO UPDATE SET note = EXCLUDED.note, author_id = EXCLUDED.author_id, author_email = EXCLUDED.author_email, created_at = now()`,
-    [accountId, eventKey, text, staff.id, staff.email]);
+  if (!text) await query(`DELETE FROM marketing_log_notes WHERE scope = $1 AND day = $2::date`, [scope, day]);
+  else await query(
+    `INSERT INTO marketing_log_notes (scope, day, note, author_id, author_email) VALUES ($1, $2::date, $3, $4, $5)
+     ON CONFLICT (scope, day) DO UPDATE SET note = EXCLUDED.note, author_id = EXCLUDED.author_id, author_email = EXCLUDED.author_email, updated_at = now()`,
+    [scope, day, text, staff.id, staff.email]);
   return { ok: true };
 }
 

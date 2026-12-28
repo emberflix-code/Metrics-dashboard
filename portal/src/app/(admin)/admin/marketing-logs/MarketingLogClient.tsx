@@ -6,6 +6,7 @@ import QaPanel from './QaPanel';
 import QaReminderPanel from './QaReminderPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
+import { etDay, noteKey, NO_CAMPAIGN } from '@/lib/marketingTargets';
 import {
   CAT_CLS, fmtEt, rowKey, groupByClientDay, type ClientGroup, type Item, Lightbox, LibraryThumb, CreativeDiffPanel, fmtClock, shortName, groupByDay, bulkTitle, bulkDecision, ChangeText, Context, Avatar, Who, isLibrary, openFlags, flagTint, Flags,
 } from './logUi';
@@ -128,12 +129,13 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
     finally { setBusy(false); }
   }
 
-  async function saveNote(r: LogRow) {
+  type NoteTarget = { clientId: string } | { campaignId: string };
+  async function saveNote(target: NoteTarget, day: string) {
     setBusy(true);
     try {
       const res = await fetch('/api/marketer/log/note', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accountId: r.accountId, eventKey: r.eventKey, note: noteDraft }),
+        body: JSON.stringify({ ...target, day, note: noteDraft }),
       });
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `HTTP ${res.status}`); }
       setNoting(null);
@@ -142,11 +144,35 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
     finally { setBusy(false); }
   }
 
+  /** The note on a client's or campaign's changes that day: read, add, edit. */
+  function noteCell(target: NoteTarget, day: string) {
+    const k = noteKey(target, day), n = data?.notes[k];
+    return noting === k ? (
+      <div className="space-y-1">
+        <textarea value={noteDraft} onChange={e => setNoteDraft(e.target.value)} rows={2} maxLength={2000} autoFocus
+          className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white" placeholder="Why, or who ran it (internal)" />
+        <div className="flex gap-2">
+          <button type="button" disabled={busy} onClick={() => saveNote(target, day)} className="text-blue-400 hover:underline">Save</button>
+          <button type="button" onClick={() => setNoting(null)} className="text-slate-500 hover:underline">Cancel</button>
+        </div>
+      </div>
+    ) : (
+      <button type="button" onClick={() => { setNoting(k); setNoteDraft(n?.note ?? ''); }} className="text-left">
+        {n ? <span className="whitespace-pre-wrap break-words text-slate-300">{n.note}<span className="block text-[10px] text-slate-500">{n.by}</span></span>
+          : <span className="text-slate-600 hover:text-slate-400">+ {'clientId' in target ? 'client' : 'campaign'} note</span>}
+      </button>
+    );
+  }
+  const notesOn = (r: LogRow) => {
+    const d = etDay(r.time);
+    return { client: r.clientId ? data?.notes[noteKey({ clientId: r.clientId }, d)]?.note ?? '' : '', campaign: r.campaignId ? data?.notes[noteKey({ campaignId: r.campaignId }, d)]?.note ?? '' : '' };
+  };
+
   function exportCsv() {
     if (!data) return;
-    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Note', 'Client decision', 'Client wording', 'Possible mistake'];
+    const head = ['Time (UTC)', 'Marketer', 'Meta person', 'Tool', 'Client', 'Campaign', 'Level', 'Object', 'Type', 'Change', 'Client note', 'Campaign note', 'Client decision', 'Client wording', 'Possible mistake'];
     const lines = [head.join(',')].concat(data.rows.map(r => [
-      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, r.note ?? '', r.decision ?? '', r.clientText ?? '', (r.flags ?? []).map(f => `${f.text}${f.fixed ? ` (${f.fixed})` : f.later ? ` (${f.later})` : ''}`).join(' | '),
+      r.time, r.marketerEmail ?? '', r.actorName, r.app, r.clientName ?? '', r.campaignName ?? '', r.level, r.objectName, CATEGORY_LABEL[r.category], r.text, notesOn(r).client, notesOn(r).campaign, r.decision ?? '', r.clientText ?? '', (r.flags ?? []).map(f => `${f.text}${f.fixed ? ` (${f.fixed})` : f.later ? ` (${f.later})` : ''}`).join(' | '),
     ].map(csvCell).join(',')));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const a = document.createElement('a');
@@ -206,7 +232,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
                         </button>
                       </td>
                       <td className="px-3 py-2.5"><Who r={it.rows[0]} /></td>
-                      <td className="px-3 py-2.5 text-xs text-slate-600">—</td>
+                      <td />
                       {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(it.rows)}</td>}
                     </tr>
                     {bulkOpen.has(it.key) && it.rows.map(r => renderRow(r, true))}
@@ -248,10 +274,26 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
               <span className="ml-1 truncate text-xs text-slate-400">{g.people.slice(0, 2).map(shortName).join(', ')}{g.people.length > 2 ? ` +${g.people.length - 2}` : ''}</span>
             </div>
           </td>
-          <td className="px-3 py-2.5 text-xs text-slate-600">{g.rows.some(r => r.note) ? `${g.rows.filter(r => r.note).length} note(s)` : ''}</td>
+          <td className="px-3 py-2.5 text-xs" onClick={e => e.stopPropagation()}>
+            {g.clientId && noteCell({ clientId: g.clientId }, g.day)}
+            {(() => { const n = g.campaigns.filter(c => data?.notes[noteKey({ campaignId: c.id }, g.day)]).length; return !open && n > 0 && <span className="block text-[10px] text-slate-500">{n} campaign note{n === 1 ? '' : 's'}</span>; })()}
+          </td>
           {data?.canPublish && <td className="px-3 py-2.5 text-xs text-slate-500">{bulkDecision(g.rows)}</td>}
         </tr>
-        {open && g.items.map(renderItem)}
+        {open && g.campaigns.map(c => (
+          <Fragment key={c.id}>
+            <tr className="border-t border-slate-800/70 bg-slate-900/30 align-top">
+              {data?.canPublish && <td />}
+              <td />
+              <td className="px-3 py-2 text-xs" colSpan={2}>
+                <span className="font-semibold text-slate-200 break-all">{c.name}</span> <span className="text-slate-500">{c.rows.length} change{c.rows.length === 1 ? '' : 's'}</span>
+              </td>
+              <td className="px-3 py-2 text-xs">{c.id !== NO_CAMPAIGN && noteCell({ campaignId: c.id }, g.day)}</td>
+              {data?.canPublish && <td />}
+            </tr>
+            {c.items.map(renderItem)}
+          </Fragment>
+        ))}
       </Fragment>
     );
   }
@@ -282,22 +324,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
             )}
           </td>
           <td className="px-3 py-2.5"><Who r={r} /></td>
-          <td className="px-3 py-2.5 text-xs">
-            {noting === k ? (
-              <div className="space-y-1">
-                <textarea value={noteDraft} onChange={e => setNoteDraft(e.target.value)} rows={2} maxLength={2000} autoFocus
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-xs text-white" placeholder="Why, or who ran it (internal)" />
-                <div className="flex gap-2">
-                  <button type="button" disabled={busy} onClick={() => saveNote(r)} className="text-blue-400 hover:underline">Save</button>
-                  <button type="button" onClick={() => setNoting(null)} className="text-slate-500 hover:underline">Cancel</button>
-                </div>
-              </div>
-            ) : (
-              <button type="button" onClick={() => { setNoting(k); setNoteDraft(r.note ?? ''); }} className="text-left">
-                {r.note ? <span className="text-slate-300">{r.note}<span className="block text-[10px] text-slate-500">{r.noteBy}</span></span> : <span className="text-slate-600 hover:text-slate-400">+ note</span>}
-              </button>
-            )}
-          </td>
+          <td className="px-3 py-2.5 text-xs text-slate-500">{!byClient && [notesOn(r).client, notesOn(r).campaign].filter(Boolean).map((n, i) => <span key={i} className="block whitespace-pre-wrap break-words">{n}</span>)}</td>
           {data?.canPublish && (
             <td className="px-3 py-2.5 text-xs">
               {!r.clientId ? <span className="text-slate-600">—</span>
@@ -502,7 +529,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
               <th className="w-20 px-3 py-2 text-left whitespace-nowrap">Time (ET)</th>
               <th className="px-3 py-2 text-left">Change</th>
               <th className="w-48 px-3 py-2 text-left">Who</th>
-              <th className="w-48 px-3 py-2 text-left">Note</th>
+              <th className="w-48 px-3 py-2 text-left" title="Notes go on a client or a campaign, per day. Turn on “Group by client” to add one.">Note</th>
               {data?.canPublish && <th className="w-56 px-3 py-2 text-left">Client sees</th>}
             </tr>
           </thead>

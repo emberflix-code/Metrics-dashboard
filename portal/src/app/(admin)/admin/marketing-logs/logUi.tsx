@@ -2,6 +2,7 @@
 
 // Shared pieces of the Marketing logs page (change rows, tags, before/after panel), used by the log and the QA view.
 import { useEffect, useState } from 'react';
+import { byCampaign } from '@/lib/marketingTargets';
 import type { LogRow } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 
@@ -190,7 +191,7 @@ export function groupByDay(rows: LogRow[], bulk: boolean): Day[] {
 
 export interface ClientGroup {
   key: string; clientId: string | null; clientName: string; accountId: string;
-  rows: LogRow[]; items: Item[]; flagged: number; people: string[]; cats: [ChangeCategory, number][];
+  day: string; rows: LogRow[]; campaigns: { id: string; name: string; rows: LogRow[]; items: Item[] }[]; flagged: number; people: string[]; cats: [ChangeCategory, number][];
 }
 export interface ClientDay { day: string; label: string; count: number; groups: ClientGroup[]; items: Item[] }
 
@@ -208,7 +209,7 @@ export function groupByClientDay(rows: LogRow[], bulk: boolean): ClientDay[] {
       for (const r of rs) cats.set(r.category, (cats.get(r.category) ?? 0) + 1);
       return {
         key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? `No client — ad account ${rs[0].accountId}`, accountId: rs[0].accountId,
-        rows: rs, items: foldBulk(rs, bulk), flagged: rs.filter(r => openFlags(r.flags).length).length,
+        day: d.day, rows: rs, campaigns: byCampaign(rs).map(c => ({ ...c, items: foldBulk(c.rows, bulk) })), flagged: rs.filter(r => openFlags(r.flags).length).length,
         people: Array.from(new Set(rs.map(r => r.marketerEmail ?? r.actorName))),
         cats: Array.from(cats.entries()).sort((x, y) => y[1] - x[1]),
       };

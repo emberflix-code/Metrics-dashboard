@@ -2,31 +2,37 @@
 //
 // Unit of work = a "bundle": every non-minor change one person made on one
 // client in one agency (ET) day. Anyone may check a bundle except its author.
-// The checker marks it OK (meta_activity_qa, with the newest change time it
-// covered, so later changes that day send it back to "to check") and/or raises
-// an issue on single changes (meta_activity_qa_issues), which the author marks
-// fixed. Changes by automated rules / API tools have no author to check and
+// The checker works on the whole client item or on one campaign in it, never on
+// a single change: marks it OK (marketing_qa_checks, with the newest change time
+// it covered, so later changes that day send it back to "to check") and/or raises
+// an issue (marketing_qa_issues), which the author marks fixed. Changes by automated rules / API tools have no author to check and
 // are left out. Some people's work needs no check at all (superadmins pick them,
 // QaReminderPanel): their bundles are 'exempt'. Staff only; nothing here reaches clients.
 import { query } from './db';
 import { listChanges, type LogRow } from './marketingLog';
 import { RULE_ACTOR } from './metaActivityFormat';
+import { byCampaign, campaignKeyOf, etDay, needsCheck, WHOLE_CLIENT } from './marketingTargets';
 
-export type QaStatus = 'issue' | 'todo' | 'recheck' | 'ok' | 'exempt';
+export type QaStatus = 'issue' | 'todo' | 'partial' | 'recheck' | 'ok' | 'exempt';
 
 export interface QaIssue {
-  accountId: string; eventKey: string; note: string; raisedEmail: string; raisedAt: string;
+  note: string; raisedEmail: string; raisedAt: string; raisedByMe: boolean;
   fixedEmail: string | null; fixedAt: string | null; fixNote: string;
 }
+export interface QaCheck { email: string; at: string; comment: string; mine: boolean }
+
+/** One campaign in a bundle. Its changes are the bundle's rows with this campaignKeyOf(). */
+export interface QaCampaign { id: string; name: string; changes: number; status: QaStatus; newSince: number; check: QaCheck | null; issue: QaIssue | null }
 
 export interface QaBundle {
   key: string; clientId: string; clientName: string; authorKey: string; authorLabel: string; day: string;
   rows: LogRow[]; flagged: number; status: QaStatus; mine: boolean;
-  checkedEmail: string | null; checkedAt: string | null; comment: string; newSince: number;
-  issues: QaIssue[]; openIssues: number;
+  /** On the whole client item; campaigns carry their own. */
+  check: QaCheck | null; issue: QaIssue | null;
+  campaigns: QaCampaign[]; newSince: number; openIssues: number;
+  /** Someone still has to look: an issue on one campaign doesn't settle the others. */
+  toCheck: boolean;
 }
-
-const etDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 
 /** Author of a change: the portal login when the Meta person is linked, else the Meta name (one person has an ID per business). */
 export function authorKeyOf(r: Pick<LogRow, 'marketerUserId' | 'actorName'>): string {
@@ -39,7 +45,7 @@ export async function viewerKeys(userId: string): Promise<Set<string>> {
   return new Set([`user:${userId}`, ...rows.map(r => `name:${r.n}`)]);
 }
 
-const STATUS_ORDER: Record<QaStatus, number> = { issue: 0, todo: 1, recheck: 2, ok: 3, exempt: 4 };
+const STATUS_ORDER: Record<QaStatus, number> = { issue: 0, todo: 1, partial: 2, recheck: 3, ok: 4, exempt: 5 };
 
 // Until a superadmin saves other choices. Bradley Dean is the only one handling Alloy, so nobody cross-checks that work.
 const DEFAULT_CHECKERS = ['jane.deleon@gym-members-now.com', 'mitchie.ajido@gym-members-now.com', 'kemberly.magsino@gym-members-now.com'];
@@ -79,7 +85,7 @@ export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { 
       b = {
         key, clientId: r.clientId!, clientName: r.clientName ?? '', authorKey, authorLabel: r.marketerEmail ?? r.actorName, day,
         rows: [], flagged: 0, status: 'todo', mine: mineKeys.has(authorKey),
-        checkedEmail: null, checkedAt: null, comment: '', newSince: 0, issues: [], openIssues: 0,
+        check: null, issue: null, campaigns: [], newSince: 0, openIssues: 0, toCheck: false,
       };
       byKey.set(key, b);
     }
@@ -89,96 +95,102 @@ export async function listQa(viewer: { id: string; superadmin?: boolean }, f: { 
   const bundles = Array.from(byKey.values());
   if (!bundles.length) return { bundles, truncated: res.truncated };
 
-  const checks = await query<{ client_id: string; author_key: string; qa_day: string; checked_email: string; checked_at: string; checked_through: string; comment: string }>(
-    `SELECT client_id, author_key, to_char(qa_day, 'YYYY-MM-DD') AS qa_day, checked_email, checked_at::text, checked_through::text, comment
-       FROM meta_activity_qa WHERE qa_day BETWEEN $1::date AND $2::date AND client_id = ANY($3::uuid[])`,
-    [f.since, f.until, Array.from(new Set(bundles.map(b => b.clientId)))]);
-  const checkMap = new Map(checks.map(c => [`${c.client_id}|${c.author_key}|${c.qa_day}`, c]));
-  const issues = await query<{ account_id: string; event_key: string; client_id: string; note: string; raised_email: string; raised_at: string; fixed_email: string | null; fixed_at: string | null; fix_note: string }>(
-    `SELECT account_id, event_key, client_id::text, note, raised_email, raised_at::text, fixed_email, fixed_at::text, fix_note
-       FROM meta_activity_qa_issues WHERE event_key = ANY($1::text[])`, [rows.map(r => r.eventKey)]);
-  const issueMap = new Map(issues.map(i => [`${i.account_id}:${i.event_key}:${i.client_id}`, i]));
+  const args = [f.since, f.until, Array.from(new Set(bundles.map(b => b.clientId)))];
+  const checks = await query<{ k: string; campaign_id: string; checked_by: string | null; checked_email: string; checked_at: string; checked_through: string; comment: string }>(
+    `SELECT client_id || '|' || author_key || '|' || to_char(qa_day, 'YYYY-MM-DD') AS k, campaign_id, checked_by::text, checked_email, checked_at::text, checked_through::text, comment
+       FROM marketing_qa_checks WHERE qa_day BETWEEN $1::date AND $2::date AND client_id = ANY($3::uuid[])`, args);
+  const checkMap = new Map(checks.map(c => [`${c.k}|${c.campaign_id}`, c]));
+  const issues = await query<{ k: string; campaign_id: string; note: string; raised_by: string | null; raised_email: string; raised_at: string; fixed_email: string | null; fixed_at: string | null; fix_note: string }>(
+    `SELECT client_id || '|' || author_key || '|' || to_char(qa_day, 'YYYY-MM-DD') AS k, campaign_id, note, raised_by::text, raised_email, raised_at::text, fixed_email, fixed_at::text, fix_note
+       FROM marketing_qa_issues WHERE qa_day BETWEEN $1::date AND $2::date AND client_id = ANY($3::uuid[])`, args);
+  const issueMap = new Map(issues.map(i => [`${i.k}|${i.campaign_id}`, i]));
 
   for (const b of bundles) {
-    for (const r of b.rows) {
-      const i = issueMap.get(`${r.accountId}:${r.eventKey}:${b.clientId}`);
-      if (i) b.issues.push({ accountId: i.account_id, eventKey: i.event_key, note: i.note, raisedEmail: i.raised_email, raisedAt: i.raised_at, fixedEmail: i.fixed_email, fixedAt: i.fixed_at, fixNote: i.fix_note });
+    const isExempt = exempt.has(b.authorKey);
+    const checkOf = (campaign: string): { check: QaCheck | null; through: number } => {
+      const c = checkMap.get(`${b.key}|${campaign}`);
+      return c ? { check: { email: c.checked_email, at: c.checked_at, comment: c.comment, mine: c.checked_by === viewer.id }, through: new Date(c.checked_through).getTime() } : { check: null, through: 0 };
+    };
+    const issueOf = (campaign: string): QaIssue | null => {
+      const i = issueMap.get(`${b.key}|${campaign}`);
+      return i ? { note: i.note, raisedEmail: i.raised_email, raisedAt: i.raised_at, raisedByMe: i.raised_by === viewer.id, fixedEmail: i.fixed_email, fixedAt: i.fixed_at, fixNote: i.fix_note } : null;
+    };
+    const whole = checkOf(WHOLE_CLIENT);
+    b.check = whole.check; b.issue = issueOf(WHOLE_CLIENT);
+    let covered = 0;
+    for (const g of byCampaign(b.rows)) {
+      const own = checkOf(g.id), issue = issueOf(g.id), through = Math.max(whole.through, own.through);
+      const left = g.rows.filter(r => new Date(r.time).getTime() > through).length;
+      covered += g.rows.length - left;
+      const newSince = through ? left : 0;
+      b.newSince += newSince;
+      b.campaigns.push({ id: g.id, name: g.name, changes: g.rows.length, check: own.check, issue, newSince,
+        status: issue && !issue.fixedAt ? 'issue' : isExempt ? 'exempt' : !left ? 'ok' : newSince ? 'recheck' : 'todo' });
     }
-    b.openIssues = b.issues.filter(i => !i.fixedAt).length;
-    const c = checkMap.get(b.key);
-    if (c) {
-      b.checkedEmail = c.checked_email; b.checkedAt = c.checked_at; b.comment = c.comment;
-      const through = new Date(c.checked_through).getTime();
-      b.newSince = b.rows.filter(r => new Date(r.time).getTime() > through).length;
-    }
-    b.status = b.openIssues ? 'issue' : exempt.has(b.authorKey) ? 'exempt' : !c ? 'todo' : b.newSince ? 'recheck' : 'ok';
+    b.openIssues = [b.issue, ...b.campaigns.map(c => c.issue)].filter(i => i && !i.fixedAt).length;
+    b.toCheck = !isExempt && !(b.issue && !b.issue.fixedAt) && b.campaigns.some(needsCheck);
+    b.status = b.openIssues ? 'issue' : isExempt ? 'exempt' : covered === b.rows.length ? 'ok' : b.newSince ? 'recheck' : covered ? 'partial' : 'todo';
   }
   bundles.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.flagged - a.flagged || b.day.localeCompare(a.day) || a.clientName.localeCompare(b.clientName));
   return { bundles, truncated: res.truncated };
 }
 
-/** The author of one stored change, as an author key (for "you can't check your own work"). */
-async function authorOfEvent(accountId: string, eventKey: string): Promise<string | null> {
-  const [r] = await query<{ user_id: string | null; actor_name: string }>(
-    `SELECT a.user_id::text, e.actor_name FROM meta_activity_events e LEFT JOIN marketer_meta_actors a ON a.actor_id = e.actor_id
-      WHERE e.account_id = $1 AND e.event_key = $2`, [accountId, eventKey]);
-  return r ? authorKeyOf({ marketerUserId: r.user_id, actorName: r.actor_name }) : null;
+/** What a check or issue is on: one author's work on a client that ET day; campaignId '' = all of it. */
+export interface QaTarget { clientId: string; authorKey: string; day: string; campaignId: string }
+type Result = { ok: boolean; error?: string };
+const KEY_SQL = `client_id = $1 AND author_key = $2 AND qa_day = $3::date AND campaign_id = $4`;
+const keyOf = (t: QaTarget) => [t.clientId, t.authorKey, t.day, t.campaignId];
+
+/** Refuses your own work, and targets with no changes. */
+async function refuse(viewer: { id: string }, t: QaTarget): Promise<string | null> {
+  if ((await viewerKeys(viewer.id)).has(t.authorKey)) return 'You can’t QA your own changes — ask another marketer.';
+  const { bundles } = await listQa({ id: viewer.id }, { since: t.day, until: t.day, clientId: t.clientId });
+  const b = bundles.find(x => x.authorKey === t.authorKey);
+  return b && (t.campaignId === WHOLE_CLIENT || b.rows.some(r => campaignKeyOf(r) === t.campaignId)) ? null : 'Those changes weren’t found. Reload the page.';
 }
 
-export async function markChecked(
-  viewer: { id: string; email: string },
-  input: { clientId: string; authorKey: string; day: string; checkedThrough: string; comment?: string; undo?: boolean },
-): Promise<{ ok: boolean; error?: string }> {
-  if ((await viewerKeys(viewer.id)).has(input.authorKey)) return { ok: false, error: 'You can’t QA your own changes — ask another marketer.' };
-  if (input.undo) {
-    await query(`DELETE FROM meta_activity_qa WHERE client_id = $1 AND author_key = $2 AND qa_day = $3::date AND checked_by = $4`, [input.clientId, input.authorKey, input.day, viewer.id]);
-    return { ok: true };
-  }
+export async function markChecked(viewer: { id: string; email: string }, t: QaTarget, input: { checkedThrough: string; comment?: string }): Promise<Result> {
   if (Number.isNaN(Date.parse(input.checkedThrough))) return { ok: false, error: 'Bad request.' };
+  const no = await refuse(viewer, t);
+  if (no) return { ok: false, error: no };
   await query(
-    `INSERT INTO meta_activity_qa (client_id, author_key, qa_day, checked_by, checked_email, checked_through, comment)
-     VALUES ($1, $2, $3::date, $4, $5, $6::timestamptz, $7)
-     ON CONFLICT (client_id, author_key, qa_day) DO UPDATE SET checked_by = EXCLUDED.checked_by, checked_email = EXCLUDED.checked_email,
+    `INSERT INTO marketing_qa_checks (client_id, author_key, qa_day, campaign_id, checked_by, checked_email, checked_through, comment)
+     VALUES ($1, $2, $3::date, $4, $5, $6, LEAST($7::timestamptz, now()), $8)
+     ON CONFLICT (client_id, author_key, qa_day, campaign_id) DO UPDATE SET checked_by = EXCLUDED.checked_by, checked_email = EXCLUDED.checked_email,
        checked_at = now(), checked_through = EXCLUDED.checked_through, comment = EXCLUDED.comment`,
-    [input.clientId, input.authorKey, input.day, viewer.id, viewer.email, input.checkedThrough, (input.comment ?? '').trim().slice(0, 1000)]);
+    [...keyOf(t), viewer.id, viewer.email, input.checkedThrough, (input.comment ?? '').trim().slice(0, 1000)]);
   return { ok: true };
 }
 
-export async function raiseIssue(
-  viewer: { id: string; email: string },
-  input: { accountId: string; eventKey: string; clientId: string; note: string },
-): Promise<{ ok: boolean; error?: string }> {
-  const author = await authorOfEvent(input.accountId, input.eventKey);
-  if (!author) return { ok: false, error: 'Change not found.' };
-  if ((await viewerKeys(viewer.id)).has(author)) return { ok: false, error: 'You can’t QA your own changes — ask another marketer.' };
-  const note = input.note.trim().slice(0, 2000);
+export async function undoCheck(viewer: { id: string }, t: QaTarget): Promise<Result> {
+  const gone = await query(`DELETE FROM marketing_qa_checks WHERE ${KEY_SQL} AND checked_by = $5 RETURNING 1`, [...keyOf(t), viewer.id]);
+  return gone.length ? { ok: true } : { ok: false, error: 'Only the person who checked it can undo it.' };
+}
+
+export async function raiseIssue(viewer: { id: string; email: string }, t: QaTarget, rawNote: string): Promise<Result> {
+  const note = rawNote.trim().slice(0, 2000);
   if (!note) return { ok: false, error: 'Say what’s wrong.' };
+  const no = await refuse(viewer, t);
+  if (no) return { ok: false, error: no };
   await query(
-    `INSERT INTO meta_activity_qa_issues (account_id, event_key, client_id, note, raised_by, raised_email)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (account_id, event_key, client_id) DO UPDATE SET note = EXCLUDED.note, raised_by = EXCLUDED.raised_by,
+    `INSERT INTO marketing_qa_issues (client_id, author_key, qa_day, campaign_id, note, raised_by, raised_email) VALUES ($1, $2, $3::date, $4, $5, $6, $7)
+     ON CONFLICT (client_id, author_key, qa_day, campaign_id) DO UPDATE SET note = EXCLUDED.note, raised_by = EXCLUDED.raised_by,
        raised_email = EXCLUDED.raised_email, raised_at = now(), fixed_by = NULL, fixed_email = NULL, fixed_at = NULL, fix_note = ''`,
-    [input.accountId, input.eventKey, input.clientId, note, viewer.id, viewer.email]);
+    [...keyOf(t), note, viewer.id, viewer.email]);
   return { ok: true };
 }
 
 /** Author (or anyone) marks an issue fixed / reopens it; the person who raised it (or a users.manage login) can withdraw it. */
-export async function resolveIssue(
-  viewer: { id: string; email: string; canManage: boolean },
-  input: { accountId: string; eventKey: string; clientId: string; action: 'fixed' | 'reopen' | 'withdraw'; note?: string },
-): Promise<{ ok: boolean; error?: string }> {
-  const [i] = await query<{ raised_by: string | null }>(
-    `SELECT raised_by::text FROM meta_activity_qa_issues WHERE account_id = $1 AND event_key = $2 AND client_id = $3`, [input.accountId, input.eventKey, input.clientId]);
+export async function resolveIssue(viewer: { id: string; email: string; canManage: boolean }, t: QaTarget, action: 'fixed' | 'reopen' | 'withdraw', note = ''): Promise<Result> {
+  const [i] = await query<{ raised_by: string | null }>(`SELECT raised_by::text FROM marketing_qa_issues WHERE ${KEY_SQL}`, keyOf(t));
   if (!i) return { ok: false, error: 'Issue not found.' };
-  if (input.action === 'withdraw') {
+  if (action === 'withdraw') {
     if (i.raised_by !== viewer.id && !viewer.canManage) return { ok: false, error: 'Only the person who raised it can withdraw it.' };
-    await query(`DELETE FROM meta_activity_qa_issues WHERE account_id = $1 AND event_key = $2 AND client_id = $3`, [input.accountId, input.eventKey, input.clientId]);
-  } else if (input.action === 'fixed') {
-    await query(`UPDATE meta_activity_qa_issues SET fixed_by = $4, fixed_email = $5, fixed_at = now(), fix_note = $6 WHERE account_id = $1 AND event_key = $2 AND client_id = $3`,
-      [input.accountId, input.eventKey, input.clientId, viewer.id, viewer.email, (input.note ?? '').trim().slice(0, 1000)]);
+    await query(`DELETE FROM marketing_qa_issues WHERE ${KEY_SQL}`, keyOf(t));
+  } else if (action === 'fixed') {
+    await query(`UPDATE marketing_qa_issues SET fixed_by = $5, fixed_email = $6, fixed_at = now(), fix_note = $7 WHERE ${KEY_SQL}`, [...keyOf(t), viewer.id, viewer.email, note.trim().slice(0, 1000)]);
   } else {
-    await query(`UPDATE meta_activity_qa_issues SET fixed_by = NULL, fixed_email = NULL, fixed_at = NULL, fix_note = '' WHERE account_id = $1 AND event_key = $2 AND client_id = $3`,
-      [input.accountId, input.eventKey, input.clientId]);
+    await query(`UPDATE marketing_qa_issues SET fixed_by = NULL, fixed_email = NULL, fixed_at = NULL, fix_note = '' WHERE ${KEY_SQL}`, keyOf(t));
   }
   return { ok: true };
 }
