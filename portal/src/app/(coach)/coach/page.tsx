@@ -5,6 +5,8 @@ import { isGoogleOnlyClient } from '@/lib/meta';
 import { deliveryAddress, getEmailSettings } from '@/lib/mailer';
 import { getStaff, can } from '@/lib/staffAuth';
 import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
+import { clientsWithNote } from '@/lib/scorecard/notes';
+import { lastFullWeek } from '@/lib/scorecard/weeks';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +29,8 @@ export default async function CoachPage() {
   ]);
 
   const canEmail = !ctx.isAdmin || can(me?.staff, 'clients.secrets');
+  // Dot on the Scorecard icon: clubs with a coach note for last week.
+  const noted = new Set(await clientsWithNote(clients.filter(c => !c.isRollup).map(c => c.id), lastFullWeek().since).catch(() => [] as string[]));
 
   const rows: BoardClient[] = clients.map(c => ({
     id: c.id,
@@ -54,6 +58,7 @@ export default async function CoachPage() {
     ltvEnabled: c.ltvEnabled,
     hasLeadsSheet: c.hasLeadsSheet,
     email: canEmail && c.loginEmail ? emailInfo(c, email?.blockedDomains ?? 'gmn.com') : null,
+    hasScorecardNote: noted.has(c.id),
   }));
 
   if (!ctx.isAdmin && !ctx.coachName) {

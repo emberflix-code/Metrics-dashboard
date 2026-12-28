@@ -1341,6 +1341,16 @@ pool.query(`CREATE TABLE IF NOT EXISTS client_monthly_reports (
   ]) await pool.query(sql).catch(() => {});
 })();
 
+// Migration 062: coach notes on the weekly scorecard, one per club per Friday → Thursday week.
+pool.query(`CREATE TABLE IF NOT EXISTS scorecard_notes (
+  client_id   UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  week_since  DATE NOT NULL,
+  note        TEXT NOT NULL,
+  updated_by  TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (client_id, week_since)
+)`).catch(() => {});
+
 export async function query<T = Record<string, unknown>>(
   sql: string,
   params?: unknown[]

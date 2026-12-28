@@ -1,0 +1,31 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
+import { assertCoachOwnsClient } from '@/lib/coach/scope';
+import { weekFromSince } from '@/lib/scorecard/weeks';
+import { cleanNote, NOTE_MAX, saveNote } from '@/lib/scorecard/notes';
+
+// Save the coach's note for one club and one Friday → Thursday week; an empty
+// note deletes it. Coaches only on their own clubs, admins on any (same gate
+// as the scorecard itself). CSRF: middleware rejects cross-origin writes.
+export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
+  const ctx = await getCoachSession();
+  if (!ctx) return coachUnauthorized();
+  if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
+  const body = await req.json().catch(() => null);
+  const week = body ? weekFromSince(body.week) : null;
+  if (!week) return NextResponse.json({ error: 'Pick a Friday-to-Thursday week that has ended' }, { status: 400 });
+  if (typeof body.note !== 'string') return NextResponse.json({ error: 'Invalid note' }, { status: 400 });
+  const note = cleanNote(body.note);
+  if (note.length > NOTE_MAX) return NextResponse.json({ error: `Keep the note under ${NOTE_MAX} characters` }, { status: 400 });
+  try {
+    // "View as" sessions record the admin who actually typed it.
+    const u = ctx.session.user;
+    const by = u.impersonatedBy ? `${u.impersonatedBy.email} (as ${u.email || ''})` : u.email || '';
+    const saved = await saveNote(params.id, week.since, note, by);
+    return NextResponse.json({ note: saved }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.error('[COACH-SCORECARD-NOTE-ERR]', JSON.stringify({ clientId: params.id, week: week.since, message: message.slice(0, 200) }));
+    return NextResponse.json({ error: 'Could not save the note' }, { status: 500 });
+  }
+}

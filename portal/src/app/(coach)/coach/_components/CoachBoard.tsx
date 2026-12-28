@@ -11,6 +11,8 @@ import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
 import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
+import ScorecardModal from './ScorecardModal';
+import { lastFullWeek } from '@/lib/scorecard/weeks';
 import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
@@ -48,6 +50,8 @@ export interface BoardClient {
   hasLeadsSheet: boolean;
   /** Who gets this client's email; null = not allowed to see it, or no login. */
   email: ClientEmail | null;
+  /** A coach note exists on last week's scorecard. */
+  hasScorecardNote: boolean;
 }
 
 type Metrics = Record<string, number | null | undefined> & { error?: string };
@@ -142,6 +146,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   // Off by default: emails are set up once, not read daily.
   const [showEmails, setShowEmails] = useState(false);
   const [emailClient, setEmailClient] = useState<BoardClient | null>(null);
+  const [scorecardClient, setScorecardClient] = useState<BoardClient | null>(null);
+  // Notes saved in this session (for last week), over what the page loaded with.
+  const [noteEdits, setNoteEdits] = useState<Record<string, boolean>>({});
+  const lastWeek = useMemo(() => lastFullWeek().since, []);
   // Changed since the page loaded.
   const [emailEdits, setEmailEdits] = useState<Record<string, ClientEmail>>({});
   const closeEmail = useCallback(() => setEmailClient(null), []);
@@ -795,7 +803,19 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                               <span className="break-words">{c.name}</span>
                               {showEmails && c.email && <ClientEmailLine clientId={c.id} value={emailEdits[c.id] ?? c.email} onChange={v => setEmailEdits(s => ({ ...s, [c.id]: v }))} onEdit={() => setEmailClient(c)} />}
                             </div>
-                            {c.isRollup && <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>}
+                            {c.isRollup
+                              ? <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>
+                              : <button type="button" onClick={() => setScorecardClient(c)} aria-label={`Weekly scorecard for ${c.name}${(noteEdits[c.id] ?? c.hasScorecardNote) ? ' (note added for last week)' : ''}`}
+                                  className="group/sc relative shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-md text-emerald-400/70 hover:text-emerald-200 hover:bg-emerald-500/15 focus-visible:text-emerald-200 focus-visible:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/60 transition-colors">
+                                  {(noteEdits[c.id] ?? c.hasScorecardNote) && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-amber-400 ring-2 ring-slate-950" aria-hidden="true" />}
+                                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">
+                                    <rect x="3" y="3" width="14" height="14" rx="3" />
+                                    <path d="M7 13.5V11M10 13.5V7M13 13.5V9.5" />
+                                  </svg>
+                                  <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-1.5 whitespace-nowrap rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white shadow-lg opacity-0 -translate-x-1 group-hover/sc:opacity-100 group-hover/sc:translate-x-0 group-focus-visible/sc:opacity-100 group-focus-visible/sc:translate-x-0 transition-all duration-150 z-30">
+                                    {(noteEdits[c.id] ?? c.hasScorecardNote) ? 'Scorecard · note added' : 'Scorecard'}
+                                  </span>
+                                </button>}
                           </div>
                         </div>
                       </td>
@@ -832,6 +852,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}
+      {scorecardClient && <ScorecardModal club={scorecardClient} onClose={() => setScorecardClient(null)} onNoteSaved={(id, wk, has) => { if (wk === lastWeek) setNoteEdits(s => ({ ...s, [id]: has })); }} />}
       {emailClient?.email && <ClientEmailModal client={emailClient} initial={emailEdits[emailClient.id] ?? emailClient.email} onClose={closeEmail} onSaved={v => setEmailEdits(s => ({ ...s, [emailClient.id]: v }))} />}
       {insightsClient && <InsightsModal client={insightsClient} range={range} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsClient.id); }} />}
       <style>{`@keyframes coachload { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }

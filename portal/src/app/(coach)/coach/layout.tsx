@@ -31,6 +31,9 @@ export default async function CoachLayout({ children }: { children: React.ReactN
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <a href="/coach/scorecard" className="text-sm font-medium text-emerald-200 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 hover:border-emerald-400/60 px-3 py-2 rounded-lg transition-colors">
+              Weekly scorecard
+            </a>
             {showMarketer && (
               <a href="/marketer" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
                 ← Marketer
