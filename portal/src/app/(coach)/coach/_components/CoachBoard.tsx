@@ -744,6 +744,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                         <div className="flex items-stretch h-full">
                           <div className="w-1.5 shrink-0" style={{ backgroundColor: color.bar, opacity: 0.6 }} />
                           <div className="px-3 py-2 text-slate-100 flex items-center gap-2 min-w-0">
+                            <CplDot c={c} m={rangeMetrics[c.id]} />
                             <span className="min-w-0 break-words">{c.name}</span>
                             {c.isRollup && <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>}
                           </div>
@@ -792,6 +793,22 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         .coach-scroll::-webkit-scrollbar-corner { background: transparent; }`}</style>
     </div>
   );
+}
+
+// Dot before the client's name: combined Meta + Google cost per lead for the
+// picked dates, in the same bands as the CPL columns. Grey = no leads / not loaded.
+function CplDot({ c, m }: { c: BoardClient; m: Metrics | undefined }) {
+  const loaded = m && (m.spend !== undefined || m.g_spend !== undefined);
+  const spend = (c.hasMeta ? Number(m?.spend) || 0 : 0) + (c.hasGoogle ? Number(m?.g_spend) || 0 : 0);
+  const leads = (c.hasMeta ? Number(m?.leads) || 0 : 0) + (c.hasGoogle ? Math.round((Number(m?.g_leads) || 0) * 100) / 100 : 0);
+  const cpl = loaded ? costPerLead(spend, leads) : null;
+  const { yellowFrom, redFrom } = cplLimits(c.name);
+  const band = cpl === null ? null : cplBand(c.name, cpl);
+  const color = band === 'green' ? 'bg-emerald-400' : band === 'yellow' ? 'bg-amber-400' : band === 'red' ? 'bg-rose-500' : 'bg-slate-600';
+  const label = !loaded ? 'Cost per lead loading'
+    : cpl === null ? 'No leads in these dates'
+    : `Cost per lead (Meta + Google) ${money(cpl)}: ${band}. Green under ${money(yellowFrom)}, yellow ${money(yellowFrom)}–${money(redFrom - 0.01)}, red ${money(redFrom)} and up`;
+  return <span role="img" aria-label={label} title={label} className={`shrink-0 w-2.5 h-2.5 rounded-full ${color}`} />;
 }
 
 function Kpi({ label, value, sub, accent, dim }: { label: string; value: string | null; sub?: string; accent?: boolean; dim?: boolean }) {
