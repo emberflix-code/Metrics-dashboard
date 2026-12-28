@@ -667,7 +667,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         </button>
         {clients.some(c => c.email) && (
           <button type="button" onClick={() => setShowEmails(v => !v)} aria-pressed={showEmails} title="Show or hide who gets each client's email, under the client name"
-            className={`h-9 text-sm border rounded-lg px-3 ${showEmails ? 'border-blue-500 text-white bg-blue-500/10' : 'border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'}`}>
+            className={`h-9 text-sm border rounded-lg px-3 font-semibold ${showEmails ? 'border-yellow-400 text-yellow-300 bg-yellow-400/10' : 'border-yellow-400 bg-yellow-400 text-slate-950 hover:bg-yellow-300'}`}>
             {showEmails ? 'Hide client emails' : 'Client emails'}
           </button>
         )}
