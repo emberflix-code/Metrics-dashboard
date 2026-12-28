@@ -10,10 +10,13 @@ import { normalizeCustomerId } from '../googleAds';
 import { addDaysToISODate, daysBetweenISO } from '../dateRange';
 import type { CoachClient } from './scope';
 import { costPerLead } from './rounding';
+import { adDaysFor, budgetShareThrough } from './adDays';
 
 export type MetricRow = Partial<Record<
   'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta'
-  | 'monthly_budget' | 'mtd_spend' | 'pacing',
+  | 'monthly_budget' | 'mtd_spend' | 'pacing'
+  // Not a column: the budget share due by yesterday (for the pacing tooltip and group totals).
+  | 'pacing_target',
   number | null
 >>;
 
@@ -131,14 +134,14 @@ export async function computeBoardMetrics(clients: CoachClient[], keys: string[]
  * Month-to-date budget pacing, independent of the board's date range.
  * Month = the one containing `yesterday` (US Eastern board day), so on the
  * 1st it still shows the month that just ended. Spend = Meta + Google
- * (same cache sums as Total Spend). Pacing % = spend ÷ (budget × days so
- * far ÷ days in month) × 100; null when the client has no budget.
+ * (same cache sums as Total Spend). Pacing % = spend ÷ the budget share due
+ * by yesterday × 100, where the share counts only the days the client's ads
+ * normally run (adDays.ts: Alloy/Omega every day, others Sunday–Thursday).
+ * Null when the client has no budget, or no ad day has passed yet.
  */
 export async function computeMonthPacing(clients: CoachClient[], keys: string[], yesterday: string): Promise<Record<string, MetricRow>> {
   const want = new Set(keys);
   const monthStart = yesterday.slice(0, 8) + '01';
-  const [y, m, d] = yesterday.split('-').map(Number);
-  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const spend = want.has('mtd_spend') || want.has('pacing')
     ? await computeBoardMetrics(clients, ['total_spend'], monthStart, yesterday)
     : {};
@@ -149,7 +152,11 @@ export async function computeMonthPacing(clients: CoachClient[], keys: string[],
     const b = c.monthlyBudget;
     if (want.has('monthly_budget')) row.monthly_budget = b;
     if (want.has('mtd_spend')) row.mtd_spend = r2(s);
-    if (want.has('pacing')) row.pacing = b && b > 0 ? Math.round((s / (b * d / daysInMonth)) * 1000) / 10 : null;
+    if (want.has('pacing')) {
+      const target = b && b > 0 ? b * budgetShareThrough(yesterday, adDaysFor(c.name)) : null;
+      row.pacing_target = target === null ? null : r2(target);
+      row.pacing = target ? Math.round((s / target) * 1000) / 10 : null;
+    }
     out[c.id] = row;
   }
   return out;

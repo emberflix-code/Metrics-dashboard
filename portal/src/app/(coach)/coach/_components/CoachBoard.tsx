@@ -2,13 +2,20 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
-import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
+import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
+import { adDaysFor, AD_DAYS_LABEL } from '@/lib/coach/adDays';
 import { groupColorFor } from '@/lib/groupColors';
 import DateRangePicker from './DateRangePicker';
 import GlossaryButton from '@/components/GlossaryButton';
 import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
+import ReactivationSection from './ReactivationSection';
+import { openClientDashboard } from './openDashboard';
+import type { ReactivationClub } from '@/lib/coach/scope';
+
+// Key in prefs.collapsed for the Reactivations & Reviews section.
+const REACTIVATION_SECTION_KEY = '__reactivations';
 
 export interface BoardClient {
   id: string;
@@ -102,8 +109,8 @@ function configText(c: BoardClient, key: string): string {
   }
 }
 
-export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
-  clients: BoardClient[]; prefs: CoachBoardPrefs; isAdmin: boolean; coachNames: string[];
+export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coachNames }: {
+  clients: BoardClient[]; reactivations: ReactivationClub[]; prefs: CoachBoardPrefs; isAdmin: boolean; coachNames: string[];
 }) {
   const [columns, setColumns] = useState<string[]>(prefs.columns);
   const [groupBy, setGroupBy] = useState(prefs.groupBy);
@@ -447,10 +454,15 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
     if (key === 'spend_delta' && typeof v === 'number') return <span className={v >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{formatMetric(key, v)}</span>;
     if (key === 'monthly_budget' && v === null) return <span className="text-slate-600" title="No monthly budget on the marketing sheet">—</span>;
     if (key === 'pacing') {
-      if (v === null) return <span className="text-slate-600" title="No monthly budget set">—</span>;
+      const days = AD_DAYS_LABEL[adDaysFor(c.name)];
+      if (v === null) return m?.pacing_target === 0
+        ? <span className="text-slate-500" title={`No ad days yet this month (ads run ${days})`}>—</span>
+        : <span className="text-slate-600" title="No monthly budget set">—</span>;
       const tone = v >= 90 && v <= 110 ? 'bg-emerald-500/15 text-emerald-300' : v >= 75 && v <= 125 ? 'bg-amber-500/15 text-amber-300' : 'bg-rose-500/15 text-rose-300';
-      const b = m?.monthly_budget, s = m?.mtd_spend;
-      const tip = typeof b === 'number' && typeof s === 'number' ? `${money(s)} spent of ${money(b)} this month (${v < 100 ? 'under' : 'over'} pace)` : undefined;
+      const b = m?.monthly_budget, s = m?.mtd_spend, t = m?.pacing_target;
+      const tip = typeof b === 'number' && typeof s === 'number'
+        ? `${money(s)} spent of ${money(b)} this month${typeof t === 'number' ? `; ${money(t)} due by yesterday` : ''} (${v < 100 ? 'under' : 'over'} pace). Ads run ${days}.`
+        : undefined;
       return <span className={`text-[12px] px-1.5 py-0.5 rounded ${tone}`} title={tip}>{formatMetric(key, v)}</span>;
     }
     if ((key === 'spend' || key === 'g_spend' || key === 'total_spend' || key === 'mtd_spend') && v === 0) return <span className="text-slate-500">{formatMetric(key, v)}</span>;
@@ -472,17 +484,14 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
           ? formatMetric(key, base.reduce((s, c) => s + (Number(rangeMetrics[c.id]?.[key]) || 0), 0)) : '';
       }
       case 'pacing': {
-        // Spend vs the summed budgets of the clients that have one (same proration as each row).
-        const y = boardYesterday();
-        const [yy, mm, dd] = y.split('-').map(Number);
-        const frac = dd / new Date(Date.UTC(yy, mm, 0)).getUTCDate();
-        let s = 0, budget = 0;
+        // Spend vs the summed amounts due by yesterday, each on its client's own ad days.
+        let s = 0, due = 0;
         for (const c of cs) {
           const r = rangeMetrics[c.id];
-          if (c.isRollup || typeof r?.monthly_budget !== 'number' || r.monthly_budget <= 0 || typeof r.mtd_spend !== 'number') continue;
-          s += r.mtd_spend; budget += r.monthly_budget;
+          if (c.isRollup || typeof r?.pacing_target !== 'number' || typeof r.mtd_spend !== 'number') continue;
+          s += r.mtd_spend; due += r.pacing_target;
         }
-        return budget > 0 ? formatMetric('pacing', (s / (budget * frac)) * 100) : '';
+        return due > 0 ? formatMetric('pacing', (s / due) * 100) : '';
       }
       default: return '';
     }
@@ -755,6 +764,9 @@ export default function CoachBoard({ clients, prefs, isAdmin, coachNames }: {
           </tbody>
         </table>
       </div>
+      <ReactivationSection rows={reactivations} search={search} coachFilter={isAdmin ? coachFilter : ''}
+        open={!collapsed.includes(REACTIVATION_SECTION_KEY)}
+        onToggle={() => setCollapsed(cs => cs.includes(REACTIVATION_SECTION_KEY) ? cs.filter(k => k !== REACTIVATION_SECTION_KEY) : [...cs, REACTIVATION_SECTION_KEY])} />
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
         {columns.includes('leads') && <p>* Meta&apos;s own lead count. This client&apos;s dashboard counts leads from the sheet or GHL, so it can show a different number.</p>}
         {shown.some(c => c.cost === 'slow' && !c.auto) && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
@@ -906,17 +918,6 @@ function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, onClose }: 
       <p className="text-[11px] text-slate-500 mt-2">Only the numbers you show are loaded. Drag a column header to move it; drag its right edge to resize (double-click the edge to reset). Saved to your login.</p>
     </div>
   );
-}
-
-// View the client's dashboard as the client (audited impersonation); false when it failed.
-async function openClientDashboard(clientId: string): Promise<boolean> {
-  try {
-    const r = await fetch('/api/coach/impersonate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId }) });
-    const j = await r.json();
-    if (!r.ok) { alert(j.error || 'Could not open this dashboard'); return false; }
-    window.location.href = j.redirect || '/dashboard';
-    return true;
-  } catch { return false; }
 }
 
 function RowActions({ client, onAds, onInsights }: { client: BoardClient; onAds: () => void; onInsights: () => void }) {

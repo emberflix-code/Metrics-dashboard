@@ -5,6 +5,7 @@
 // 14 days). Google mixes headlines/descriptions per search; we show one valid
 // combination: pinned positions first, then the remaining ones in order.
 import type { GoogleAdRow, GoogleCampaignPreviewAssets, GoogleAdText } from './googleAds';
+import { costPerLead } from './coach/rounding';
 
 export function escHtml(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -155,10 +156,12 @@ export function googleAdCardHtml(ad: GoogleAdRow, assets?: GoogleCampaignPreview
         ${heads.length ? `<div style="margin-top:6px;color:#e2e8f0">${heads.map(escHtml).join(' | ')}</div>` : ''}
       </div>`;
 
+  // CPL from the spend and leads exactly as the card shows them (cents, 2-decimal leads).
+  const cpl = costPerLead(ad.spend, ad.leads);
   const nums: [string, string][] = [
     ['Spend', money(ad.spend)], ['Impr.', ad.impressions.toLocaleString('en-US')], ['Clicks', ad.clicks.toLocaleString('en-US')],
     ['CTR', ad.impressions > 0 ? (ad.clicks / ad.impressions * 100).toFixed(2) + '%' : '—'],
-    ['Leads', conv(ad.leads)], ['CPL', ad.leads > 0 ? money(ad.spend / ad.leads) : '—'],
+    ['Leads', conv(ad.leads)], ['CPL', cpl !== null ? money(cpl) : '—'],
     ['Bookings', conv(ad.bookings)], ['Joins', conv(ad.joins)],
   ];
   const pinTag = (p: string) => p ? ` <span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(59,130,246,.15);color:#93c5fd" title="Always shown in this position">Pinned ${escHtml(p.split('_')[1] || '')}</span>` : '';

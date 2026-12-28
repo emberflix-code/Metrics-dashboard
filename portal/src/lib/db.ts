@@ -1173,6 +1173,24 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
   ]) await pool.query(sql).catch(() => {});
 })();
 
+// Migration 054: coach board "Reactivations & Reviews" section (lib/coach/scope.ts
+// loadReactivationClubs). Filled by the marketing-sheet sync; client_id NULL =
+// a reactivation/reviews client with no dashboard.
+pool.query(`CREATE TABLE IF NOT EXISTS reactivation_clubs (
+  name                 TEXT PRIMARY KEY,
+  client_id            UUID REFERENCES clients(id) ON DELETE SET NULL,
+  coach_name           TEXT NOT NULL DEFAULT '',
+  build_status         TEXT NOT NULL DEFAULT '',
+  offer                TEXT NOT NULL DEFAULT '',
+  offer_details        TEXT NOT NULL DEFAULT '',
+  reactivation_status  TEXT NOT NULL DEFAULT '',
+  reviews_status       TEXT NOT NULL DEFAULT '',
+  task                 TEXT NOT NULL DEFAULT '',
+  launch_date          DATE,
+  sort_order           INTEGER NOT NULL DEFAULT 0,
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(() => {});
+
 // Phase 3 — alert dismissals (marketer UI).
 pool.query(`CREATE TABLE IF NOT EXISTS marketer_alert_dismissals (
   alert_key     TEXT PRIMARY KEY,

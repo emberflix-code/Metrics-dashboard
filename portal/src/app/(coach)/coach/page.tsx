@@ -1,5 +1,5 @@
 import { requireCoachSession } from '@/lib/coachAuth';
-import { loadCoachClients, listCoachNames } from '@/lib/coach/scope';
+import { loadCoachClients, listCoachNames, loadReactivationClubs } from '@/lib/coach/scope';
 import { loadBoardPrefs } from '@/lib/coach/prefs';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
@@ -13,7 +13,9 @@ export default async function CoachPage() {
   const ctx = await requireCoachSession();
   const prefs = await loadBoardPrefs(ctx.session.user.id, ctx.isAdmin);
   // Admins load everyone once and filter by coach in the browser.
-  const [clients, coachNames] = await Promise.all([loadCoachClients(ctx), ctx.isAdmin ? listCoachNames() : Promise.resolve([])]);
+  const [clients, coachNames, reactivations] = await Promise.all([
+    loadCoachClients(ctx), ctx.isAdmin ? listCoachNames() : Promise.resolve([]), loadReactivationClubs(ctx),
+  ]);
 
   const rows: BoardClient[] = clients.map(c => ({
     id: c.id,
@@ -48,5 +50,5 @@ export default async function CoachPage() {
     );
   }
 
-  return <CoachBoard clients={rows} prefs={prefs} isAdmin={ctx.isAdmin} coachNames={coachNames} />;
+  return <CoachBoard clients={rows} reactivations={reactivations} prefs={prefs} isAdmin={ctx.isAdmin} coachNames={coachNames} />;
 }

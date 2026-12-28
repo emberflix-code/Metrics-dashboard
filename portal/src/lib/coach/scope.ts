@@ -99,6 +99,49 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
   }));
 }
 
+/** One row of the board's "Reactivations & Reviews" section (marketing sheet group of that name). */
+export interface ReactivationClub {
+  name: string;
+  /** The club's dashboard client, when it has one ('' = no dashboard yet). */
+  clientId: string;
+  coachName: string;
+  buildStatus: string;
+  offer: string;
+  offerDetails: string;
+  reactivationStatus: string;
+  reviewsStatus: string;
+  task: string;
+  launchDate: string;
+}
+
+/** The reactivation/reviews clubs this session may see (same coach rule as the clients). */
+export async function loadReactivationClubs(ctx: CoachContext): Promise<ReactivationClub[]> {
+  const coach = effectiveCoach(ctx);
+  if (coach === '') return [];
+  const params: unknown[] = [];
+  const where: string[] = [];
+  if (coach !== null) { params.push(coach); where.push(COACH_MATCH_SQL); }
+  try {
+    const rows = await query<{
+      name: string; client_id: string | null; coach_name: string; build_status: string; offer: string; offer_details: string;
+      reactivation_status: string; reviews_status: string; task: string; launch_date: string | null;
+    }>(
+      `SELECT c.name, c.client_id, c.coach_name, c.build_status, c.offer, c.offer_details, c.reactivation_status, c.reviews_status, c.task,
+              to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date
+       FROM reactivation_clubs c
+       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+       ORDER BY c.sort_order ASC, c.name ASC`,
+      params
+    );
+    return rows.map(r => ({
+      name: r.name, clientId: r.client_id || '', coachName: r.coach_name, buildStatus: r.build_status, offer: r.offer, offerDetails: r.offer_details,
+      reactivationStatus: r.reactivation_status, reviewsStatus: r.reviews_status, task: r.task, launchDate: r.launch_date || '',
+    }));
+  } catch {
+    return []; // table not created yet (first boot after deploy)
+  }
+}
+
 /** Whether this session may act on the client (open its dashboard, copy its link). */
 export async function assertCoachOwnsClient(ctx: CoachContext, clientId: string): Promise<boolean> {
   if (!/^[0-9a-f-]{36}$/i.test(clientId)) return false;
