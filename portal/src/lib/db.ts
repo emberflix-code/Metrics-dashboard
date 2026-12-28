@@ -1196,6 +1196,11 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       note TEXT NOT NULL, raised_by UUID, raised_email TEXT NOT NULL DEFAULT '', raised_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       fixed_by UUID, fixed_email TEXT, fixed_at TIMESTAMPTZ, fix_note TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (account_id, event_key, client_id))`,
+    // Possible-mistake tags hidden by staff ("not a mistake" / dealt with), per change and tag (migration 060).
+    `CREATE TABLE IF NOT EXISTS meta_activity_flag_hidden (
+      account_id TEXT NOT NULL, event_key TEXT NOT NULL, code TEXT NOT NULL,
+      hidden_by UUID, hidden_email TEXT NOT NULL DEFAULT '', hidden_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (account_id, event_key, code))`,
   ]) await pool.query(sql).catch(() => {});
 })();
 

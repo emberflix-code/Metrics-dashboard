@@ -60,7 +60,7 @@ export async function listQa(viewer: { id: string }, f: { since: string; until: 
       byKey.set(key, b);
     }
     b.rows.push(r);
-    if (r.flags.some(x => !x.fixed)) b.flagged++;
+    if (r.flags.some(x => !x.fixed && !x.hidden)) b.flagged++;
   }
   const bundles = Array.from(byKey.values());
   if (!bundles.length) return { bundles, truncated: res.truncated };

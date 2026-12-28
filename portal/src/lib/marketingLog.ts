@@ -306,7 +306,16 @@ async function loadFlags(rows: DbRow[], ctx: AttributionCtx): Promise<Map<string
         WHERE e.event_time > $4::timestamptz
         ORDER BY e.event_time LIMIT 2000`,
       [flagged.map(r => r.account_id), flagged.map(r => r.object_id), flagged.map(r => r.event_type), newest]) : [];
-    return later.length ? flagChanges(rows, ctxFlags, later) : first;
+    const out = later.length ? flagChanges(rows, ctxFlags, later) : first;
+    // Tags staff hid ("not a mistake" / dealt with) stay on the row, collapsed.
+    const keys = Array.from(out.keys());
+    const hid = keys.length ? await query<{ event_key: string; code: string; hidden_email: string; hidden_at: Date }>(
+      `SELECT event_key, code, hidden_email, hidden_at FROM meta_activity_flag_hidden WHERE event_key = ANY($1)`, [keys]).catch(() => []) : [];
+    for (const h of hid) {
+      const f = out.get(h.event_key)?.find(x => x.code === h.code);
+      if (f) f.hidden = `${(h.hidden_email || 'someone').split('@')[0]}, ${new Date(h.hidden_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })}`;
+    }
+    return out;
   } catch (err) {
     // Tags are advice: a bad rule must never take the log down.
     console.warn('[MARKETING-LOG]', JSON.stringify({ step: 'flags', error: err instanceof Error ? err.message : String(err) }));
@@ -334,6 +343,20 @@ export async function setNote(staff: { id: string; email: string }, accountId: s
     `INSERT INTO meta_activity_notes (account_id, event_key, note, author_id, author_email) VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (account_id, event_key) DO UPDATE SET note = EXCLUDED.note, author_id = EXCLUDED.author_id, author_email = EXCLUDED.author_email, created_at = now()`,
     [accountId, eventKey, text, staff.id, staff.email]);
+  return { ok: true };
+}
+
+/** Hide (or unhide) one possible-mistake tag on a change. */
+export async function setFlagHidden(staff: { id: string; email: string }, accountId: string, eventKey: string, code: string, hidden: boolean): Promise<{ ok: boolean; error?: string }> {
+  const [ev] = await query(`SELECT 1 FROM meta_activity_events WHERE account_id = $1 AND event_key = $2`, [accountId, eventKey]);
+  if (!ev) return { ok: false, error: 'Change not found.' };
+  if (hidden) {
+    await query(
+      `INSERT INTO meta_activity_flag_hidden (account_id, event_key, code, hidden_by, hidden_email) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (account_id, event_key, code) DO NOTHING`, [accountId, eventKey, code, staff.id, staff.email]);
+  } else {
+    await query(`DELETE FROM meta_activity_flag_hidden WHERE account_id = $1 AND event_key = $2 AND code = $3`, [accountId, eventKey, code]);
+  }
   return { ok: true };
 }
 

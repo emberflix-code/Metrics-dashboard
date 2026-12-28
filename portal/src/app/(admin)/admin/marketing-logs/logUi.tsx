@@ -208,7 +208,7 @@ export function groupByClientDay(rows: LogRow[], bulk: boolean): ClientDay[] {
       for (const r of rs) cats.set(r.category, (cats.get(r.category) ?? 0) + 1);
       return {
         key: `${d.day}|${k}`, clientId: rs[0].clientId, clientName: rs[0].clientName ?? `No client — ad account ${rs[0].accountId}`, accountId: rs[0].accountId,
-        rows: rs, items: foldBulk(rs, bulk), flagged: rs.filter(r => r.flags?.some(f => !f.fixed)).length,
+        rows: rs, items: foldBulk(rs, bulk), flagged: rs.filter(r => openFlags(r.flags).length).length,
         people: Array.from(new Set(rs.map(r => r.marketerEmail ?? r.actorName))),
         cats: Array.from(cats.entries()).sort((x, y) => y[1] - x[1]),
       };
@@ -282,16 +282,36 @@ export function Who({ r }: { r: LogRow }) {
 export const isLibrary = (r: LogRow) => r.eventType === 'add_images' || r.eventType === 'edit_images';
 
 export type Flag = LogRow['flags'][number];
-export const openFlags = (flags: Flag[] | undefined) => (flags ?? []).filter(f => !f.fixed);
+export const openFlags = (flags: Flag[] | undefined) => (flags ?? []).filter(f => !f.fixed && !f.hidden);
 export const flagTint = (flags: Flag[] | undefined) =>
   !openFlags(flags).length ? (flags?.length ? 'shadow-[inset_3px_0_0_0_rgb(52_211_153/0.5)]' : '') : openFlags(flags).some(f => f.level === 'high') ? 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]' : 'shadow-[inset_3px_0_0_0_rgb(251_191_36)]';
 
 /** Possible-mistake tags under a change: red = likely wrong, amber = worth a look. */
-export function Flags({ flags }: { flags: Flag[] | undefined }) {
+/** Hide / unhide one tag; returns false (and alerts) when it didn't save. */
+async function saveHidden(row: { accountId: string; eventKey: string }, code: string, hidden: boolean): Promise<boolean> {
+  const res = await fetch('/api/marketer/log/flag', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accountId: row.accountId, eventKey: row.eventKey, code, hidden }) }).catch(() => null);
+  if (res?.ok) return true;
+  const d = await res?.json().catch(() => ({})) ?? {};
+  window.alert((d as { error?: string }).error || 'Couldn’t save. Try again.');
+  return false;
+}
+
+export function Flags({ flags, row, onChange }: { flags: Flag[] | undefined; row?: { accountId: string; eventKey: string }; onChange?: (flags: Flag[]) => void }) {
   if (!flags?.length) return null;
+  const set = async (code: string, hidden: boolean) => {
+    if (!row || !onChange) return;
+    if (await saveHidden(row, code, hidden)) onChange(flags.map(f => (f.code === code ? { ...f, hidden: hidden ? 'you, just now' : undefined } : f)));
+  };
+  const canHide = !!row && !!onChange;
   return (
     <div className="mt-1.5 flex flex-col gap-1">
-      {flags.map(f => f.fixed ? (
+      {flags.map(f => f.hidden ? (
+        <span key={f.code} className="inline-flex w-fit items-center gap-1.5 text-[11px] text-slate-500">
+          <span>{f.level === 'high' ? 'Likely-mistake' : 'Check'} tag hidden by {f.hidden}</span>
+          {canHide && <button type="button" onClick={() => set(f.code, false)} className="text-slate-400 hover:text-white underline-offset-2 hover:underline">Unhide</button>}
+        </span>
+      ) : f.fixed ? (
         <span key={f.code} className="inline-flex w-fit items-start gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-1.5 py-0.5 text-[11px] text-slate-400">
           <span aria-hidden="true" className="text-emerald-300">✓</span>
           <span><span className="line-through decoration-slate-500/60">{f.text}</span> <span className="font-semibold text-emerald-300">— {f.fixed}</span></span>
@@ -300,6 +320,7 @@ export function Flags({ flags }: { flags: Flag[] | undefined }) {
         <span key={f.code} className={`inline-flex w-fit items-start gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${f.level === 'high' ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>
           <span aria-hidden="true">{f.level === 'high' ? '⚠' : '?'}</span>
           <span><span className="font-semibold">{f.level === 'high' ? 'Likely mistake: ' : 'Check: '}</span>{f.text}{f.later && <span className="text-slate-400"> — {f.later}</span>}</span>
+          {canHide && <button type="button" onClick={() => set(f.code, true)} title="Not a mistake, or already dealt with: hide this tag (you can unhide it)" className="ml-1 shrink-0 text-slate-400 hover:text-white">Hide</button>}
         </span>
       ))}
     </div>

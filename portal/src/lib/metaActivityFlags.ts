@@ -11,6 +11,8 @@ export interface ChangeFlag {
   code: string; level: FlagLevel; text: string;
   /** Set when a later change on the same ad set / campaign put it right ("fixed Dec 28 by …"). */
   fixed?: string;
+  /** Hidden by staff as not a mistake / dealt with (meta_activity_flag_hidden): who, for the collapsed line. */
+  hidden?: string;
   /** Set when it was changed again later but the new value still looks off. */
   later?: string;
 }
