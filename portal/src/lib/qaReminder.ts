@@ -2,10 +2,10 @@
 // QA checks are still unchecked, with fixed people on CC. Superadmins set it up
 // on the QA tab. Off until turned on. Server only.
 import { query } from './db';
+import { refreshAllActivity } from './metaActivity';
 import { listQa, listQaPeople, viewerKeys, type QaBundle } from './marketingQa';
 import { deliveryAddress, EMAIL_RE, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
 
-const LOOKBACK_DAYS = 7;
 /** A restart may delay a send, but never by more than this: a "4 PM" reminder shouldn't arrive at midnight. */
 const LATE_MINUTES = 120;
 const TICK_MS = 60_000;
@@ -69,22 +69,20 @@ export function isDue(s: { enabled: boolean; sendTime: string; weekdaysOnly: boo
   return late >= 0 && late <= LATE_MINUTES;
 }
 
-const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 export interface QaReminderPreview { pending: number; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string; html: string }
 
 /**
- * What would go out now. Pending = unchecked (or changed since the check) in the
- * 7 days through yesterday; today's changes aren't due yet. To = checkers with
+ * What would go out now. Pending = one ET day's changes (today's) still unchecked,
+ * or changed since the check, among what's already synced from Meta. To = checkers with
  * something they may check (nobody can check their own work).
  */
-export async function buildQaReminder(): Promise<QaReminderPreview> {
+export async function buildQaReminder(day = etNow().date): Promise<QaReminderPreview> {
   const [settings, mail] = await Promise.all([getQaReminder(), getEmailSettings()]);
-  const until = addDays(etNow().date, -1), since = addDays(until, -(LOOKBACK_DAYS - 1));
-  const { bundles } = await listQa({ id: NOBODY }, { since, until });
+  const { bundles } = await listQa({ id: NOBODY }, { since: day, until: day });
   const pending = bundles.filter(b => b.status === 'todo' || b.status === 'recheck')
-    .sort((a, b) => a.day.localeCompare(b.day) || a.clientName.localeCompare(b.clientName));
+    .sort((a, b) => a.clientName.localeCompare(b.clientName) || a.authorLabel.localeCompare(b.authorLabel));
 
   const users = (await listQaPeople()).filter(p => p.checker);
   const to: string[] = [], skipped: string[] = [];
@@ -97,34 +95,38 @@ export async function buildQaReminder(): Promise<QaReminderPreview> {
   }
 
   const n = pending.length, items = `${n} item${n === 1 ? '' : 's'}`;
-  const line = (b: QaBundle) => `• ${dayLabel(b.day)} – ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
+  const line = (b: QaBundle) => `• ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
   const base = process.env.NEXTAUTH_URL;
   if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');
-  const subject = `Reminder: ${items} still waiting for a QA check`;
+  const subject = `Reminder: ${items} from today still waiting for a QA check (${dayLabel(day)})`;
   const body = renderEmail({
-    heading: `${items} still waiting for a QA check`,
+    heading: `${items} from today still waiting for a QA check`,
     lines: [
-      'These Meta changes haven’t been checked yet. Please look over the ones you didn’t make yourself, then mark each one checked or raise an issue.',
+      'These Meta changes from today haven’t been checked yet. Please look over the ones you didn’t make yourself, then mark each one checked or raise an issue.',
       ...pending.slice(0, MAX_LINES).map(line), ...(n > MAX_LINES ? [`…and ${n - MAX_LINES} more in the portal.`] : []),
     ],
-    button: { label: 'Open QA checks', url: new URL(`/admin/marketing-logs?tab=qa&preset=custom&since=${since}&until=${until}`, base).toString() },
-    footer: [`Covers ${dayLabel(since)} to ${dayLabel(until)}, Eastern time.`],
+    button: { label: 'Open QA checks', url: new URL(`/admin/marketing-logs?tab=qa&preset=custom&since=${day}&until=${day}`, base).toString() },
+    footer: [`Covers changes made on ${dayLabel(day)}, Eastern time, up to when this was sent.`],
   });
   return { pending: n, to, cc: settings.cc, skipped, subject, ...body };
 }
 
-/** Sends if anything is pending. Returns a one-line result; throws MailError if sending fails. */
+/** Reads today's latest changes from Meta (the nightly sync hasn't got them), then sends if anything is pending. Returns a one-line result; throws MailError if sending fails. */
 export async function sendQaReminder(actorEmail: string): Promise<{ sent: boolean; result: string }> {
-  const p = await buildQaReminder();
-  if (!p.pending) return { sent: false, result: 'Nothing sent: every change is checked.' };
+  const day = etNow().date; // fixed first: the refresh can take two minutes
+  const fresh = await refreshAllActivity().catch(err => { console.error('[QA-REMINDER] refresh failed', err instanceof Error ? err.message : String(err)); return null; });
+  const gap = !fresh ? ' Couldn’t read the latest changes from Meta first, so some may be missing.'
+    : !fresh.skipped && fresh.unread ? ` Couldn’t fully read ${fresh.unread} of ${fresh.accounts} ad accounts first, so some changes may be missing.` : '';
+  const p = await buildQaReminder(day);
+  if (!p.pending) return { sent: false, result: `Nothing sent: no unchecked changes today.${gap}` };
   if (!p.to.length) throw new MailError(`${p.pending} unchecked, but none of the checkers can receive the reminder.`);
   await sendMail({ to: p.to.join(', '), cc: p.cc, kind: 'qa_reminder', subject: p.subject, text: p.text, html: p.html, actorEmail });
-  return { sent: true, result: `Sent to ${p.to.join(', ')} (${p.pending} unchecked).` };
+  return { sent: true, result: `Sent to ${p.to.join(', ')} (${p.pending} unchecked).${gap}` };
 }
 
 const setResult = (result: string) => query(`UPDATE qa_reminder_settings SET last_run_at = now(), last_result = $1 WHERE id = 1`, [result.slice(0, 500)]);
 
-/** "Send now": sends whatever the schedule says, and leaves today's scheduled send in place. */
+/** "Check and send now": sends whatever the schedule says, and leaves today's scheduled send in place. */
 export async function sendQaReminderNow(actorEmail: string): Promise<{ sent: boolean; result: string }> {
   const r = await sendQaReminder(actorEmail);
   await setResult(r.result);
@@ -142,7 +144,7 @@ export async function qaReminderTick(at = new Date()): Promise<void> {
   try { result = (await sendQaReminder('schedule')).result; }
   catch (err) {
     console.error('[QA-REMINDER]', err instanceof Error ? err.message : String(err));
-    result = `Failed: ${err instanceof MailError ? err.message : 'something went wrong. Use Send now to try again.'}`;
+    result = `Failed: ${err instanceof MailError ? err.message : 'something went wrong. Use “Check and send now” to try again.'}`;
   }
   await setResult(result);
   console.log('[QA-REMINDER]', JSON.stringify({ date: now.date, result }));

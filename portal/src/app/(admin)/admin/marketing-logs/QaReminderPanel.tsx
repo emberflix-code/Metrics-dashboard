@@ -73,7 +73,7 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
               </fieldset>
             ))}
           </div>
-          <p className="border-t border-slate-800 pt-3 text-slate-400">Emails the people who check when changes from the last 7 days (through yesterday) are still unchecked. Nothing is sent when everything is checked.</p>
+          <p className="border-t border-slate-800 pt-3 text-slate-400">Emails the people who check when today&apos;s changes (Eastern time) are still unchecked. It reads the latest changes from Meta first. Nothing is sent when everything is checked, and changes made after the send time aren&apos;t covered.</p>
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.enabled} onChange={e => setForm(f => ({ ...f, enabled: e.target.checked }))} /> Send automatically</label>
             <label className="flex items-center gap-2">at <input type="time" value={form.sendTime} onChange={e => setForm(f => ({ ...f, sendTime: e.target.value }))} className={`${input} [color-scheme:dark]`} /> ET</label>
@@ -85,8 +85,8 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
           {preview && (
             <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-2.5">
               {preview.pending
-                ? <>Unchecked now: <b className="text-amber-200">{preview.pending}</b>. Goes to {preview.to.join(', ') || <span className="text-red-300">no one: none of the checkers can receive it</span>}.</>
-                : <span className="text-emerald-300">Everything is checked, so nothing would be sent now.</span>}
+                ? <>Unchecked today, as of the last refresh from Meta: <b className="text-amber-200">{preview.pending}</b>. Goes to {preview.to.join(', ') || <span className="text-red-300">no one: none of the checkers can receive it</span>}.</>
+                : <span className="text-emerald-300">No unchecked changes today, as of the last refresh from Meta.</span>}
               {preview.skipped.length > 0 && <div className="mt-1 text-amber-300">Not a real inbox, skipped: {preview.skipped.join(', ')}. Add a contact email for them.</div>}
               {preview.pending > 0 && <button type="button" onClick={() => setShowMail(s => !s)} className="mt-1 block text-blue-300 hover:underline">{showMail ? 'Hide email' : 'Preview email'}</button>}
               {showMail && preview.pending > 0 && <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words font-sans text-slate-300">Subject: {preview.subject}{'\n\n'}{preview.text}</pre>}
@@ -94,9 +94,9 @@ export default function QaReminderPanel({ onSaved }: { onSaved: () => void }) {
           )}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" disabled={busy || !dirty} onClick={() => run('PUT')} className="rounded-lg bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-500 disabled:opacity-50">Save</button>
-            <button type="button" disabled={busy || dirty || !preview?.pending || !preview.to.length} title={dirty ? 'Save your changes first' : undefined}
-              onClick={() => { if (preview && window.confirm(`Send the reminder now?\n\nTo: ${preview.to.join(', ')}\nCC: ${preview.cc.join(', ') || 'none'}`)) run('POST'); }}
-              className="rounded-lg border border-slate-600 px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-50">Send now</button>
+            <button type="button" disabled={busy || dirty || !preview} title={dirty ? 'Save your changes first' : undefined}
+              onClick={() => { if (preview && window.confirm(`Read today’s latest changes from Meta (up to 2 minutes), then email the people who check if any are unchecked?\n\nCC: ${preview.cc.join(', ') || 'none'}`)) run('POST'); }}
+              className="rounded-lg border border-slate-600 px-3 py-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-50">{busy ? 'Working…' : 'Check and send now'}</button>
             {saved?.lastRunAt && <span className="text-[11px] text-slate-500">Last run {fmtEt(saved.lastRunAt)} ET: {saved.lastResult}</span>}
           </div>
         </div>

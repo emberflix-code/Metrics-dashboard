@@ -185,6 +185,34 @@ export async function syncAccountActivity(
   return result;
 }
 
+const REFRESH_MIN_INTERVAL_MS = 10 * 60_000;
+const REFRESH_BUDGET_MS = 2 * 60_000;
+export type ActivityRefresh = { skipped: true; lastRunAt: string } | { skipped: false; accounts: number; done: number; inserted: number; errors: number; unread: number };
+
+/**
+ * Every in-use ad account's activity since its last run, so today's changes show
+ * before the nightly sync. At most once every 10 minutes for everyone.
+ * `unread` = accounts that failed, were cut short or weren't reached in time.
+ */
+export async function refreshAllActivity(): Promise<ActivityRefresh> {
+  const [last] = await query<{ last: string | null }>(`SELECT MAX(last_run_at)::text AS last FROM meta_activity_state`);
+  if (last?.last && Date.now() - new Date(last.last).getTime() < REFRESH_MIN_INTERVAL_MS) return { skipped: true, lastRunAt: last.last };
+  const rows = await query<{ ad_account_ids: string[] | null }>(
+    `SELECT ad_account_ids FROM clients WHERE ad_account_ids IS NOT NULL AND array_length(ad_account_ids, 1) > 0`);
+  const accounts = Array.from(new Set(rows.flatMap(r => r.ad_account_ids || [])));
+  const started = Date.now();
+  let inserted = 0, errors = 0, done = 0, read = 0;
+  for (const accountId of accounts) {
+    const left = REFRESH_BUDGET_MS - (Date.now() - started);
+    if (left < 5_000) break;
+    const r = await syncAccountActivity(accountId, { deadlineMs: Math.min(30_000, left) });
+    inserted += r.inserted;
+    if (r.error) errors++; else if (r.complete) read++;
+    done++;
+  }
+  return { skipped: false, accounts: accounts.length, done, inserted, errors, unread: accounts.length - read };
+}
+
 async function insertEvents(accountId: string, events: RawActivity[]): Promise<number> {
   const keys: string[] = [], times: string[] = [], types: string[] = [], ttypes: string[] = [], actorIds: string[] = [], actorNames: string[] = [];
   const apps: string[] = [], objTypes: string[] = [], objIds: string[] = [], objNames: string[] = [], camps: (string | null)[] = [], extras: (string | null)[] = [];
