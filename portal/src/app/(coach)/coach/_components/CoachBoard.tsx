@@ -184,6 +184,12 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       return [c.name, c.offer, c.offerDetails, c.marketingType, c.coachName, c.contactName, c.contacts.ownerEmail, c.contacts.gymEmail].some(v => v.toLowerCase().includes(term));
     });
   }, [clients, search, isAdmin, coachFilter]);
+  // Setup progress on the Client emails button: follows the coach filter, not
+  // the search box. Rollups are left out, as in the summary.
+  const emailClients = clients.filter(c => c.email && !c.isRollup
+    && (!isAdmin || !coachFilter || c.coachName.split(',').some(n => n.trim().toLowerCase() === coachFilter.toLowerCase())));
+  const emailsDone = emailClients.filter(c => (emailEdits[c.id] ?? c.email)?.main).length;
+  const emailsAllDone = emailClients.length > 0 && emailsDone === emailClients.length;
 
   const rangeMetrics = useMemo(() => metrics[range] || {}, [metrics, range]);
 
@@ -666,9 +672,9 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
           {allCollapsed ? 'Expand all' : 'Collapse all'}
         </button>
         {clients.some(c => c.email) && (
-          <button type="button" onClick={() => setShowEmails(v => !v)} aria-pressed={showEmails} title="Show or hide who gets each client's email, under the client name"
-            className={`h-9 text-sm border rounded-lg px-3 font-semibold ${showEmails ? 'border-yellow-400 text-yellow-300 bg-yellow-400/10' : 'border-yellow-400 bg-yellow-400 text-slate-950 hover:bg-yellow-300'}`}>
-            {showEmails ? 'Hide client emails' : 'Client emails'}
+          <button type="button" onClick={() => setShowEmails(v => !v)} aria-pressed={showEmails} title={`${emailsDone} of ${emailClients.length} clients have a main email. Click to ${showEmails ? 'hide' : 'show'} them under the client names`}
+            className={`h-9 text-sm border rounded-lg px-3 font-semibold ${emailsAllDone ? 'border-slate-700 text-slate-300 hover:text-white hover:border-slate-500' : showEmails ? 'border-yellow-400 text-yellow-300 bg-yellow-400/10' : 'border-yellow-400 bg-yellow-400 text-slate-950 hover:bg-yellow-300'}`}>
+            {showEmails ? 'Hide client emails' : 'Client emails'}{emailClients.length > 0 && ` (${emailsDone} of ${emailClients.length} done)`}
           </button>
         )}
         {shownRevealed > 0 && (
