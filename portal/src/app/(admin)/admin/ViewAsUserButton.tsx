@@ -17,7 +17,7 @@ export default function ViewAsUserButton({ userId, email, from, className }: { u
     } catch { window.alert('Network error'); setBusy(false); }
   }
   return (
-    <button type="button" onClick={go} disabled={busy} className={className ?? 'text-xs text-amber-300 hover:text-amber-200 disabled:opacity-50'}>
+    <button type="button" onClick={go} disabled={busy} className={className ?? 'text-xs text-amber-300 hover:text-amber-200 disabled:opacity-50 whitespace-nowrap'}>
       {busy ? 'Opening…' : 'View as'}
     </button>
   );

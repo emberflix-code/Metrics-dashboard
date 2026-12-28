@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, isSuperadmin } from '@/lib/staffAuth';
 import { leavesNoManager, withStaffChangeLock } from '@/lib/staffAdmin';
 import { effectivePermissions, sanitizePermissions, ROLE_ALLOWED, STAFF_ROLES, type StaffRole } from '@/lib/permissions';
 
@@ -25,6 +25,8 @@ async function apply(id: string, body: Record<string, unknown>): Promise<NextRes
     `SELECT id, email, role, permissions, disabled_at FROM users WHERE id = $1`, [id]
   );
   if (!target || !STAFF_ROLES.includes(target.role as never)) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  // A superadmin (SUPERADMIN_EMAILS) can't be changed by anyone else: no password reset, permission or disable takeover.
+  if (isSuperadmin(target.email) && target.id !== staff.id) return NextResponse.json({ error: 'Only that superadmin can change their own login.' }, { status: 403 });
 
   const before = { perms: effectivePermissions(target.role, target.permissions), disabled: !!target.disabled_at };
   let stored: string[] | null = target.permissions;

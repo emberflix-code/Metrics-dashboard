@@ -128,7 +128,7 @@ export default function CoachesManager() {
       {error && <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{error}</p>}
       {notice && <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">{notice}</p>}
 
-      <div className="border border-slate-800 rounded-lg overflow-hidden">
+      <div className="border border-slate-800 rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-slate-500 bg-slate-900/60">
             <tr>
@@ -172,7 +172,7 @@ export default function CoachesManager() {
                       <button type="button" onClick={() => { setEditFor(null); setEditValue(''); }} className="text-xs px-2 py-1 text-slate-400 hover:text-white">Cancel</button>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-3 justify-end">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 justify-end [&>button]:whitespace-nowrap">
                       <ViewAsUserButton userId={c.id} email={c.email} from="/admin/settings" />
                       <button type="button" onClick={() => { setSendFor(sendFor === c.id ? null : c.id); setError(''); }} className="text-xs text-blue-300 hover:text-blue-200">Send credentials</button>
                       <button type="button" onClick={() => { setEditFor({ id: c.id, field: 'name' }); setEditValue(c.coach_name); setError(''); }} className="text-xs text-slate-300 hover:text-white">Rename</button>

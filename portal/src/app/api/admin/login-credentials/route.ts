@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { query } from '@/lib/db';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, isSuperadmin } from '@/lib/staffAuth';
 import { MailError } from '@/lib/mailer';
 import { credentialsMessage, sendCredentials, type MailUser } from '@/lib/passwordEmail';
 
@@ -9,7 +9,7 @@ import { credentialsMessage, sendCredentials, type MailUser } from '@/lib/passwo
 // auto-login link and/or a set-password link, emailed to the login's inbox
 // (contact email first) or returned as text to paste into Slack. Needs
 // "Manage users" — the same as generating the link or setting the password.
-const ROLES = ['marketer', 'coach'];
+const ROLES = ['marketer', 'coach', 'admin'];
 
 export async function POST(req: NextRequest) {
   const staff = await requireStaffApi('users.manage');
@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
         `SELECT id, email, role, contact_email, disabled_at, auto_login_token FROM users WHERE id = $1 AND role = ANY($2)`, [id, ROLES])
     : [];
   if (!user) return NextResponse.json({ error: 'Login not found' }, { status: 404 });
+  if (isSuperadmin(user.email) && user.id !== staff.id) return NextResponse.json({ error: 'Only that superadmin can send their own login details.' }, { status: 403 });
 
   try {
     // Reuse the existing link (Rotate is a separate, deliberate action); make one if there is none.

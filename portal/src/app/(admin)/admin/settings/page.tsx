@@ -3,13 +3,14 @@ import BmConnectionsManager from './BmConnectionsManager';
 import PageTokenManager from './PageTokenManager';
 import MarketersManager from './MarketersManager';
 import CoachesManager from './CoachesManager';
+import StaffLoginsManager from './StaffLoginsManager';
 import EmailSettings from './EmailSettings';
 
 export default async function SettingsPage() {
   const staff = await requireStaffPage(['settings.tokens', 'users.manage']);
   const tokens = can(staff, 'settings.tokens');
   const users = can(staff, 'users.manage');
-  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(users ? [['email', 'Email'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
+  const chips = [...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(users ? [['email', 'Email'], ['staff', 'Staff logins'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
 
   return (
     <div className="p-6">
@@ -48,6 +49,15 @@ export default async function SettingsPage() {
           <h2 className="text-lg font-bold text-white mb-1">Email</h2>
           <p className="text-sm text-slate-400 mb-5">The mailbox the app sends from: login details for new users, password resets and password-change notices.</p>
           <EmailSettings />
+        </div>
+
+        <div id="staff" className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
+          <h2 className="text-lg font-bold text-white mb-1">Staff logins</h2>
+          <p className="text-sm text-slate-400 mb-5">
+            Logins for the <span className="font-mono text-slate-300">admin</span> role (agency staff). Send login details, auto-login links and new passwords here; add logins, change what each one can open, or disable one in{' '}
+            <a href="/admin/users" className="text-blue-300 hover:text-blue-200">Users &amp; Access</a>. A staff auto-login link signs straight in as that person, so treat it like their password.
+          </p>
+          <StaffLoginsManager />
         </div>
 
         <div id="marketers" className="scroll-mt-6 bg-slate-900 border border-slate-800 rounded-xl p-6">
