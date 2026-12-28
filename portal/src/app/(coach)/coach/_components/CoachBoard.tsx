@@ -13,7 +13,7 @@ import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
 import ScorecardModal from './ScorecardModal';
 import { lastFullWeek } from '@/lib/scorecard/weeks';
-import type { CoachFeature } from '@/lib/coachFeatureList';
+import type { Feature } from '@/lib/featureList';
 import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
@@ -129,8 +129,8 @@ function configText(c: BoardClient, key: string): string {
 
 export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coachNames, features }: {
   clients: BoardClient[]; reactivations: ReactivationClub[]; prefs: CoachBoardPrefs; isAdmin: boolean; coachNames: string[];
-  /** Superadmin switches (Admin → Settings → Coach board features), already resolved for this login. */
-  features: Record<CoachFeature, boolean>;
+  /** Feature access (Admin → Settings), already resolved for this login. */
+  features: Record<Feature, boolean>;
 }) {
   const [columns, setColumns] = useState<string[]>(prefs.columns);
   const [groupBy, setGroupBy] = useState(prefs.groupBy);

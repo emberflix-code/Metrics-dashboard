@@ -3,7 +3,7 @@ import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient } from '@/lib/coach/scope';
 import { weekFromSince } from '@/lib/scorecard/weeks';
 import { cleanNote, NOTE_MAX, saveNote } from '@/lib/scorecard/notes';
-import { coachFeaturesFor } from '@/lib/coachFeatures';
+import { coachFeaturesFor } from '@/lib/features';
 
 // Save the coach's note for one club and one Friday → Thursday week; an empty
 // note deletes it. Coaches only on their own clubs, admins on any (same gate

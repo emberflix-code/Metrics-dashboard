@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, logAccess } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
-import { canSeeFeature } from '@/lib/staffFeatures';
+import { canSee } from '@/lib/features';
 import { MondayError, verifyMondayToken } from '@/lib/monday';
 
 // Agency monday.com API token (061_monday_token.sql), used read-only by the
@@ -11,7 +11,7 @@ import { MondayError, verifyMondayToken } from '@/lib/monday';
 async function gate() {
   const staff = await requireStaffApi('settings.tokens');
   if (staff instanceof NextResponse) return staff;
-  return await canSeeFeature('fulfillment_sheet', staff.email) ? staff : NextResponse.json({ error: 'Not found' }, { status: 404 });
+  return await canSee('fulfillment_sheet', { email: staff.email, isAdmin: true }) ? staff : NextResponse.json({ error: 'Not found' }, { status: 404 });
 }
 
 export async function GET() {

@@ -1236,7 +1236,7 @@ pool.query(`CREATE TABLE IF NOT EXISTS reactivation_clubs (
   ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`)).catch(() => {});
 
 // Migration 061: agency monday.com API token (Admin → Settings), read-only use by the Fulfillment sheet page,
-// and the pages kept to superadmins until turned on for the team (lib/staffFeatures.ts).
+// and the pages kept to superadmins until turned on for the team (now lib/features.ts reads it as a fallback until Feature access is set).
 pool.query(`CREATE TABLE IF NOT EXISTS agency_monday_token (
   id           INTEGER PRIMARY KEY CHECK (id = 1),
   token_enc    TEXT,

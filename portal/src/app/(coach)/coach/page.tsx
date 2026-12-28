@@ -7,7 +7,7 @@ import { getStaff, can } from '@/lib/staffAuth';
 import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
 import { clientsWithNote } from '@/lib/scorecard/notes';
 import { lastFullWeek } from '@/lib/scorecard/weeks';
-import { coachFeaturesFor } from '@/lib/coachFeatures';
+import { coachFeaturesFor } from '@/lib/features';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';

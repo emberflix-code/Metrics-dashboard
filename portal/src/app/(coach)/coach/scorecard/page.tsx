@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { requireCoachSession } from '@/lib/coachAuth';
-import { coachFeaturesFor } from '@/lib/coachFeatures';
+import { coachFeaturesFor } from '@/lib/features';
 import { loadCoachClients, listCoachNames } from '@/lib/coach/scope';
 import { recentWeeks } from '@/lib/scorecard/weeks';
 import ScorecardView, { type ScorecardClub } from './ScorecardView';

@@ -1,11 +1,10 @@
 import { requireCoachSession } from '@/lib/coachAuth';
 import { getStaff } from '@/lib/staffAuth';
-import { canSeeFeature } from '@/lib/staffFeatures';
 import { ADMIN_PAGES, hasAny } from '@/lib/permissions';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
-import { coachFeaturesFor } from '@/lib/coachFeatures';
+import { coachFeaturesFor } from '@/lib/features';
 
 // Shell for the coach board. Session gate lives here so every page under
 // /coach inherits it; middleware.ts additionally redirects client and
@@ -18,7 +17,7 @@ export default async function CoachLayout({ children }: { children: React.ReactN
   const staff = (await getStaff())?.staff;
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
   const showMarketer = !!staff && staff.role === 'marketer' && hasAny(staff.perms, 'marketer.view');
-  const showSheet = await canSeeFeature('fulfillment_sheet', session.user.email);
+  const showSheet = features.fulfillment_sheet;
 
   return (
     <div className="min-h-screen bg-slate-950">

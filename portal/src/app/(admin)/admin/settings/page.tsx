@@ -1,25 +1,24 @@
 import { requireStaffPage, can, isSuperadmin, getStaff } from '@/lib/staffAuth';
-import { featureEnabled } from '@/lib/staffFeatures';
+import { canSee } from '@/lib/features';
 import BmConnectionsManager from './BmConnectionsManager';
 import PageTokenManager from './PageTokenManager';
 import MondayTokenManager from './MondayTokenManager';
-import FulfillmentSheetAccess from './FulfillmentSheetAccess';
 import MarketersManager from './MarketersManager';
 import CoachesManager from './CoachesManager';
 import StaffLoginsManager from './StaffLoginsManager';
 import EmailSettings from './EmailSettings';
-import CoachFeaturesManager from './CoachFeaturesManager';
+import FeatureAccessManager from './FeatureAccessManager';
 
 export default async function SettingsPage() {
   const staff = await requireStaffPage(['settings.tokens', 'users.manage']);
   const tokens = can(staff, 'settings.tokens');
   const users = can(staff, 'users.manage');
   const superMe = isSuperadmin(staff.email);
-  // Coach board feature switches: superadmins only, never while viewing as someone.
-  const coachSwitches = superMe && !(await getStaff())?.session.user.impersonatedBy;
-  const sheetOn = await featureEnabled('fulfillment_sheet');
-  const monday = tokens && (superMe || sheetOn);
-  const chips = [...(coachSwitches ? [['coach-features', 'Coach board features']] : []), ...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(monday ? [['monday', 'monday.com']] : []), ...(users ? [['email', 'Email'], ['staff', 'Staff logins'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
+  // Feature access: superadmins only, never while viewing as someone.
+  const featureAccess = superMe && !(await getStaff())?.session.user.impersonatedBy;
+  // monday.com powers the Fulfillment sheet: shown to token admins who can see that page.
+  const monday = tokens && await canSee('fulfillment_sheet', { email: staff.email, isAdmin: true });
+  const chips = [...(featureAccess ? [['features', 'Feature access']] : []), ...(tokens ? [['bm', 'Meta Business Managers'], ['page-token', 'Page token']] : []), ...(monday ? [['monday', 'monday.com']] : []), ...(users ? [['email', 'Email'], ['staff', 'Staff logins'], ['marketers', 'Marketing specialists'], ['coaches', 'Coaches']] : [])];
 
   return (
     <div className="p-6">
@@ -35,13 +34,13 @@ export default async function SettingsPage() {
           </nav>
         </div>
 
-        {coachSwitches && (
-        <div id="coach-features" className="scroll-mt-6 bg-slate-900 border border-emerald-500/30 rounded-xl p-6">
-          <h2 className="text-lg font-bold text-white mb-1">Coach board features <span className="ml-1 align-middle text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Superadmin</span></h2>
+        {featureAccess && (
+        <div id="features" className="scroll-mt-6 bg-slate-900 border border-emerald-500/30 rounded-xl p-6">
+          <h2 className="text-lg font-bold text-white mb-1">Feature access <span className="ml-1 align-middle text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">Superadmin</span></h2>
           <p className="text-sm text-slate-400 mb-5">
-            Choose who sees each new feature on the <a href="/coach" className="text-blue-300 hover:text-blue-200">coach board</a>. Start with “Only superadmins” to try it, then open it to admins or everyone. Only superadmins see this section.
+            Choose who sees each new feature, on the <a href="/coach" className="text-blue-300 hover:text-blue-200">coach board</a> and staff pages. Start with “Only superadmins” to try it, then open it to admins or everyone. People still need the page’s own permission. Only superadmins see this section.
           </p>
-          <CoachFeaturesManager />
+          <FeatureAccessManager />
         </div>
         )}
 
@@ -68,7 +67,6 @@ export default async function SettingsPage() {
             <p className="text-sm text-slate-400 mb-5">
               The agency&apos;s monday.com API token. The <a href="/coach/fulfillment-sheet" className="text-blue-300 hover:text-blue-200">Fulfillment sheet</a> page reads the active client list, cost per lead and launches from the “Marketing &amp; Coaching Material” board with it.
             </p>
-            {superMe && <FulfillmentSheetAccess initial={sheetOn} />}
             <MondayTokenManager />
           </div>
         )}

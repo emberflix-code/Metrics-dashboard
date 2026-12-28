@@ -5,7 +5,7 @@ import { lastFullWeek, weekFromSince } from '@/lib/scorecard/weeks';
 import { computeScorecard } from '@/lib/scorecard/compute';
 import { scorecardEmailHtml, scorecardSubject } from '@/lib/scorecard/email';
 import { getNote } from '@/lib/scorecard/notes';
-import { coachFeaturesFor } from '@/lib/coachFeatures';
+import { coachFeaturesFor } from '@/lib/features';
 
 // Weekly scorecard (Friday → Thursday) for one of the coach's clubs, plus the
 // owner email as it would look. Coach review only: nothing is sent from here.

@@ -1,0 +1,34 @@
+// Feature access list and audiences: client-safe (no server imports), shared by
+// lib/features.ts and the superadmin Feature access screen in Settings.
+
+export const AUDIENCES = ['off', 'superadmin', 'admins', 'everyone'] as const;
+export type Audience = typeof AUDIENCES[number];
+
+export const AUDIENCE_LABEL: Record<Audience, string> = {
+  off: 'Off',
+  superadmin: 'Only superadmins',
+  admins: 'Admins & staff',
+  everyone: 'Everyone (coaches too)',
+};
+
+// Each feature is also limited by the page's own permission (e.g. Coach board):
+// the audience only narrows who of those people get it.
+export const FEATURES = {
+  fulfillment_sheet: {
+    label: 'Fulfillment sheet',
+    description: 'The Fulfillment sheet page (clubs by cost-per-lead tier from monday.com), its links on the coach board and in the admin menu, and the monday.com section in Settings for admins who manage tokens. Coaches see only their own clubs.',
+    requires: null,
+  },
+  scorecard: {
+    label: 'Weekly scorecard',
+    description: 'Chart icon beside each club on the coach board, the scorecard modal, the Weekly scorecard page and its header button.',
+    requires: null,
+  },
+  scorecard_notes: {
+    label: 'Scorecard notes',
+    description: 'Coaches write a note per club per week; it shows at the top of the owner email. Needs Weekly scorecard.',
+    requires: 'scorecard',
+  },
+} as const;
+export type Feature = keyof typeof FEATURES;
+export const FEATURE_KEYS = Object.keys(FEATURES) as Feature[];
