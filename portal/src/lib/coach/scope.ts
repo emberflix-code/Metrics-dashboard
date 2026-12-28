@@ -44,6 +44,7 @@ export interface CoachClient {
   /** Client login's email settings; contact '' = none set. */
   loginEmail: string;
   contactEmail: string;
+  ccEmails: string[];
 }
 
 /** Owner + gym contact details (marketing sheet columns), '' when blank. */
@@ -61,7 +62,7 @@ interface ClientRow extends ContactRow {
   google_data_source: string; google_ads_customer_ids: string[] | null; google_campaign_filter: string;
   google_sheet_tab: string; has_ghl_token: boolean;
   show_creatives_v3: boolean; show_bookings: boolean; cpa_enabled: boolean; ltv_enabled: boolean; has_leads_sheet: boolean;
-  monthly_ad_budget: string | null; login_email: string | null; contact_email: string | null;
+  monthly_ad_budget: string | null; login_email: string | null; contact_email: string | null; login_cc: string[] | null;
 }
 
 // $1 = coach name. True when any comma-separated entry equals it (trimmed, case-insensitive).
@@ -91,7 +92,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
             (c.show_cpa AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS cpa_enabled,
             (c.show_ltv AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS ltv_enabled,
             (COALESCE(btrim(c.sheet_id), '') <> '' AND COALESCE(btrim(c.sheet_tab), '') <> '') AS has_leads_sheet,
-            c.monthly_ad_budget::text AS monthly_ad_budget, lu.email AS login_email, to_jsonb(lu) ->> 'contact_email' AS contact_email
+            c.monthly_ad_budget::text AS monthly_ad_budget, lu.email AS login_email, to_jsonb(lu) ->> 'contact_email' AS contact_email, to_jsonb(lu) -> 'cc_emails' AS login_cc
      FROM clients c
      LEFT JOIN LATERAL (SELECT u.* FROM client_users cu JOIN users u ON u.id = cu.user_id
                         WHERE cu.client_id = c.id AND u.role = 'client' ORDER BY u.created_at LIMIT 1) lu ON true
@@ -111,7 +112,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
     showCreativesV3: !!r.show_creatives_v3, showBookings: !!r.show_bookings,
     cpaEnabled: !!r.cpa_enabled, ltvEnabled: !!r.ltv_enabled, hasLeadsSheet: !!r.has_leads_sheet,
     monthlyBudget: r.monthly_ad_budget === null ? null : Number(r.monthly_ad_budget),
-    loginEmail: r.login_email || '', contactEmail: r.contact_email || '',
+    loginEmail: r.login_email || '', contactEmail: r.contact_email || '', ccEmails: r.login_cc || [],
   }));
 }
 

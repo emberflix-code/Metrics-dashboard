@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { openSuggestions, type ClientEmail } from './ClientEmailLine';
 
 /** Set who gets email about a client: the client's real inbox plus people to CC. */
-export default function ClientEmailModal({ client, onClose, onSaved }: { client: { id: string; name: string }; onClose: () => void; onSaved: (hasEmail: boolean) => void }) {
+export default function ClientEmailModal({ client, initial, onClose, onSaved }: { client: { id: string; name: string }; initial: ClientEmail; onClose: () => void; onSaved: (v: ClientEmail) => void }) {
   const [data, setData] = useState<{ loginEmail: string; loginIsInbox: boolean } | null>(null);
   const [contact, setContact] = useState('');
   const [cc, setCc] = useState<string[]>([]);
   const [draft, setDraft] = useState('');
+  const [suggestions, setSuggestions] = useState(initial.suggestions);
+  const [asking, setAsking] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const url = `/api/coach/clients/${client.id}/email`;
@@ -27,6 +30,9 @@ export default function ClientEmailModal({ client, onClose, onSaved }: { client:
       if (!r.ok) { setMsg({ ok: false, text: d.error || 'Couldn’t load the emails.' }); return; }
       setData(d); setContact(d.contactEmail); setCc(d.cc);
     }).catch(() => { if (live) setMsg({ ok: false, text: 'Couldn’t load the emails.' }); });
+    // Adds what GHL knows to the sheet's emails; optional, so a failure is silent.
+    fetch(`${url}/suggestions`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
+      .then(d => { if (live && d) setSuggestions(d.suggestions); }).catch(() => {}).finally(() => { if (live) setAsking(false); });
     return () => { live = false; };
   }, [url]);
 
@@ -43,11 +49,12 @@ export default function ClientEmailModal({ client, onClose, onSaved }: { client:
       if (!res.ok) throw new Error(d.error || `Failed (${res.status})`);
       setContact(d.contactEmail); setCc(d.cc); setDraft('');
       setMsg({ ok: true, text: 'Saved.' });
-      onSaved(!!d.contactEmail || !!data?.loginIsInbox);
+      onSaved({ main: d.main, cc: d.cc, suggestions });
     } catch (err) { setMsg({ ok: false, text: (err as Error).message }); }
     setBusy(false);
   }
 
+  const open = openSuggestions({ main: contact.trim().toLowerCase(), cc, suggestions });
   const input = 'w-full h-10 bg-slate-950 border border-slate-700 rounded-lg px-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-blue-500';
   return createPortal(
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
@@ -60,6 +67,19 @@ export default function ClientEmailModal({ client, onClose, onSaved }: { client:
           <button type="button" onClick={onClose} aria-label="Close" className="text-slate-400 hover:text-white text-xl leading-none">×</button>
         </div>
         {!data && !msg && <p className="text-sm text-slate-400">Loading…</p>}
+        {data && (open.length > 0 || asking) && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+            <p className="text-xs font-medium text-amber-200">Suggested: choose Main or CC, then Save</p>
+            {open.map(s => (
+              <div key={s.email} className="flex items-center gap-2">
+                <span className="flex-1 min-w-0"><span className="block truncate text-sm text-slate-200" title={s.email}>{s.email}</span><span className="block text-[11px] text-slate-500">{s.label}</span></span>
+                <button type="button" onClick={() => { setContact(s.email); setCc(cc.filter(x => x !== s.email)); }} aria-label={`Use ${s.email} as the main recipient`} className="h-8 px-2.5 text-xs rounded-lg border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10">Main</button>
+                <button type="button" onClick={() => setCc([...cc, s.email])} aria-label={`CC ${s.email}`} className="h-8 px-2.5 text-xs rounded-lg border border-sky-500/40 text-sky-300 hover:bg-sky-500/10">CC</button>
+              </div>
+            ))}
+            {asking && <p className="text-[11px] text-slate-500">Checking GHL…</p>}
+          </div>
+        )}
         {data && <>
           <label className="block">
             <span className="block text-xs font-medium text-slate-400 mb-1.5">Client’s email</span>

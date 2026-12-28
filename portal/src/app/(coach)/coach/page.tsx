@@ -1,12 +1,18 @@
 import { requireCoachSession } from '@/lib/coachAuth';
-import { loadCoachClients, listCoachNames, loadReactivationClubs } from '@/lib/coach/scope';
+import { type CoachClient, loadCoachClients, listCoachNames, loadReactivationClubs } from '@/lib/coach/scope';
 import { loadBoardPrefs } from '@/lib/coach/prefs';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import { deliveryAddress, getEmailSettings } from '@/lib/mailer';
 import { getStaff, can } from '@/lib/staffAuth';
+import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';
+
+function emailInfo(c: CoachClient, blockedDomains: string) {
+  const dest = deliveryAddress(c.loginEmail, c.contactEmail, blockedDomains);
+  return { main: 'to' in dest ? dest.to : '', cc: c.ccEmails, suggestions: sheetSuggestions(c.contacts.ownerEmail, c.contacts.gymEmail, blockedDomains) };
+}
 
 // Board shell only: the coach's clients and settings. No metric queries here —
 // the numbers load after the page renders (/api/coach/board-metrics), only
@@ -46,8 +52,7 @@ export default async function CoachPage() {
     cpaEnabled: c.cpaEnabled,
     ltvEnabled: c.ltvEnabled,
     hasLeadsSheet: c.hasLeadsSheet,
-    // Only whether mail can reach them; the addresses load when the pop-up opens.
-    email: !canEmail || !c.loginEmail ? 'off' : 'to' in deliveryAddress(c.loginEmail, c.contactEmail, email?.blockedDomains ?? 'gmn.com') ? 'set' : 'missing',
+    email: canEmail && c.loginEmail ? emailInfo(c, email?.blockedDomains ?? 'gmn.com') : null,
   }));
 
   if (!ctx.isAdmin && !ctx.coachName) {

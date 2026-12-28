@@ -12,6 +12,7 @@ import GlossaryButton from '@/components/GlossaryButton';
 import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
 import ClientEmailModal from './ClientEmailModal';
+import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
 import { openClientDashboard } from './openDashboard';
 import type { ClubContacts, ReactivationClub } from '@/lib/coach/scope';
@@ -44,8 +45,8 @@ export interface BoardClient {
   cpaEnabled: boolean;
   ltvEnabled: boolean;
   hasLeadsSheet: boolean;
-  /** Client email: set / missing (no real inbox yet) / off (not allowed, or no login). */
-  email: 'set' | 'missing' | 'off';
+  /** Who gets this client's email; null = not allowed to see it, or no login. */
+  email: ClientEmail | null;
 }
 
 type Metrics = Record<string, number | null | undefined> & { error?: string };
@@ -137,7 +138,8 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const closeAds = useCallback(() => setAdsClient(null), []);
   const [insightsClient, setInsightsClient] = useState<BoardClient | null>(null);
   const [emailClient, setEmailClient] = useState<BoardClient | null>(null);
-  const [emailSet, setEmailSet] = useState<Record<string, boolean>>({});
+  // Changed since the page loaded.
+  const [emailEdits, setEmailEdits] = useState<Record<string, ClientEmail>>({});
   const closeEmail = useCallback(() => setEmailClient(null), []);
   const closeInsights = useCallback(() => setInsightsClient(null), []);
   const colWidth = useCallback((key: string) => widths[key] ?? defaultColumnWidth(key), [widths]);
@@ -761,7 +763,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                           <div className="w-1.5 shrink-0" style={{ backgroundColor: color.bar, opacity: 0.6 }} />
                           <div className="px-3 py-2 text-slate-100 flex items-center gap-2 min-w-0">
                             <CplDot c={c} m={rangeMetrics[c.id]} />
-                            <span className="min-w-0 break-words">{c.name}</span>
+                            <div className="min-w-0 flex-1">
+                              <span className="break-words">{c.name}</span>
+                              {c.email && <ClientEmailLine clientId={c.id} value={emailEdits[c.id] ?? c.email} onChange={v => setEmailEdits(s => ({ ...s, [c.id]: v }))} onEdit={() => setEmailClient(c)} />}
+                            </div>
                             {c.isRollup && <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>}
                           </div>
                         </div>
@@ -771,7 +776,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                           {cell(c, col.key)}
                         </td>
                       ))}
-                      <td className="px-3 py-2 border-t border-slate-800/70 group-hover/row:bg-slate-900"><RowActions client={c} onAds={() => setAdsClient(c)} onInsights={() => setInsightsClient(c)} onEmail={() => setEmailClient(c)} emailMissing={emailSet[c.id] === undefined ? c.email === 'missing' : !emailSet[c.id]} /></td>
+                      <td className="px-3 py-2 border-t border-slate-800/70 group-hover/row:bg-slate-900"><RowActions client={c} onAds={() => setAdsClient(c)} onInsights={() => setInsightsClient(c)} /></td>
                     </tr>
                   ))}
                   {open && shown.some(col => col.kind === 'metric') && (
@@ -799,7 +804,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}
-      {emailClient && <ClientEmailModal client={emailClient} onClose={closeEmail} onSaved={ok => setEmailSet(s => ({ ...s, [emailClient.id]: ok }))} />}
+      {emailClient?.email && <ClientEmailModal client={emailClient} initial={emailEdits[emailClient.id] ?? emailClient.email} onClose={closeEmail} onSaved={v => setEmailEdits(s => ({ ...s, [emailClient.id]: v }))} />}
       {insightsClient && <InsightsModal client={insightsClient} range={range} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsClient.id); }} />}
       <style>{`@keyframes coachload { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
         .coach-scroll { scrollbar-color: rgb(71 85 105) rgb(15 23 42); }
@@ -962,7 +967,7 @@ function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, onClose }: 
   );
 }
 
-function RowActions({ client, onAds, onInsights, onEmail, emailMissing }: { client: BoardClient; onAds: () => void; onInsights: () => void; onEmail: () => void; emailMissing: boolean }) {
+function RowActions({ client, onAds, onInsights }: { client: BoardClient; onAds: () => void; onInsights: () => void }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'none' | 'error'>('idle');
   const [opening, setOpening] = useState(false);
 
@@ -997,13 +1002,6 @@ function RowActions({ client, onAds, onInsights, onEmail, emailMissing }: { clie
           className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500">
           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" strokeWidth={2} /><path strokeWidth={2} strokeLinecap="round" d="M7 9h10M7 13h6" /></svg>
           Ads
-        </button>
-      )}
-      {client.email !== 'off' && (
-        <button type="button" onClick={onEmail} title={emailMissing ? 'No client email yet. Click to add it, plus anyone to CC' : 'Client email and CC'}
-          className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-md border hover:text-white hover:border-slate-500 ${emailMissing ? 'border-amber-500/40 text-amber-300' : 'border-slate-700 text-slate-300'}`}>
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" strokeWidth={2} /><path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M4 7l8 6 8-6" /></svg>
-          {emailMissing ? 'Add email' : 'Email'}
         </button>
       )}
       <button type="button" onClick={copy} title="Copy the client's auto-login link"
