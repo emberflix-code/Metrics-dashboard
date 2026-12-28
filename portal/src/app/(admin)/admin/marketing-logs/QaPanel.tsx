@@ -18,6 +18,23 @@ const STATUS: Record<QaStatus, { label: string; cls: string }> = {
 type View = 'mine_to_check' | 'issues' | 'my_work' | 'all';
 const VIEWS: [View, string][] = [['mine_to_check', 'Needs checking (not mine)'], ['issues', 'Open issues'], ['my_work', 'My work'], ['all', 'All']];
 
+type GroupBy = 'marketer' | 'client' | 'day' | 'none';
+const GROUPS: [GroupBy, string][] = [['marketer', 'Marketer'], ['client', 'Client'], ['day', 'Day'], ['none', 'No grouping']];
+const GROUP_KEY = 'qaGroupBy';
+const needsCheck = (b: QaBundle) => b.status === 'todo' || b.status === 'recheck';
+
+/** Sections in reading order: names A–Z, newest day first. Items keep the queue's order (most urgent first). */
+function groupBundles(list: QaBundle[], by: GroupBy): { key: string; label: string; items: QaBundle[] }[] {
+  if (by === 'none') return [{ key: 'all', label: '', items: list }];
+  const m = new Map<string, { key: string; label: string; items: QaBundle[] }>();
+  for (const b of list) {
+    const [key, label] = by === 'marketer' ? [b.authorKey, `${shortName(b.authorLabel)}${b.mine ? ' (you)' : ''}`] : by === 'client' ? [b.clientId, b.clientName] : [b.day, dayLabel(b.day)];
+    const g = m.get(key) ?? { key, label, items: [] };
+    g.items.push(b); m.set(key, g);
+  }
+  return Array.from(m.values()).sort((a, b) => (by === 'day' ? b.key.localeCompare(a.key) : a.label.localeCompare(b.label)));
+}
+
 const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 const fmtWhen = (iso: string) => `${fmtEt(iso)} ET`;
 
@@ -26,6 +43,8 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>('mine_to_check');
   const [open, setOpen] = useState<Set<string>>(new Set());
+  const [groupBy, setGroupBy] = useState<GroupBy>('marketer');
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState<string | null>(null);
 
@@ -39,6 +58,13 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [qs]);
   useEffect(() => { setBundles(null); load(); }, [load]);
+  useEffect(() => {
+    try { const g = localStorage.getItem(GROUP_KEY); if (GROUPS.some(([k]) => k === g)) setGroupBy(g as GroupBy); } catch { /* storage blocked */ }
+  }, []);
+  function changeGroup(g: GroupBy) {
+    setGroupBy(g); setClosed(new Set());
+    try { localStorage.setItem(GROUP_KEY, g); } catch { /* storage blocked */ }
+  }
 
   async function post(body: Record<string, unknown>) {
     setBusy(true); setError(null);
@@ -56,14 +82,17 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
     const c = { mine_to_check: 0, issues: 0, my_work: 0, all: 0 };
     for (const b of bundles ?? []) {
       c.all++;
-      if (!b.mine && (b.status === 'todo' || b.status === 'recheck')) c.mine_to_check++;
+      if (!b.mine && needsCheck(b)) c.mine_to_check++;
       if (b.status === 'issue') c.issues++;
       if (b.mine) c.my_work++;
     }
     return c;
   }, [bundles]);
   const shown = (bundles ?? []).filter(b =>
-    view === 'all' ? true : view === 'issues' ? b.status === 'issue' : view === 'my_work' ? b.mine : !b.mine && (b.status === 'todo' || b.status === 'recheck'));
+    view === 'all' ? true : view === 'issues' ? b.status === 'issue' : view === 'my_work' ? b.mine : !b.mine && needsCheck(b));
+  const groups = groupBundles(shown, groupBy);
+  const allClosed = groups.every(g => closed.has(g.key));
+  const toggleGroup = (k: string) => setClosed(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const toggle = (k: string) => setOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
   return (
@@ -80,6 +109,16 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
             {l} <span className="opacity-70">{counts[v]}</span>
           </button>
         ))}
+        <div className="ml-auto flex items-center gap-3 text-xs text-slate-400">
+          {groupBy !== 'none' && groups.length > 1 && (
+            <button type="button" onClick={() => setClosed(allClosed ? new Set() : new Set(groups.map(g => g.key)))} className="hover:text-white hover:underline">{allClosed ? 'Expand all' : 'Collapse all'}</button>
+          )}
+          <label className="flex items-center gap-1.5">Group by
+            <select value={groupBy} onChange={e => changeGroup(e.target.value as GroupBy)} className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white">
+              {GROUPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
+        </div>
       </div>
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
       {!bundles && !error && <p className="py-8 text-center text-sm text-slate-500">Loading…</p>}
@@ -88,10 +127,29 @@ export default function QaPanel({ qs, canClients }: { qs: string; canClients: bo
           {view === 'mine_to_check' ? 'Nothing waiting for you to check in this range. 🎉' : view === 'issues' ? 'No open issues.' : 'Nothing here in this range.'}
         </p>
       )}
-      <div className="space-y-2">
-        {shown.map(b => (
-          <BundleCard key={b.key} b={b} open={open.has(b.key)} onToggle={() => toggle(b.key)} busy={busy} post={post} canClients={canClients} onZoom={setZoom} />
-        ))}
+      <div className="space-y-4">
+        {shown.length > 0 && groups.map(g => {
+          const hidden = groupBy !== 'none' && closed.has(g.key);
+          const todo = g.items.filter(needsCheck).length, issues = g.items.filter(b => b.status === 'issue').length;
+          const changes = g.items.reduce((n, b) => n + b.rows.length, 0);
+          return (
+            <section key={g.key} className="space-y-2">
+              {groupBy !== 'none' && (
+                <button type="button" onClick={() => toggleGroup(g.key)} aria-expanded={!hidden}
+                  className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-slate-800/60 px-3 py-2 text-left hover:bg-slate-800">
+                  <span className="text-slate-400">{hidden ? '▸' : '▾'}</span>
+                  <span className="text-sm font-semibold text-white">{g.label}</span>
+                  <span className="text-xs text-slate-400">{g.items.length} item{g.items.length === 1 ? '' : 's'} · {changes} change{changes === 1 ? '' : 's'}</span>
+                  {issues > 0 && <span className="text-xs text-red-300">{issues} with open issues</span>}
+                  <span className={`ml-auto text-xs ${todo ? 'text-amber-200' : 'text-slate-500'}`}>{todo ? `${todo} to check` : 'nothing to check'}</span>
+                </button>
+              )}
+              {!hidden && g.items.map(b => (
+                <BundleCard key={b.key} b={b} open={open.has(b.key)} onToggle={() => toggle(b.key)} busy={busy} post={post} canClients={canClients} onZoom={setZoom} />
+              ))}
+            </section>
+          );
+        })}
       </div>
       {zoom && <Lightbox src={zoom} onClose={() => setZoom(null)} />}
     </div>
