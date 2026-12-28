@@ -1376,6 +1376,14 @@ pool.query(`CREATE TABLE IF NOT EXISTS scorecard_notes (
   PRIMARY KEY (client_id, week_since)
 )`).catch(() => {});
 
+// Migration 065: coach board feature switches (superadmin-only, Admin → Settings).
+pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (
+  key         TEXT PRIMARY KEY,
+  audience    TEXT NOT NULL,
+  updated_by  TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(() => {});
+
 export async function query<T = Record<string, unknown>>(
   sql: string,
   params?: unknown[]

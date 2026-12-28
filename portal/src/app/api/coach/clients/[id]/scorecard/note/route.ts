@@ -3,6 +3,7 @@ import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient } from '@/lib/coach/scope';
 import { weekFromSince } from '@/lib/scorecard/weeks';
 import { cleanNote, NOTE_MAX, saveNote } from '@/lib/scorecard/notes';
+import { coachFeaturesFor } from '@/lib/coachFeatures';
 
 // Save the coach's note for one club and one Friday → Thursday week; an empty
 // note deletes it. Coaches only on their own clubs, admins on any (same gate
@@ -10,6 +11,7 @@ import { cleanNote, NOTE_MAX, saveNote } from '@/lib/scorecard/notes';
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
+  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).scorecard_notes) return NextResponse.json({ error: 'Scorecard notes are turned off' }, { status: 403 });
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => null);
   const week = body ? weekFromSince(body.week) : null;

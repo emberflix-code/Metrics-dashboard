@@ -5,12 +5,15 @@ import { ADMIN_PAGES, hasAny } from '@/lib/permissions';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
+import { coachFeaturesFor } from '@/lib/coachFeatures';
 
 // Shell for the coach board. Session gate lives here so every page under
 // /coach inherits it; middleware.ts additionally redirects client and
 // marketer sessions away before they reach this layout.
 export default async function CoachLayout({ children }: { children: React.ReactNode }) {
-  const { session, coachName } = await requireCoachSession();
+  const ctx = await requireCoachSession();
+  const { session, coachName } = ctx;
+  const features = await coachFeaturesFor(session, ctx.isAdmin);
   // "← Admin" for logins that can open an admin page; "← Marketer" for marketers.
   const staff = (await getStaff())?.staff;
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
@@ -43,9 +46,11 @@ export default async function CoachLayout({ children }: { children: React.ReactN
                 </a>
               </>
             )}
-            <a href="/coach/scorecard" className="text-sm font-medium text-emerald-200 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 hover:border-emerald-400/60 px-3 py-2 rounded-lg transition-colors">
-              Weekly scorecard
-            </a>
+            {features.scorecard && (
+              <a href="/coach/scorecard" className="text-sm font-medium text-emerald-200 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 hover:border-emerald-400/60 px-3 py-2 rounded-lg transition-colors">
+                Weekly scorecard
+              </a>
+            )}
             {showMarketer && (
               <a href="/marketer" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
                 ← Marketer

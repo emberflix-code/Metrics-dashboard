@@ -7,6 +7,7 @@ import { getStaff, can } from '@/lib/staffAuth';
 import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
 import { clientsWithNote } from '@/lib/scorecard/notes';
 import { lastFullWeek } from '@/lib/scorecard/weeks';
+import { coachFeaturesFor } from '@/lib/coachFeatures';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';
@@ -29,8 +30,11 @@ export default async function CoachPage() {
   ]);
 
   const canEmail = !ctx.isAdmin || can(me?.staff, 'clients.secrets');
+  const features = await coachFeaturesFor(ctx.session, ctx.isAdmin);
   // Dot on the Scorecard icon: clubs with a coach note for last week.
-  const noted = new Set(await clientsWithNote(clients.filter(c => !c.isRollup).map(c => c.id), lastFullWeek().since).catch(() => [] as string[]));
+  const noted = new Set(features.scorecard_notes
+    ? await clientsWithNote(clients.filter(c => !c.isRollup).map(c => c.id), lastFullWeek().since).catch(() => [] as string[])
+    : []);
 
   const rows: BoardClient[] = clients.map(c => ({
     id: c.id,
@@ -69,5 +73,5 @@ export default async function CoachPage() {
     );
   }
 
-  return <CoachBoard clients={rows} reactivations={reactivations} prefs={prefs} isAdmin={ctx.isAdmin} coachNames={coachNames} />;
+  return <CoachBoard clients={rows} reactivations={reactivations} prefs={prefs} isAdmin={ctx.isAdmin} coachNames={coachNames} features={features} />;
 }

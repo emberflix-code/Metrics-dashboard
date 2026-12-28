@@ -13,6 +13,7 @@ import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
 import ScorecardModal from './ScorecardModal';
 import { lastFullWeek } from '@/lib/scorecard/weeks';
+import type { CoachFeature } from '@/lib/coachFeatureList';
 import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
@@ -126,8 +127,10 @@ function configText(c: BoardClient, key: string): string {
   }
 }
 
-export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coachNames }: {
+export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coachNames, features }: {
   clients: BoardClient[]; reactivations: ReactivationClub[]; prefs: CoachBoardPrefs; isAdmin: boolean; coachNames: string[];
+  /** Superadmin switches (Admin → Settings → Coach board features), already resolved for this login. */
+  features: Record<CoachFeature, boolean>;
 }) {
   const [columns, setColumns] = useState<string[]>(prefs.columns);
   const [groupBy, setGroupBy] = useState(prefs.groupBy);
@@ -805,7 +808,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
                             </div>
                             {c.isRollup
                               ? <span className="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300">Rollup</span>
-                              : <button type="button" onClick={() => setScorecardClient(c)} aria-label={`Weekly scorecard for ${c.name}${(noteEdits[c.id] ?? c.hasScorecardNote) ? ' (note added for last week)' : ''}`}
+                              : features.scorecard && <button type="button" onClick={() => setScorecardClient(c)} aria-label={`Weekly scorecard for ${c.name}${(noteEdits[c.id] ?? c.hasScorecardNote) ? ' (note added for last week)' : ''}`}
                                   className="group/sc relative shrink-0 inline-flex h-7 w-7 items-center justify-center rounded-md text-emerald-400/70 hover:text-emerald-200 hover:bg-emerald-500/15 focus-visible:text-emerald-200 focus-visible:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/60 transition-colors">
                                   {(noteEdits[c.id] ?? c.hasScorecardNote) && <span className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-amber-400 ring-2 ring-slate-950" aria-hidden="true" />}
                                   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden="true">

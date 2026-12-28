@@ -12,7 +12,7 @@ import { recentWeeks, type ScorecardWeek } from '@/lib/scorecard/weeks';
 import { scorecardEmailHtml } from '@/lib/scorecard/email';
 
 export interface ScorecardNote { note: string; updatedBy: string; updatedAt: string }
-export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; logoUrl: string; subject: string; html: string };
+export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; canNote: boolean; logoUrl: string; subject: string; html: string };
 export type ScorecardResult = ScorecardOk | { error: string };
 
 const NOTE_MAX = 1000;
@@ -196,7 +196,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
                 {s.scorecard.warnings.map((w, i) => <p key={i}>{w}</p>)}
               </div>
             )}
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] p-3">
+            {s.canNote && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] p-3">
               <div className="flex items-center gap-2 mb-2">
                 <label htmlFor="sc-note" className="text-sm font-medium text-emerald-200 mr-auto">Note from you</label>
                 <span aria-live="polite" className={`text-[11px] ${save.kind === 'error' ? 'text-red-300' : 'text-slate-500'}`}>
@@ -210,7 +210,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
                 <span className="mr-auto">{s.note ? `Last saved by ${s.note.updatedBy || 'unknown'} · ${when(s.note.updatedAt)}` : 'Just for this week. Saves on its own.'}</span>
                 <span className={over ? 'text-red-300' : ''}>{draft.trim().length} / {NOTE_MAX}</span>
               </div>
-            </div>
+            </div>}
             <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg p-3">
               <span className="text-slate-500">Subject: </span>{s.subject}
             </div>
