@@ -1203,6 +1203,12 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       account_id TEXT NOT NULL, event_key TEXT NOT NULL, code TEXT NOT NULL,
       hidden_by UUID, hidden_email TEXT NOT NULL DEFAULT '', hidden_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (account_id, event_key, code))`,
+    // Migration 064 (lib/qaReminder.ts): daily "QA checks not done yet" email.
+    `CREATE TABLE IF NOT EXISTS qa_reminder_settings (
+      id INT PRIMARY KEY CHECK (id = 1), enabled BOOLEAN NOT NULL DEFAULT false,
+      send_time TEXT NOT NULL DEFAULT '16:00', weekdays_only BOOLEAN NOT NULL DEFAULT true,
+      cc_emails TEXT[] NOT NULL DEFAULT '{}', last_run_et_date TEXT, last_run_at TIMESTAMPTZ,
+      last_result TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
   ]) await pool.query(sql).catch(() => {});
 })();
 

@@ -1,0 +1,157 @@
+// QA reminder: one email a day to the marketers when changes in Marketing logs →
+// QA checks are still unchecked, with fixed people on CC. Superadmins set it up
+// on the QA tab. Off until turned on. Server only.
+import { query } from './db';
+import { listQa, viewerKeys, type QaBundle } from './marketingQa';
+import { deliveryAddress, EMAIL_RE, getEmailSettings, MailError, renderEmail, sendMail } from './mailer';
+
+const LOOKBACK_DAYS = 7;
+/** A restart may delay a send, but never by more than this: a "4 PM" reminder shouldn't arrive at midnight. */
+const LATE_MINUTES = 120;
+const TICK_MS = 60_000;
+const MAX_LINES = 25;
+const MAX_CC = 10;
+const NOBODY = '00000000-0000-0000-0000-000000000000';
+export const DEFAULT_CC = ['marketing@gym-members-now.com', 'hannah@gym-members-now.com'];
+
+interface Row {
+  enabled: boolean; send_time: string; weekdays_only: boolean; cc_emails: string[];
+  last_run_et_date: string | null; last_run_at: Date | null; last_result: string; updated_by: string;
+}
+export interface QaReminderSettings {
+  enabled: boolean; sendTime: string; weekdaysOnly: boolean; cc: string[];
+  lastRunAt: string | null; lastResult: string; updatedBy: string;
+}
+
+export async function getQaReminder(): Promise<QaReminderSettings> {
+  const [r] = await query<Row>(`SELECT * FROM qa_reminder_settings WHERE id = 1`);
+  return {
+    enabled: r?.enabled ?? false, sendTime: r?.send_time ?? '16:00', weekdaysOnly: r?.weekdays_only ?? true, cc: r?.cc_emails ?? DEFAULT_CC,
+    lastRunAt: r?.last_run_at ? new Date(r.last_run_at).toISOString() : null, lastResult: r?.last_result ?? '', updatedBy: r?.updated_by ?? '',
+  };
+}
+
+export async function saveQaReminder(input: Record<string, unknown>, actorEmail: string): Promise<void> {
+  const sendTime = String(input.sendTime ?? '');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(sendTime)) throw new MailError('Pick a time.');
+  const cc = Array.from(new Set((Array.isArray(input.cc) ? input.cc : []).map(e => String(e).trim().toLowerCase()).filter(Boolean)));
+  if (cc.length > MAX_CC) throw new MailError(`At most ${MAX_CC} CC addresses.`);
+  const { blockedDomains } = await getEmailSettings();
+  for (const e of cc) {
+    if (!EMAIL_RE.test(e)) throw new MailError(`“${e.slice(0, 80)}” isn’t a valid email address.`);
+    const d = deliveryAddress(e, null, blockedDomains);
+    if ('error' in d) throw new MailError(`${e} isn’t a real inbox. Use their work email.`);
+  }
+  await query(
+    `INSERT INTO qa_reminder_settings (id, enabled, send_time, weekdays_only, cc_emails, updated_by) VALUES (1, $1, $2, $3, $4, $5)
+     ON CONFLICT (id) DO UPDATE SET enabled = $1, send_time = $2, weekdays_only = $3, cc_emails = $4, updated_by = $5, updated_at = now()`,
+    [input.enabled === true, sendTime, input.weekdaysOnly !== false, cc, actorEmail]);
+}
+
+/** Wall clock in New York (EST/EDT handled by Intl). */
+export function etNow(at = new Date()): { date: string; minutes: number; weekend: boolean } {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short',
+  }).formatToParts(at).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, minutes: Number(p.hour) * 60 + Number(p.minute), weekend: p.weekday === 'Sat' || p.weekday === 'Sun' };
+}
+
+/** Is the daily send due at this moment? */
+export function isDue(s: { enabled: boolean; sendTime: string; weekdaysOnly: boolean; lastRunEtDate: string | null }, now: ReturnType<typeof etNow>): boolean {
+  if (!s.enabled || (s.weekdaysOnly && now.weekend) || s.lastRunEtDate === now.date) return false;
+  const [h, m] = s.sendTime.split(':').map(Number);
+  const late = now.minutes - (h * 60 + m);
+  return late >= 0 && late <= LATE_MINUTES;
+}
+
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const dayLabel = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+export interface QaReminderPreview { pending: number; to: string[]; cc: string[]; skipped: string[]; subject: string; text: string; html: string }
+
+/**
+ * What would go out now. Pending = unchecked (or changed since the check) in the
+ * 7 days through yesterday; today's changes aren't due yet. To = marketers with
+ * something they may check (nobody can check their own work).
+ */
+export async function buildQaReminder(): Promise<QaReminderPreview> {
+  const [settings, mail] = await Promise.all([getQaReminder(), getEmailSettings()]);
+  const until = addDays(etNow().date, -1), since = addDays(until, -(LOOKBACK_DAYS - 1));
+  const { bundles } = await listQa({ id: NOBODY }, { since, until });
+  const pending = bundles.filter(b => b.status === 'todo' || b.status === 'recheck')
+    .sort((a, b) => a.day.localeCompare(b.day) || a.clientName.localeCompare(b.clientName));
+
+  const users = await query<{ id: string; email: string; contact_email: string | null }>(
+    `SELECT id::text, email, contact_email FROM users WHERE role = 'marketer' AND disabled_at IS NULL ORDER BY email`);
+  const to: string[] = [], skipped: string[] = [];
+  for (const u of users) {
+    const dest = deliveryAddress(u.email, u.contact_email, mail.blockedDomains);
+    if ('error' in dest) { skipped.push(u.email); continue; }
+    if (settings.cc.includes(dest.to) || to.includes(dest.to)) continue;
+    const own = await viewerKeys(u.id);
+    if (pending.some(b => !own.has(b.authorKey))) to.push(dest.to);
+  }
+
+  const n = pending.length, items = `${n} item${n === 1 ? '' : 's'}`;
+  const line = (b: QaBundle) => `• ${dayLabel(b.day)} – ${b.clientName}: ${b.status === 'recheck' ? `${b.newSince} new since the last check` : `${b.rows.length} change${b.rows.length === 1 ? '' : 's'}`} by ${b.authorLabel}`;
+  const base = process.env.NEXTAUTH_URL;
+  if (!base) throw new MailError('NEXTAUTH_URL is not set, so links can’t be built.');
+  const subject = `Reminder: ${items} still waiting for a QA check`;
+  const body = renderEmail({
+    heading: `${items} still waiting for a QA check`,
+    lines: [
+      'These Meta changes haven’t been checked yet. Please look over the ones you didn’t make yourself, then mark each one checked or raise an issue.',
+      ...pending.slice(0, MAX_LINES).map(line), ...(n > MAX_LINES ? [`…and ${n - MAX_LINES} more in the portal.`] : []),
+    ],
+    button: { label: 'Open QA checks', url: new URL(`/admin/marketing-logs?tab=qa&preset=custom&since=${since}&until=${until}`, base).toString() },
+    footer: [`Covers ${dayLabel(since)} to ${dayLabel(until)}, Eastern time.`],
+  });
+  return { pending: n, to, cc: settings.cc, skipped, subject, ...body };
+}
+
+/** Sends if anything is pending. Returns a one-line result; throws MailError if sending fails. */
+export async function sendQaReminder(actorEmail: string): Promise<{ sent: boolean; result: string }> {
+  const p = await buildQaReminder();
+  if (!p.pending) return { sent: false, result: 'Nothing sent: every change is checked.' };
+  if (!p.to.length) throw new MailError(`${p.pending} unchecked, but no marketer login can receive the reminder.`);
+  await sendMail({ to: p.to.join(', '), cc: p.cc, kind: 'qa_reminder', subject: p.subject, text: p.text, html: p.html, actorEmail });
+  return { sent: true, result: `Sent to ${p.to.join(', ')} (${p.pending} unchecked).` };
+}
+
+const setResult = (result: string) => query(`UPDATE qa_reminder_settings SET last_run_at = now(), last_result = $1 WHERE id = 1`, [result.slice(0, 500)]);
+
+/** "Send now": sends whatever the schedule says, and leaves today's scheduled send in place. */
+export async function sendQaReminderNow(actorEmail: string): Promise<{ sent: boolean; result: string }> {
+  const r = await sendQaReminder(actorEmail);
+  await setResult(r.result);
+  return r;
+}
+
+export async function qaReminderTick(at = new Date()): Promise<void> {
+  const [r] = await query<Row>(`SELECT * FROM qa_reminder_settings WHERE id = 1`);
+  const now = etNow(at);
+  if (!r || !isDue({ enabled: r.enabled, sendTime: r.send_time, weekdaysOnly: r.weekdays_only, lastRunEtDate: r.last_run_et_date }, now)) return;
+  // Claim the day first, so two processes (a deploy's overlap) can't both send.
+  const won = await query(`UPDATE qa_reminder_settings SET last_run_et_date = $1 WHERE id = 1 AND enabled AND last_run_et_date IS DISTINCT FROM $1 RETURNING id`, [now.date]);
+  if (!won.length) return;
+  let result: string;
+  try { result = (await sendQaReminder('schedule')).result; }
+  catch (err) {
+    console.error('[QA-REMINDER]', err instanceof Error ? err.message : String(err));
+    result = `Failed: ${err instanceof MailError ? err.message : 'something went wrong. Use Send now to try again.'}`;
+  }
+  await setResult(result);
+  console.log('[QA-REMINDER]', JSON.stringify({ date: now.date, result }));
+}
+
+let started = false;
+export function startQaReminderScheduler(): void {
+  if (started) return;
+  started = true;
+  let busy = false;
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    qaReminderTick().catch(err => console.error('[QA-REMINDER] tick failed', err instanceof Error ? err.message : String(err))).finally(() => { busy = false; });
+  }, TICK_MS);
+}

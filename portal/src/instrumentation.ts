@@ -17,5 +17,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs' && process.env.NODE_ENV === 'production') {
     const { startDailySyncScheduler } = await import('./lib/syncScheduler');
     startDailySyncScheduler();
+    const { startQaReminderScheduler } = await import('./lib/qaReminder');
+    startQaReminderScheduler();
   }
 }

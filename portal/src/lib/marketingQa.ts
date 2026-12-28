@@ -33,7 +33,7 @@ export function authorKeyOf(r: Pick<LogRow, 'marketerUserId' | 'actorName'>): st
 }
 
 /** Keys that mean "this viewer made it": their login, and the names of Meta people linked to it. */
-async function viewerKeys(userId: string): Promise<Set<string>> {
+export async function viewerKeys(userId: string): Promise<Set<string>> {
   const rows = await query<{ n: string }>(`SELECT DISTINCT lower(trim(actor_name)) AS n FROM marketer_meta_actors WHERE user_id = $1`, [userId]);
   return new Set([`user:${userId}`, ...rows.map(r => `name:${r.n}`)]);
 }

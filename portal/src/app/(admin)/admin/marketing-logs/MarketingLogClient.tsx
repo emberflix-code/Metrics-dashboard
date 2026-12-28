@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import ClientCombobox from '@/components/ClientCombobox';
 import QaPanel from './QaPanel';
+import QaReminderPanel from './QaReminderPanel';
 import type { LogRow, LogResult } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 import {
@@ -419,7 +420,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
         </>}
       </div>
 
-      {tab === 'qa' ? <QaPanel qs={qaQs} canClients={canClients} /> : <>
+      {tab === 'qa' ? <>{canHide && <QaReminderPanel />}<QaPanel qs={qaQs} canClients={canClients} /></> : <>
       {refreshMsg && <p className="text-xs text-slate-400">{refreshMsg}</p>}
       {error && <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
       {data?.restrictedToOwn && (
