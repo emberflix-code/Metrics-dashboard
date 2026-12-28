@@ -58,6 +58,18 @@ export async function endImpersonationAudit(auditId: number | undefined): Promis
   await query(`UPDATE impersonation_audit SET ended_at = now() WHERE id = $1 AND ended_at IS NULL`, [auditId]).catch(() => {});
 }
 
+/** Audit row for "view as user" (a marketer or coach login; no client). */
+export async function startUserImpersonationAudit(opts: {
+  actorId: string; actorEmail: string; targetId: string; targetEmail: string; targetRole: string; ip?: string | null; userAgent?: string | null;
+}): Promise<number | undefined> {
+  const [row] = await query<{ id: string }>(
+    `INSERT INTO impersonation_audit (actor_id, actor_email, actor_role, client_id, client_name, source, ip, user_agent, target_user_id, target_email)
+     VALUES ($1, $2, 'admin', NULL, $3, 'admin_users', $4, $5, $6, $7) RETURNING id`,
+    [opts.actorId, opts.actorEmail, `${opts.targetRole} login`, opts.ip ?? null, (opts.userAgent ?? '').slice(0, 300) || null, opts.targetId, opts.targetEmail]
+  ).catch(e => { console.error('[impersonation_audit] insert failed', e); return [] as { id: string }[]; });
+  return row ? Number(row.id) : undefined;
+}
+
 /** Session cookie for viewing a client's dashboard, marked with who started it. */
 export async function setImpersonationCookie(res: NextResponse, login: ClientLoginRow, by: ImpersonatedBy, maxAgeSeconds: number): Promise<void> {
   await setSessionCookie(res, {
@@ -72,7 +84,7 @@ export async function setImpersonationCookie(res: NextResponse, login: ClientLog
 /** Only these "Back" destinations are honoured, whatever the token says. */
 export function safeReturnTo(returnTo: string | undefined, fallback: string): string {
   if (!returnTo) return fallback;
-  if (returnTo === '/coach' || returnTo === '/admin') return returnTo;
+  if (returnTo === '/coach' || returnTo === '/admin' || returnTo === '/admin/users' || returnTo === '/admin/settings') return returnTo;
   if (/^\/admin\/clients\/[0-9a-f-]{36}$/i.test(returnTo)) return returnTo;
   return fallback;
 }

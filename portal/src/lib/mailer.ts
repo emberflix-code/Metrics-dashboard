@@ -155,16 +155,17 @@ export async function recentEmails(limit = 30): Promise<EmailLogRow[]> {
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
 /** One plain layout for every email: heading, lines, optional button, footer. */
-export function renderEmail(o: { heading: string; lines: string[]; button?: { label: string; url: string }; footer: string[] }): { text: string; html: string } {
+export function renderEmail(o: { heading: string; lines: string[]; button?: { label: string; url: string }; buttons?: { label: string; url: string }[]; footer: string[] }): { text: string; html: string } {
   const p = (l: string, style: string) => `<p style="margin:0 0 12px;${style}">${esc(l)}</p>`;
+  const buttons = [...(o.button ? [o.button] : []), ...(o.buttons || [])];
   const html = `<!doctype html><html><body style="margin:0;background:#f1f5f9;padding:24px;font-family:Arial,Helvetica,sans-serif">
 <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;padding:28px">
 <h1 style="margin:0 0 16px;font-size:20px;color:#0f172a">${esc(o.heading)}</h1>
 ${o.lines.map(l => p(l, 'font-size:15px;line-height:1.5;color:#334155')).join('\n')}
-${o.button ? `<p style="margin:22px 0"><a href="${esc(o.button.url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 22px;border-radius:8px">${esc(o.button.label)}</a></p>
-<p style="margin:0 0 16px;font-size:12px;color:#64748b">If the button doesn’t work, copy this link:<br><span style="word-break:break-all">${esc(o.button.url)}</span></p>` : ''}
+${buttons.map(b => `<p style="margin:22px 0 8px"><a href="${esc(b.url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 22px;border-radius:8px">${esc(b.label)}</a></p>
+<p style="margin:0 0 16px;font-size:12px;color:#64748b">If the button doesn’t work, copy this link:<br><span style="word-break:break-all">${esc(b.url)}</span></p>`).join('\n')}
 ${o.footer.map(l => p(l, 'font-size:12px;line-height:1.5;color:#64748b')).join('\n')}
 </div></body></html>`;
-  const text = [o.heading, '', ...o.lines, ...(o.button ? ['', `${o.button.label}: ${o.button.url}`] : []), '', ...o.footer].join('\n');
+  const text = [o.heading, '', ...o.lines, ...buttons.flatMap(b => ['', `${b.label}: ${b.url}`]), '', ...o.footer].join('\n');
   return { text, html };
 }

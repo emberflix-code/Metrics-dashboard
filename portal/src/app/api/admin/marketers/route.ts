@@ -11,8 +11,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export async function GET() {
   const staff = await requireStaffApi('users.manage');
   if (staff instanceof NextResponse) return staff;
-  const rows = await query<{ id: string; email: string; created_at: string }>(
-    `SELECT id, email, created_at FROM users WHERE role = 'marketer' ORDER BY created_at DESC`
+  const rows = await query<{ id: string; email: string; created_at: string; contact_email: string | null; auto_login_token: string | null }>(
+    `SELECT id, email, created_at, contact_email, auto_login_token FROM users WHERE role = 'marketer' ORDER BY created_at DESC`
   );
   return NextResponse.json({ marketers: rows }, NO_STORE);
 }

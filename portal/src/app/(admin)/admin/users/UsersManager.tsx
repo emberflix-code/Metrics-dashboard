@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { PERMISSIONS, ROLE_DEFAULTS, ROLE_ALLOWED, ALL_PERMISSIONS, type Permission, type StaffRole } from '@/lib/permissions';
 import type { StaffListRow, AuditRow } from '@/lib/staffAdmin';
 import LoginEmailForm from '../LoginEmailForm';
+import ViewAsUserButton from '../ViewAsUserButton';
 
 const ROLE_LABEL: Record<StaffRole, string> = { admin: 'Staff', coach: 'Coach', marketer: 'Marketer' };
 const ROLE_STYLE: Record<StaffRole, string> = {
@@ -114,6 +115,10 @@ function UserEditor({ user, meId, onSaved, onEmailed }: { user: StaffListRow; me
             className="h-9 w-44 bg-slate-900 border border-slate-700 focus:border-blue-500 rounded-lg px-2.5 text-sm text-white placeholder-slate-500 outline-none" />
           <button type="submit" disabled={busy || pw.length < 12} className="h-9 px-3 text-sm rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40">Set password</button>
         </form>
+        {user.id !== meId && !user.disabled && user.role !== 'admin' && (
+          <ViewAsUserButton userId={user.id} email={user.email} from="/admin/users"
+            className="h-9 px-3 text-sm rounded-lg border border-amber-600/40 text-amber-300 hover:bg-amber-500/10 disabled:opacity-50" />
+        )}
         {user.id !== meId && (
           <button type="button" disabled={busy}
             onClick={() => { if (user.disabled || confirm(`Disable ${user.email}? They are signed out on their next click and can't sign in.`)) run({ disabled: !user.disabled }, d => ({ disabled: d.disabled }), user.disabled ? 'Login enabled' : 'Login disabled'); }}
@@ -186,6 +191,8 @@ function describe(a: AuditRow): string {
     case 'contact_email': return (a.detail as { to?: string }).to ? `set the contact email to ${(a.detail as { to?: string }).to}` : 'cleared the contact email';
     case 'email_settings': return 'changed the outgoing email settings';
     case 'login_link_rotated': return 'generated a new auto-login link';
+    case 'impersonate': return `viewed the portal as this ${String(d.role || 'user')} login`;
+    case 'credentials': { const c = a.detail as { via?: string; to?: string; auto_login?: boolean; set_password?: boolean }; const what = [c.auto_login ? 'auto-login link' : '', c.set_password ? 'set-password link' : ''].filter(Boolean).join(' + '); return c.via === 'copy' ? `copied login details (${what}) to send by hand` : `emailed login details (${what}) to ${String(c.to || '')}`; }
     case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
     default: return a.action;
   }

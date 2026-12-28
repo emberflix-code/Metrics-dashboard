@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import SendCredentials from './SendCredentials';
+import ViewAsUserButton from '../ViewAsUserButton';
 
-interface Coach { id: string; email: string; coach_name: string; created_at: string; client_count: number; auto_login_token: string | null }
+interface Coach { id: string; email: string; coach_name: string; created_at: string; client_count: number; auto_login_token: string | null; contact_email: string | null }
 
 const inputCls = 'w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500';
 
@@ -20,6 +22,7 @@ export default function CoachesManager() {
   const [notice, setNotice] = useState('');
   const [editFor, setEditFor] = useState<{ id: string; field: 'password' | 'name' } | null>(null);
   const [editValue, setEditValue] = useState('');
+  const [sendFor, setSendFor] = useState<string | null>(null);
 
   async function load() {
     try {
@@ -140,8 +143,12 @@ export default function CoachesManager() {
             {list === null && <tr><td colSpan={5} className="px-3 py-3 text-slate-500">Loading…</td></tr>}
             {list?.length === 0 && <tr><td colSpan={5} className="px-3 py-3 text-slate-500">No coaches yet.</td></tr>}
             {list?.map(c => (
-              <tr key={c.id} className="align-top">
-                <td className="px-3 py-2 text-white font-mono text-xs">{c.email}</td>
+              <Fragment key={c.id}>
+              <tr className="align-top">
+                <td className="px-3 py-2 text-xs">
+                  <div className="text-white font-mono">{c.email}</div>
+                  {c.contact_email && <div className="text-slate-500 mt-0.5">mail → {c.contact_email}</div>}
+                </td>
                 <td className="px-3 py-2 text-slate-300 text-xs">{c.coach_name || <span className="text-amber-300">not set</span>}</td>
                 <td className={`px-3 py-2 text-right text-xs font-mono ${c.client_count === 0 ? 'text-amber-300' : 'text-slate-300'}`}>{c.client_count}</td>
                 <td className="px-3 py-2 text-xs whitespace-nowrap">
@@ -166,6 +173,8 @@ export default function CoachesManager() {
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 justify-end">
+                      <ViewAsUserButton userId={c.id} email={c.email} from="/admin/settings" />
+                      <button type="button" onClick={() => { setSendFor(sendFor === c.id ? null : c.id); setError(''); }} className="text-xs text-blue-300 hover:text-blue-200">Send credentials</button>
                       <button type="button" onClick={() => { setEditFor({ id: c.id, field: 'name' }); setEditValue(c.coach_name); setError(''); }} className="text-xs text-slate-300 hover:text-white">Rename</button>
                       <button type="button" onClick={() => { setEditFor({ id: c.id, field: 'password' }); setEditValue(''); setError(''); }} className="text-xs text-slate-300 hover:text-white">Reset password</button>
                       <button type="button" onClick={() => remove(c)} className="text-xs text-red-400 hover:text-red-300">Remove</button>
@@ -173,6 +182,12 @@ export default function CoachesManager() {
                   )}
                 </td>
               </tr>
+              {sendFor === c.id && (
+                <tr><td colSpan={5} className="px-3 pb-3">
+                  <SendCredentials user={c} onClose={() => setSendFor(null)} onDone={msg => { setSendFor(null); flash(msg); load(); }} />
+                </td></tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

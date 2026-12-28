@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EmailLogRow, EmailSettingsView } from '@/lib/mailer';
 
-const KIND: Record<string, string> = { invite: 'Login details', reset: 'Password reset', password_changed: 'Password changed notice', test: 'Test' };
+const KIND: Record<string, string> = { invite: 'Login details', credentials: 'Login details + links', reset: 'Password reset', password_changed: 'Password changed notice', test: 'Test' };
 const field = 'w-full h-9 bg-slate-950 border border-slate-700 rounded-lg px-3 text-sm text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-blue-500';
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {

@@ -15,8 +15,8 @@ export async function GET() {
   const staff = await requireStaffApi('users.manage');
   if (staff instanceof NextResponse) return staff;
   const [coaches, names] = await Promise.all([
-    query<{ id: string; email: string; coach_name: string; created_at: string; client_count: string; auto_login_token: string | null }>(
-      `SELECT u.id, u.email, u.coach_name, u.created_at, u.auto_login_token,
+    query<{ id: string; email: string; coach_name: string; created_at: string; client_count: string; auto_login_token: string | null; contact_email: string | null }>(
+      `SELECT u.id, u.email, u.coach_name, u.created_at, u.auto_login_token, u.contact_email,
               (SELECT COUNT(*) FROM clients c WHERE c.active AND u.coach_name <> '' AND ${COACH_MATCH})::text AS client_count
        FROM users u WHERE u.role = 'coach' ORDER BY u.created_at DESC`
     ),

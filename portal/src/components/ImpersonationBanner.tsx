@@ -7,10 +7,10 @@ import { useState } from 'react';
 // which swaps the session cookie back and redirects — admins to the client's
 // config page (or the coach board, if they came from there), coaches to the
 // coach board.
-export default function ImpersonationBanner({ adminEmail, clientName, actorRole = 'admin', returnTo }: {
-  adminEmail: string; clientName: string; actorRole?: 'admin' | 'coach'; returnTo?: string;
+export default function ImpersonationBanner({ adminEmail, clientName, actorRole = 'admin', returnTo, backLabel: backOverride }: {
+  adminEmail: string; clientName: string; actorRole?: 'admin' | 'coach'; returnTo?: string; backLabel?: string;
 }) {
-  const backLabel = actorRole === 'coach' || returnTo === '/coach' ? 'Back to coach board' : 'Back to client config';
+  const backLabel = backOverride || (actorRole === 'coach' || returnTo === '/coach' ? 'Back to coach board' : 'Back to client config');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

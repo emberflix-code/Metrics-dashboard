@@ -617,6 +617,10 @@ pool.query(`CREATE TABLE IF NOT EXISTS impersonation_audit (
 )`).then(() => Promise.all([
   pool.query(`CREATE INDEX IF NOT EXISTS impersonation_audit_actor_idx ON impersonation_audit (actor_id, started_at DESC)`),
   pool.query(`CREATE INDEX IF NOT EXISTS impersonation_audit_client_idx ON impersonation_audit (client_id, started_at DESC)`),
+  // "View as user" (marketer/coach logins) has no client: target_* says who was viewed.
+  pool.query(`ALTER TABLE impersonation_audit ALTER COLUMN client_id DROP NOT NULL`),
+  pool.query(`ALTER TABLE impersonation_audit ADD COLUMN IF NOT EXISTS target_user_id UUID`),
+  pool.query(`ALTER TABLE impersonation_audit ADD COLUMN IF NOT EXISTS target_email TEXT`),
 ])).catch(() => {});
 
 // Every credentials sign-in attempt (see lib/loginThrottle.ts, migration

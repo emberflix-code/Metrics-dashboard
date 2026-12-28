@@ -1,6 +1,7 @@
 import { requireCoachSession } from '@/lib/coachAuth';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
+import ImpersonationBanner from '@/components/ImpersonationBanner';
 
 // Shell for the coach board. Session gate lives here so every page under
 // /coach inherits it; middleware.ts additionally redirects client and
@@ -10,6 +11,10 @@ export default async function CoachLayout({ children }: { children: React.ReactN
 
   return (
     <div className="min-h-screen bg-slate-950">
+      {session.user.impersonatedBy && (
+        <ImpersonationBanner adminEmail={session.user.impersonatedBy.email} clientName={`${session.user.email} (coach)`}
+          returnTo={session.user.impersonatedBy.returnTo} backLabel={session.user.impersonatedBy.returnTo === '/admin/settings' ? 'Back to settings' : 'Back to Users & Access'} />
+      )}
       <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-40">
         <div className="max-w-[1800px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex items-center gap-3 mr-2">

@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import SendCredentials from './SendCredentials';
+import ViewAsUserButton from '../ViewAsUserButton';
 
-interface Marketer { id: string; email: string; created_at: string }
+interface Marketer { id: string; email: string; created_at: string; contact_email: string | null; auto_login_token: string | null }
 
 const inputCls = 'w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500';
 
@@ -18,6 +20,7 @@ export default function MarketersManager() {
   const [notice, setNotice] = useState('');
   const [resetFor, setResetFor] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState('');
+  const [sendFor, setSendFor] = useState<string | null>(null);
 
   async function load() {
     try {
@@ -28,7 +31,25 @@ export default function MarketersManager() {
   }
   useEffect(() => { load(); }, []);
 
-  function flash(msg: string) { setNotice(msg); setTimeout(() => setNotice(''), 3000); }
+  function flash(msg: string) { setNotice(msg); setTimeout(() => setNotice(''), 4000); }
+
+  // Auto-login link = signs the specialist straight into /marketer (no
+  // password), so treat it like a password: Rotate invalidates the old link.
+  const linkFor = (token: string) => `${window.location.origin}/auto-login?token=${token}`;
+  async function copyLink(m: Marketer) {
+    if (!m.auto_login_token) return;
+    await navigator.clipboard.writeText(linkFor(m.auto_login_token)).catch(() => {});
+    flash(`Copied ${m.email}'s auto-login link.`);
+  }
+  async function generateLink(m: Marketer) {
+    if (m.auto_login_token && !window.confirm(`Rotate ${m.email}'s auto-login link? The old link stops working.`)) return;
+    const res = await fetch(`/api/admin/marketers/${m.id}/token`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) { setError(data.error || 'Failed to generate link'); return; }
+    await navigator.clipboard.writeText(linkFor(data.token)).catch(() => {});
+    flash(`New auto-login link for ${m.email} copied to the clipboard.`);
+    await load();
+  }
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
@@ -96,16 +117,31 @@ export default function MarketersManager() {
             <tr>
               <th className="text-left px-3 py-2">Email</th>
               <th className="text-left px-3 py-2">Added</th>
+              <th className="text-left px-3 py-2">Auto-login link</th>
               <th className="text-right px-3 py-2">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800">
-            {list === null && <tr><td colSpan={3} className="px-3 py-3 text-slate-500">Loading…</td></tr>}
-            {list?.length === 0 && <tr><td colSpan={3} className="px-3 py-3 text-slate-500">No marketing specialists yet.</td></tr>}
+            {list === null && <tr><td colSpan={4} className="px-3 py-3 text-slate-500">Loading…</td></tr>}
+            {list?.length === 0 && <tr><td colSpan={4} className="px-3 py-3 text-slate-500">No marketing specialists yet.</td></tr>}
             {list?.map(m => (
-              <tr key={m.id} className="align-top">
-                <td className="px-3 py-2 text-white font-mono text-xs">{m.email}</td>
+              <Fragment key={m.id}>
+              <tr className="align-top">
+                <td className="px-3 py-2 text-xs">
+                  <div className="text-white font-mono">{m.email}</div>
+                  {m.contact_email && <div className="text-slate-500 mt-0.5">mail → {m.contact_email}</div>}
+                </td>
                 <td className="px-3 py-2 text-slate-400 text-xs">{new Date(m.created_at).toLocaleDateString()}</td>
+                <td className="px-3 py-2 text-xs whitespace-nowrap">
+                  {m.auto_login_token ? (
+                    <span className="flex items-center gap-2">
+                      <button type="button" onClick={() => copyLink(m)} className="px-2 py-1 rounded-md border border-slate-700 text-slate-200 hover:border-slate-500">Copy link</button>
+                      <button type="button" onClick={() => generateLink(m)} className="text-slate-400 hover:text-white">Rotate</button>
+                    </span>
+                  ) : (
+                    <button type="button" onClick={() => generateLink(m)} className="px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white">Generate link</button>
+                  )}
+                </td>
                 <td className="px-3 py-2">
                   {resetFor === m.id ? (
                     <div className="flex items-center gap-2 justify-end">
@@ -116,12 +152,20 @@ export default function MarketersManager() {
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 justify-end">
+                      <ViewAsUserButton userId={m.id} email={m.email} from="/admin/settings" />
+                      <button type="button" onClick={() => { setSendFor(sendFor === m.id ? null : m.id); setError(''); }} className="text-xs text-blue-300 hover:text-blue-200">Send credentials</button>
                       <button type="button" onClick={() => { setResetFor(m.id); setError(''); }} className="text-xs text-slate-300 hover:text-white">Reset password</button>
                       <button type="button" onClick={() => remove(m)} className="text-xs text-red-400 hover:text-red-300">Remove</button>
                     </div>
                   )}
                 </td>
               </tr>
+              {sendFor === m.id && (
+                <tr><td colSpan={4} className="px-3 pb-3">
+                  <SendCredentials user={m} onClose={() => setSendFor(null)} onDone={msg => { setSendFor(null); flash(msg); load(); }} />
+                </td></tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

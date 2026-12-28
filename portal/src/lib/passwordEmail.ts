@@ -24,6 +24,62 @@ function appUrl(path: string): string {
 
 export interface MailUser { id: string; email: string; contact_email: string | null; disabled_at: string | null }
 
+/** A one-time set/reset-password URL for this login (rate-limited per login). */
+export async function makePasswordLink(userId: string, kind: LinkKind, actorEmail?: string): Promise<string> {
+  const token = crypto.randomBytes(32).toString('base64url');
+  const made = await query(
+    `INSERT INTO password_reset_tokens (token_hash, user_id, kind, pw_fp, by_staff, expires_at)
+     SELECT $1, u.id, $3, ${PW_FP}, $4, NOW() + make_interval(mins => $5) FROM users u
+     WHERE u.id = $2 AND (SELECT count(*) FROM password_reset_tokens t
+                          WHERE t.user_id = $2 AND t.by_staff = $4 AND t.created_at > NOW() - interval '1 hour') < $6
+     RETURNING token_hash`,
+    [sha(token), userId, kind, !!actorEmail, VALID_MINUTES[kind], actorEmail ? STAFF_PER_HOUR : SELF_PER_HOUR]
+  );
+  if (!made.length) throw new MailError('Too many links for this login in the last hour. Try again later.');
+  query(`DELETE FROM password_reset_tokens WHERE created_at < NOW() - interval '30 days'`).catch(() => {});
+  // In the #fragment, so the token never reaches server logs or Referer headers.
+  return `${appUrl('/reset-password')}#token=${token}`;
+}
+
+export const loginPageUrl = () => appUrl('/login');
+export const autoLoginUrl = (token: string) => `${appUrl('/auto-login')}?token=${encodeURIComponent(token)}`;
+
+/**
+ * Staff sending a login its access: an auto-login link (signs straight in, no
+ * password: treat like a password) and/or a set-password link. Returns the
+ * message text for copying, or emails it and returns where it went.
+ */
+export async function credentialsMessage(user: MailUser, o: { autoLogin?: string; setPassword: boolean }, actorEmail: string) {
+  if (user.disabled_at) throw new MailError('This login is disabled.');
+  const setUrl = o.setPassword ? await makePasswordLink(user.id, 'invite', actorEmail) : null;
+  const buttons = [
+    ...(o.autoLogin ? [{ label: 'Open the portal (no password needed)', url: autoLoginUrl(o.autoLogin) }] : []),
+    ...(setUrl ? [{ label: 'Set your password', url: setUrl }] : []),
+  ];
+  const footer = [
+    ...(o.autoLogin ? ['The “Open the portal” link signs you in without a password. Keep it private, like a password.'] : []),
+    ...(setUrl ? ['The set-password link works once and expires in 3 days.'] : []),
+    `You can always sign in at ${loginPageUrl()}`,
+  ];
+  const lines = ['A login has been set up for you on the GMN Ads Portal.', `Your login email is: ${user.email}`];
+  const text = ['Your GMN Ads Portal login', `Login email: ${user.email}`,
+    ...(o.autoLogin ? [`One-click sign-in (keep private, works like a password): ${autoLoginUrl(o.autoLogin)}`] : []),
+    ...(setUrl ? [`Set your password (works once, expires in 3 days): ${setUrl}`] : []),
+    `Sign in any time: ${loginPageUrl()}`].join('\n');
+  return { text, mail: renderEmail({ heading: 'Your GMN Ads Portal login', lines, buttons, footer }) };
+}
+
+/** Emails credentialsMessage to the login's inbox; returns the address it went to. */
+export async function sendCredentials(user: MailUser, o: { autoLogin?: string; setPassword: boolean }, actorEmail: string): Promise<string> {
+  const settings = await getEmailSettings();
+  if (!settings.enabled || !settings.hasPassword) throw new MailError('Email isn’t set up yet. Add it in Settings → Email.');
+  const dest = deliveryAddress(user.email, user.contact_email, settings.blockedDomains);
+  if ('error' in dest) throw new MailError(dest.error);
+  const { mail } = await credentialsMessage(user, o, actorEmail);
+  await sendMail({ to: dest.to, kind: 'credentials', subject: 'Your GMN Ads Portal login', ...mail, loginEmail: user.email, actorEmail });
+  return dest.to;
+}
+
 /** Emails a link to choose a password. actorEmail is set when staff send it. */
 export async function sendPasswordLink(user: MailUser, kind: LinkKind, actorEmail?: string): Promise<string> {
   if (user.disabled_at) throw new MailError('This login is disabled.');
