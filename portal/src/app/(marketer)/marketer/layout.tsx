@@ -31,7 +31,7 @@ export default async function MarketerLayout({ children }: { children: React.Rea
               <p className="text-[11px] text-slate-500 leading-tight">{session.user.email}</p>
             </div>
           </div>
-          <MarketerNav />
+          <MarketerNav showCoach={!!staff && hasAny(staff.perms, 'coach.view')} />
           <div className="ml-auto flex items-center gap-2">
             {isAdmin && (
               <a href="/admin" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">

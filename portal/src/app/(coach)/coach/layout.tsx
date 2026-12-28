@@ -1,4 +1,6 @@
 import { requireCoachSession } from '@/lib/coachAuth';
+import { getStaff } from '@/lib/staffAuth';
+import { ADMIN_PAGES, hasAny } from '@/lib/permissions';
 import { SignOutButton } from '@/app/(admin)/admin/SignOutButton';
 import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
@@ -7,7 +9,11 @@ import ImpersonationBanner from '@/components/ImpersonationBanner';
 // /coach inherits it; middleware.ts additionally redirects client and
 // marketer sessions away before they reach this layout.
 export default async function CoachLayout({ children }: { children: React.ReactNode }) {
-  const { session, isAdmin, coachName } = await requireCoachSession();
+  const { session, coachName } = await requireCoachSession();
+  // "← Admin" for logins that can open an admin page; "← Marketer" for marketers.
+  const staff = (await getStaff())?.staff;
+  const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
+  const showMarketer = !!staff && staff.role === 'marketer' && hasAny(staff.perms, 'marketer.view');
 
   return (
     <div className="min-h-screen bg-slate-950">
@@ -25,6 +31,11 @@ export default async function CoachLayout({ children }: { children: React.ReactN
             </div>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            {showMarketer && (
+              <a href="/marketer" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
+                ← Marketer
+              </a>
+            )}
             {isAdmin && (
               <a href="/admin" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
                 ← Admin

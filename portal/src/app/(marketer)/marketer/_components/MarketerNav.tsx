@@ -17,7 +17,7 @@ const ITEMS: { href: string; label: string; exact?: boolean }[] = [
 // filters (client, offer, sort…) are deliberately not carried over.
 const CARRIED_PARAMS = ['preset', 'since', 'until', 'live'];
 
-export default function MarketerNav() {
+export default function MarketerNav({ showCoach = false }: { showCoach?: boolean }) {
   const pathname = usePathname() || '';
   const searchParams = useSearchParams();
   const carried = new URLSearchParams();
@@ -28,7 +28,7 @@ export default function MarketerNav() {
   const qs = carried.toString();
   return (
     <nav className="flex items-center gap-1">
-      {ITEMS.map(it => {
+      {(showCoach ? [...ITEMS, { href: '/coach', label: 'Coach board' } as (typeof ITEMS)[number]] : ITEMS).map(it => {
         const active = it.exact ? pathname === it.href : pathname.startsWith(it.href);
         return (
           <a

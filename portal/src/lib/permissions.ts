@@ -35,7 +35,8 @@ export const ROLE_DEFAULTS: Record<StaffRole, Permission[]> = {
   admin: ALL_PERMISSIONS,
   coach: ['coach.view'],
   // Marketers have always been able to tag creatives from the asset library.
-  marketer: ['marketer.view', 'creative_tags.edit'],
+  // Coach board (every client) since 2026-12-29.
+  marketer: ['marketer.view', 'creative_tags.edit', 'coach.view'],
 };
 
 /**
