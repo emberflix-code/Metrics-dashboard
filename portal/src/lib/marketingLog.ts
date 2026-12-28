@@ -21,6 +21,30 @@ import { flagChanges, type ChangeFlag, type FlagContext } from './metaActivityFl
 import { creativeIdsFromExtra, type CreativeSnapshot } from './metaCreativeDiff';
 
 const MAX_ROWS = 20000;
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+export function todayEt(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+}
+
+/** Log ranges include today (changes, unlike results, are final as soon as they happen). Agency (ET) days. */
+export function logRange(preset: string | null, since: string | null, until: string | null): { preset: string; since: string; until: string } {
+  const today = todayEt();
+  if (preset === 'custom' && since && until && ISO.test(since) && ISO.test(until)) return { preset, since, until };
+  if (preset === 'today') return { preset, since: today, until: today };
+  if (preset === 'yesterday') { const y = addDays(today, -1); return { preset, since: y, until: y }; }
+  if (preset === 'this_month') return { preset, since: `${today.slice(0, 8)}01`, until: today };
+  if (preset === 'last_month') {
+    const end = addDays(`${today.slice(0, 8)}01`, -1);
+    return { preset, since: `${end.slice(0, 8)}01`, until: end };
+  }
+  const days = Math.max(1, Math.min(730, Number(preset) || 7));
+  return { preset: String(days), since: addDays(today, -(days - 1)), until: today };
+}
+
 
 export interface LogViewer { userId: string; seeAll: boolean; canPublish: boolean }
 

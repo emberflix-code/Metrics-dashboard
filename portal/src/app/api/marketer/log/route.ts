@@ -1,34 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, can } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
-import { listChanges } from '@/lib/marketingLog';
+import { listChanges, logRange } from '@/lib/marketingLog';
 import { CATEGORY_LABEL, type ChangeCategory } from '@/lib/metaActivityFormat';
 
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 const UUID = /^[0-9a-f-]{36}$/i;
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-
-function todayEt(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-}
-function addDays(iso: string, n: number): string {
-  const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
-}
-
-/** Log ranges include today (changes, unlike results, are final as soon as they happen). Agency (ET) days. */
-function logRange(preset: string | null, since: string | null, until: string | null): { preset: string; since: string; until: string } {
-  const today = todayEt();
-  if (preset === 'custom' && since && until && ISO.test(since) && ISO.test(until)) return { preset, since, until };
-  if (preset === 'today') return { preset, since: today, until: today };
-  if (preset === 'yesterday') { const y = addDays(today, -1); return { preset, since: y, until: y }; }
-  if (preset === 'this_month') return { preset, since: `${today.slice(0, 8)}01`, until: today };
-  if (preset === 'last_month') {
-    const end = addDays(`${today.slice(0, 8)}01`, -1);
-    return { preset, since: `${end.slice(0, 8)}01`, until: end };
-  }
-  const days = Math.max(1, Math.min(730, Number(preset) || 7));
-  return { preset: String(days), since: addDays(today, -(days - 1)), until: today };
-}
 
 // Marketing log (staff only). Marketers see their own changes unless a client
 // is picked; "Manage users" logins see everyone.

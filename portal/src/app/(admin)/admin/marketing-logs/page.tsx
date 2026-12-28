@@ -1,4 +1,4 @@
-import { requireStaffPage } from '@/lib/staffAuth';
+import { requireStaffPage, can } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import MarketingLogClient from './MarketingLogClient';
 
@@ -11,7 +11,7 @@ const first = (v: string | string[] | undefined): string => (Array.isArray(v) ? 
 // activity log), per marketer and per client. Staff only; clients see a change
 // only after it is approved here (see lib/marketingLog.ts).
 export default async function MarketingLogPage({ searchParams }: { searchParams: SearchParams }) {
-  await requireStaffPage('marketer.view');
+  const staff = await requireStaffPage('marketer.view');
   const clients = await query<{ id: string; name: string; is_rollup: boolean; show_marketing_changes: boolean }>(
     `SELECT id, name, is_rollup, show_marketing_changes FROM clients WHERE active ORDER BY name`);
   return (
@@ -23,10 +23,12 @@ export default async function MarketingLogPage({ searchParams }: { searchParams:
         change only after it&apos;s approved here, and only if their &ldquo;Show approved changes&rdquo; switch is on.
       </p>
       <MarketingLogClient
+        canClients={can(staff, 'clients.view')}
         clients={clients.map(c => ({ id: c.id, name: c.name, rollup: c.is_rollup, shows: c.show_marketing_changes }))}
         initial={{
           preset: first(searchParams.preset) || '7', since: first(searchParams.since), until: first(searchParams.until),
           client: first(searchParams.client), marketer: first(searchParams.marketer), review: first(searchParams.review) === '1',
+          tab: first(searchParams.tab) === 'qa' ? 'qa' : 'changes',
         }}
       />
      </div>

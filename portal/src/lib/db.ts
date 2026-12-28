@@ -1170,6 +1170,18 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS booking_calendar_ids TE
       account_id TEXT NOT NULL, asset_key TEXT NOT NULL, bytes BYTEA NOT NULL,
       content_type TEXT NOT NULL DEFAULT 'image/jpeg', fetched_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (account_id, asset_key))`,
+    // Migration 054 (lib/marketingQa.ts): QA — a marketer checks another's changes,
+    // one client × author × ET day at a time; issues raised on single changes.
+    `CREATE TABLE IF NOT EXISTS meta_activity_qa (
+      client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE, author_key TEXT NOT NULL, qa_day DATE NOT NULL,
+      checked_by UUID, checked_email TEXT NOT NULL DEFAULT '', checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      checked_through TIMESTAMPTZ NOT NULL, comment TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (client_id, author_key, qa_day))`,
+    `CREATE TABLE IF NOT EXISTS meta_activity_qa_issues (
+      account_id TEXT NOT NULL, event_key TEXT NOT NULL, client_id UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+      note TEXT NOT NULL, raised_by UUID, raised_email TEXT NOT NULL DEFAULT '', raised_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      fixed_by UUID, fixed_email TEXT, fixed_at TIMESTAMPTZ, fix_note TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (account_id, event_key, client_id))`,
   ]) await pool.query(sql).catch(() => {});
 })();
 
