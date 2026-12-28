@@ -10,7 +10,8 @@ export default async function ActivityPage() {
       <div className="max-w-7xl mx-auto">
         <h1 className="text-xl font-bold text-white">Activity</h1>
         <p className="text-sm text-slate-400 mt-0.5 max-w-3xl">
-          Who is signed in right now, which page they are on, and every page they open — clients, coaches and staff.
+          Who is signed in right now, which page they are on, every page they open, and access and email changes staff save.
+          Page views can be missing if someone&apos;s browser blocks tracking; saved changes always show.
           Updates every 5 seconds. Kept for 30 days. Only logins that can manage Users &amp; Access see this page.
           Locations come from the visitor&apos;s IP (internet provider records): usually right on the state, the city can be off.
         </p>

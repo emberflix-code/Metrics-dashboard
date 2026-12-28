@@ -90,10 +90,14 @@ export async function requireStaffApi(need: Permission | Permission[]): Promise<
   return ctx.staff;
 }
 
-/** Append to the access audit log (never throws). */
+/**
+ * Append to the access audit log (never throws). During "View as" the actor is
+ * the login being viewed, so the person really doing it is kept in the detail.
+ */
 export async function logAccess(actor: Staff, target: { id: string | null; email: string }, action: string, detail: Record<string, unknown> = {}): Promise<void> {
+  const by = (await getServerSession(authOptions).catch(() => null))?.user.impersonatedBy?.email;
   await query(
     `INSERT INTO access_audit (actor_id, actor_email, target_id, target_email, action, detail) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [actor.id, actor.email, target.id, target.email, action, JSON.stringify(detail)]
+    [actor.id, actor.email, target.id, target.email, action, JSON.stringify(by && by !== actor.email ? { ...detail, viewed_as_by: by } : detail)]
   ).catch(err => console.error('[access_audit] insert failed', err));
 }

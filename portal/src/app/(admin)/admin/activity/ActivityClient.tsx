@@ -202,6 +202,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
   const [error, setError] = useState<string | null>(null);
   const [person, setPerson] = useState<string>('');
   const [hideMe, setHideMe] = useState(true);
+  const [show, setShow] = useState<'all' | 'pages' | 'saves'>('all');
   const [now, setNow] = useState(() => Date.now());
   const [paused, setPaused] = useState(false);
   const busy = useRef(false);
@@ -233,7 +234,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
 
   const mine = (r: { email: string; actingEmail: string | null }) => (r.actingEmail ?? r.email) === viewerEmail;
   const online = (data?.online ?? []).filter(r => !(hideMe && !person && mine(r)) && (!person || (r.actingEmail ?? r.email) === person));
-  const events = (data?.events ?? []).filter(r => !(hideMe && !person && mine(r)));
+  const events = (data?.events ?? []).filter(r => !(hideMe && !person && mine(r)) && (show === 'all' || (show === 'saves') === !!r.change));
   const people = data?.people ?? [];
   const flags = (data?.flags ?? []).filter(f => !(hideMe && !person && f.email === viewerEmail));
 
@@ -243,7 +244,7 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
         <select value={person} onChange={e => setPerson(e.target.value)}
           className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm text-white max-w-xs">
           <option value="">Everyone</option>
-          {people.map(p => <option key={p.email} value={p.email}>{p.email} ({p.views} pages, 7 days)</option>)}
+          {people.map(p => <option key={p.email} value={p.email}>{p.email} ({[p.views || !p.saves ? `${p.views} pages` : '', p.saves ? `${p.saves} saved change${p.saves === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}, 7 days)</option>)}
           {person && !people.some(p => p.email === person) && <option value={person}>{person}</option>}
         </select>
         {person && <button type="button" onClick={() => setPerson('')} className="text-sm text-blue-300 hover:text-blue-200">Show everyone</button>}
@@ -309,29 +310,43 @@ export default function ActivityClient({ viewerEmail }: { viewerEmail: string })
       </section>
 
       <section>
-        <h2 className="text-sm font-semibold text-white mb-2">
-          {person ? `Pages opened by ${person}` : 'Pages opened'} <span className="text-xs font-normal text-slate-500">(newest first, last 300)</span>
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h2 className="text-sm font-semibold text-white">
+            {person ? `What ${person} did` : 'Pages opened and changes saved'} <span className="text-xs font-normal text-slate-500">(newest first, last 300)</span>
+          </h2>
+          <div className="inline-flex rounded-lg border border-slate-700 p-0.5 bg-slate-900" role="group" aria-label="Show">
+            {([['all', 'All'], ['pages', 'Pages'], ['saves', 'Saved changes']] as const).map(([k, l]) => (
+              <button key={k} type="button" aria-pressed={show === k} onClick={() => setShow(k)} className={`px-3 py-1 text-xs rounded-md ${show === k ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>{l}</button>
+            ))}
+          </div>
+        </div>
         <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 bg-slate-800/40 text-left text-xs uppercase tracking-wider text-slate-400">
                 <th className="px-4 py-2.5 font-semibold">When</th>
                 <th className="px-4 py-2.5 font-semibold">Person</th>
-                <th className="px-4 py-2.5 font-semibold">Page</th>
+                <th className="px-4 py-2.5 font-semibold">Page or change</th>
                 <th className="px-4 py-2.5 font-semibold">Location (approx.) / IP</th>
                 <th className="px-4 py-2.5 font-semibold">Device</th>
               </tr>
             </thead>
             <tbody>
-              {data && events.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">No pages opened yet.</td></tr>}
+              {data && events.length === 0 && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Nothing to show yet.</td></tr>}
               {events.map(e => (
                 <tr key={e.id} className="border-b border-slate-800/50 align-top">
                   <td className="px-4 py-2 font-mono text-xs text-slate-300 whitespace-nowrap" title={new Date(e.at).toLocaleString()}>{when(e.at)}</td>
                   <td className="px-4 py-2 max-w-[260px]"><Who {...e} onPick={setPerson} /></td>
                   <td className="px-4 py-2">
-                    <div className="text-slate-200">{e.page}</div>
-                    <div className="font-mono text-[11px] text-slate-600">{e.path}</div>
+                    {e.change ? (
+                      <div className="text-slate-200 break-words">
+                        <span className="mr-2 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">Saved</span>
+                        <span className="inline-block first-letter:uppercase">{e.change}</span>
+                      </div>
+                    ) : <>
+                      <div className="text-slate-200">{e.page}</div>
+                      <div className="font-mono text-[11px] text-slate-600">{e.path}</div>
+                    </>}
                   </td>
                   <td className="px-4 py-2 max-w-[260px]"><Where {...e} /></td>
                   <td className="px-4 py-2 text-xs text-slate-400 whitespace-nowrap">{e.device}</td>

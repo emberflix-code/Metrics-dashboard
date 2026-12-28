@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { PERMISSIONS, ROLE_DEFAULTS, ROLE_ALLOWED, ALL_PERMISSIONS, type Permission, type StaffRole } from '@/lib/permissions';
 import type { StaffListRow, AuditRow } from '@/lib/staffAdmin';
+import { describeAudit } from '@/lib/auditLabels';
 import LoginEmailForm from '../LoginEmailForm';
 import ViewAsUserButton from '../ViewAsUserButton';
 
@@ -176,28 +177,6 @@ function AddUser({ onCreated }: { onCreated: (msg: string) => void }) {
   );
 }
 
-function describe(a: AuditRow): string {
-  const d = a.detail as { added?: string[]; removed?: string[]; resetToDefaults?: boolean; role?: string; permissions?: string[] };
-  const names = (xs?: string[]) => (xs || []).map(x => PERM_LABEL.get(x as Permission) || x).join(', ');
-  switch (a.action) {
-    case 'create': return `created a ${d.role === 'admin' ? 'staff' : d.role} login (${(d.permissions || []).length} permissions)`;
-    case 'permissions': return [d.resetToDefaults ? 'reset to defaults' : '', d.added?.length ? `granted ${names(d.added)}` : '', d.removed?.length ? `removed ${names(d.removed)}` : ''].filter(Boolean).join('; ') || 'saved permissions (no change)';
-    case 'disable': return 'disabled the login';
-    case 'enable': return 'enabled the login';
-    case 'password_reset': return 'set a new password';
-    case 'delete': return `deleted the ${String(d.role || '')} login`;
-    case 'rename': return `renamed the coach to "${String((a.detail as { coachName?: string }).coachName || '')}"`;
-    case 'login_email': return `emailed ${(a.detail as { kind?: string }).kind === 'invite' ? 'login details' : 'a password reset link'} to ${String((a.detail as { to?: string }).to || '')}`;
-    case 'contact_email': { const m = a.detail as { to?: string; cc?: string[] }; return `set emails: contact ${m.to || '(the login email)'}${m.cc?.length ? `, CC ${m.cc.join(', ')}` : ''}`; }
-    case 'email_settings': return 'changed the outgoing email settings';
-    case 'login_link_rotated': return 'generated a new auto-login link';
-    case 'impersonate': return `viewed the portal as this ${String(d.role || 'user')} login`;
-    case 'credentials': { const c = a.detail as { via?: string; to?: string; auto_login?: boolean; set_password?: boolean }; const what = [c.auto_login ? 'auto-login link' : '', c.set_password ? 'set-password link' : ''].filter(Boolean).join(' + '); return c.via === 'copy' ? `copied login details (${what}) to send by hand` : `emailed login details (${what}) to ${String(c.to || '')}`; }
-    case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
-    default: return a.action;
-  }
-}
-
 export default function UsersManager({ initialUsers, initialAudit, meId, viewAsIds = [] }: { initialUsers: StaffListRow[]; initialAudit: AuditRow[]; meId: string; viewAsIds?: string[] }) {
   const [users, setUsers] = useState(initialUsers);
   const [audit, setAudit] = useState(initialAudit);
@@ -278,7 +257,7 @@ export default function UsersManager({ initialUsers, initialAudit, meId, viewAsI
           {audit.map(a => (
             <div key={a.id} className="px-4 py-2 text-sm border-b border-slate-800/60 last:border-0">
               <span className="text-slate-500 text-xs mr-2">{fmt(a.at)}</span>
-              <span className="text-slate-300">{a.actorEmail}</span> <span className="text-slate-400">{describe(a)}</span>
+              <span className="text-slate-300">{a.actorEmail}</span> <span className="text-slate-400">{describeAudit(a)}</span>
               {a.targetEmail && <> <span className="text-slate-500">for</span> <span className="text-slate-300">{a.targetEmail}</span></>}
             </div>
           ))}
