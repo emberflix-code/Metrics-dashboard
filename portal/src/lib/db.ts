@@ -1301,6 +1301,7 @@ pool.query(`CREATE TABLE IF NOT EXISTS client_monthly_reports (
 (async () => {
   for (const sql of [
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS contact_email TEXT`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS cc_emails TEXT[] NOT NULL DEFAULT '{}'`, // migration 057
     `CREATE TABLE IF NOT EXISTS email_settings (
   id INT PRIMARY KEY CHECK (id = 1),
   enabled BOOLEAN NOT NULL DEFAULT false,

@@ -188,7 +188,7 @@ function describe(a: AuditRow): string {
     case 'delete': return `deleted the ${String(d.role || '')} login`;
     case 'rename': return `renamed the coach to "${String((a.detail as { coachName?: string }).coachName || '')}"`;
     case 'login_email': return `emailed ${(a.detail as { kind?: string }).kind === 'invite' ? 'login details' : 'a password reset link'} to ${String((a.detail as { to?: string }).to || '')}`;
-    case 'contact_email': return (a.detail as { to?: string }).to ? `set the contact email to ${(a.detail as { to?: string }).to}` : 'cleared the contact email';
+    case 'contact_email': { const m = a.detail as { to?: string; cc?: string[] }; return `set emails: contact ${m.to || '(the login email)'}${m.cc?.length ? `, CC ${m.cc.join(', ')}` : ''}`; }
     case 'email_settings': return 'changed the outgoing email settings';
     case 'login_link_rotated': return 'generated a new auto-login link';
     case 'impersonate': return `viewed the portal as this ${String(d.role || 'user')} login`;

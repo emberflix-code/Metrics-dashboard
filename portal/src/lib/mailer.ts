@@ -113,7 +113,7 @@ function explain(err: unknown, host: string): string {
   return `Sending failed: ${(e.message || 'unknown error').slice(0, 200)}`;
 }
 
-export interface Mail { to: string; kind: string; subject: string; text: string; html: string; loginEmail?: string; actorEmail?: string }
+export interface Mail { to: string; cc?: string[]; kind: string; subject: string; text: string; html: string; loginEmail?: string; actorEmail?: string }
 
 /** Sends one email and logs the outcome (never the contents). Throws MailError. */
 export async function sendMail(m: Mail): Promise<void> {
@@ -130,7 +130,7 @@ export async function sendMail(m: Mail): Promise<void> {
       disableFileAccess: true, disableUrlAccess: true,
     });
     await transport.sendMail({
-      from: { name: s.from_name, address: s.from_email }, to: m.to, replyTo: s.reply_to || undefined,
+      from: { name: s.from_name, address: s.from_email }, to: m.to, cc: m.cc?.length ? m.cc : undefined, replyTo: s.reply_to || undefined,
       subject: m.subject, text: m.text, html: m.html,
     });
   } catch (err) {
@@ -139,7 +139,7 @@ export async function sendMail(m: Mail): Promise<void> {
   }
   await query(
     `INSERT INTO email_log (kind, to_email, login_email, actor_email, ok, error) VALUES ($1, $2, $3, $4, $5, $6)`,
-    [m.kind, m.to, m.loginEmail ?? '', m.actorEmail ?? '', !error, error]
+    [m.kind, [m.to, ...(m.cc ?? [])].join(', '), m.loginEmail ?? '', m.actorEmail ?? '', !error, error]
   ).catch(e => console.error('[MAIL] log failed', e));
   if (error) throw new MailError(error);
 }

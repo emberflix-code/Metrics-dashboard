@@ -22,7 +22,7 @@ function appUrl(path: string): string {
   return new URL(path, base).toString();
 }
 
-export interface MailUser { id: string; email: string; contact_email: string | null; disabled_at: string | null }
+export interface MailUser { id: string; email: string; contact_email: string | null; cc_emails?: string[]; disabled_at: string | null }
 
 /** A one-time set/reset-password URL for this login (rate-limited per login). */
 export async function makePasswordLink(userId: string, kind: LinkKind, actorEmail?: string): Promise<string> {
@@ -115,7 +115,29 @@ export async function sendPasswordLink(user: MailUser, kind: LinkKind, actorEmai
         footer: ['This link works once and expires in 1 hour.', 'If you didn’t ask for this, you can ignore this email. Your password hasn’t changed.'],
       });
   await sendMail({ to: dest.to, kind, subject: kind === 'invite' ? 'Your GMN Ads Portal login' : 'Reset your GMN Ads Portal password', ...mail, loginEmail: user.email, actorEmail });
+  // Only for mail staff sent: anyone can trigger a self-service reset.
+  if (actorEmail) await sendCopies(user, kind, dest.to, actorEmail);
   return dest.to;
+}
+
+/** CC'd people hear what was sent, without the link: it works once and is the client's to use. */
+async function sendCopies(user: MailUser, kind: LinkKind, sentTo: string, actorEmail: string): Promise<void> {
+  const cc = await ccFor(user, sentTo);
+  if (!cc.length) return;
+  const what = kind === 'invite' ? 'login details' : 'a password reset link';
+  const mail = renderEmail({
+    heading: kind === 'invite' ? 'GMN Ads Portal login details sent' : 'GMN Ads Portal password reset sent',
+    lines: [`We’ve emailed ${what} to ${sentTo}.`, `Login email: ${user.email}`],
+    footer: ['You’re getting this copy because you’re CC’d on this account. The link itself only goes to the main contact.', `Sign in at ${appUrl('/login')}`],
+  });
+  await sendMail({ to: cc[0], cc: cc.slice(1), kind: `${kind}_copy`, subject: `Copy: ${what} sent for ${user.email}`, ...mail, loginEmail: user.email, actorEmail })
+    .catch(e => console.warn('[MAIL] copy not sent', (e as Error).message)); // already logged; the client's email did go out
+}
+
+/** The login's CC list, minus the main recipient and any domain blocked since it was saved. */
+async function ccFor(user: MailUser, to: string): Promise<string[]> {
+  const { blockedDomains } = await getEmailSettings();
+  return (user.cc_emails ?? []).filter(e => e !== to && 'to' in deliveryAddress(e, null, blockedDomains));
 }
 
 /** Why an invite to this (not yet created) login couldn't be sent, or null when it can. */
@@ -175,7 +197,7 @@ export async function consumeLink(token: string, password: string): Promise<bool
        WHERE u.id = t.user_id AND ${VALID} RETURNING t.user_id, t.pw_fp)
      UPDATE users u SET password_hash = $2 FROM used
      WHERE u.id = used.user_id AND used.pw_fp = ${PW_FP}
-     RETURNING u.id, u.email, u.contact_email, u.disabled_at`, [sha(token), hash]);
+     RETURNING u.id, u.email, u.contact_email, u.cc_emails, u.disabled_at`, [sha(token), hash]);
   if (!user) return false;
   // Someone locked out by wrong guesses can sign in right away.
   await query(`DELETE FROM login_attempts WHERE email = $1 AND NOT success AND at > NOW() - interval '1 hour'`, [user.email.toLowerCase()]).catch(() => {});
@@ -191,5 +213,5 @@ async function notifyChanged(user: MailUser): Promise<void> {
     lines: ['The password for your GMN Ads Portal login was just changed.', `Login email: ${user.email}`],
     footer: ['If this wasn’t you, reply to this email or contact your GMN coach right away.'],
   });
-  await sendMail({ to: dest.to, kind: 'password_changed', subject: 'Your GMN Ads Portal password was changed', ...mail, loginEmail: user.email });
+  await sendMail({ to: dest.to, cc: await ccFor(user, dest.to), kind: 'password_changed', subject: 'Your GMN Ads Portal password was changed', ...mail, loginEmail: user.email });
 }

@@ -2,6 +2,8 @@ import { requireCoachSession } from '@/lib/coachAuth';
 import { loadCoachClients, listCoachNames, loadReactivationClubs } from '@/lib/coach/scope';
 import { loadBoardPrefs } from '@/lib/coach/prefs';
 import { isGoogleOnlyClient } from '@/lib/meta';
+import { deliveryAddress, getEmailSettings } from '@/lib/mailer';
+import { getStaff, can } from '@/lib/staffAuth';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';
@@ -13,9 +15,12 @@ export default async function CoachPage() {
   const ctx = await requireCoachSession();
   const prefs = await loadBoardPrefs(ctx.session.user.id, ctx.isAdmin);
   // Admins load everyone once and filter by coach in the browser.
-  const [clients, coachNames, reactivations] = await Promise.all([
+  const [clients, coachNames, reactivations, email, me] = await Promise.all([
     loadCoachClients(ctx), ctx.isAdmin ? listCoachNames() : Promise.resolve([]), loadReactivationClubs(ctx),
+    getEmailSettings().catch(() => null), getStaff(),
   ]);
+
+  const canEmail = !ctx.isAdmin || can(me?.staff, 'clients.secrets');
 
   const rows: BoardClient[] = clients.map(c => ({
     id: c.id,
@@ -40,6 +45,8 @@ export default async function CoachPage() {
     cpaEnabled: c.cpaEnabled,
     ltvEnabled: c.ltvEnabled,
     hasLeadsSheet: c.hasLeadsSheet,
+    // Only whether mail can reach them; the addresses load when the pop-up opens.
+    email: !canEmail || !c.loginEmail ? 'off' : 'to' in deliveryAddress(c.loginEmail, c.contactEmail, email?.blockedDomains ?? 'gmn.com') ? 'set' : 'missing',
   }));
 
   if (!ctx.isAdmin && !ctx.coachName) {
