@@ -248,6 +248,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
   const leadsTags = parseLeadsTags(opts.leadsTag || '');
   const leadsTag = leadsTags.join('|');
   const excludedTags = parseExcludedLeadsTags(opts.leadsTag || '');
+  const excludedContacts = parseExcludedContactIds(opts.leadsTag || '');
   if (!token) throw new GhlError('NO_TOKEN', 'GHL token is not configured for this client.', 400);
 
   // Resolve locationId: caller-provided wins, fall back to JWT payload.
@@ -256,7 +257,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
     throw new GhlError('NO_TOKEN', 'GHL location ID is required. Paste it in the admin form next to the PIT.', 400);
   }
 
-  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}|!${excludedTags.join('|')}`;
+  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}|!${excludedTags.join('|')}|!c:${Array.from(excludedContacts).join('|')}`;
   const hit = _cache.get(cacheKey);
   if (hit && hit.expires > Date.now()) return hit.result;
 
@@ -325,6 +326,8 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
       };
       // "!tag" entries in the Leads Tag: never a booking from this source.
       if (excludedTags.length && details.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
+      // "!contact:<id>" entries: that contact is excluded in our app only
+      if (excludedContacts.has(c.id)) continue;
 
       if (leadsTag) {
         const tags = details.tags;
@@ -847,6 +850,7 @@ async function fetchGhlAdSurveySubmissions(token: string, locationId: string): P
 //     with an included tag (e.g. Alloy Bearden 2026-12-08: "new ad lead|!polaris
 //     ads" — another source's leads also get tagged "new ad lead").
 export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
+  if (parseExcludedContactIds(leadsTag).has(row.contactId)) return false;
   const excluded = parseExcludedLeadsTags(leadsTag);
   if (excluded.length && row.tags.some(t => excluded.includes(t.toLowerCase()))) return false;
   const tags = parseLeadsTags(leadsTag);
@@ -911,6 +915,7 @@ export function collectGhlLeads(opts: {
   const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
   const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
   const excludedTags = parseExcludedLeadsTags(leadsTag);
+  const excludedContacts = parseExcludedContactIds(leadsTag);
   const out: GhlLeadEntry[] = [];
   const peopleByContact = new Map<string, Set<string>[]>();
   const countedContacts = new Set<string>();
@@ -934,6 +939,7 @@ export function collectGhlLeads(opts: {
       const u = untaggedById.get(s.contactId);
       if (!tagConfigured || !s.formName || !u || !isOurCampaign) continue;
       if (excludedTags.length && u.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
+      if (excludedContacts.has(u.contactId)) continue;
       // a deleted contact has no attribution left to read: the submission's own utm_campaign decides (rule 4)
       const camps = u.deleted ? [s.campaignId].filter(Boolean) : (u.attributionCampaigns || []);
       if (!camps.some(c => isOurCampaign(c))) continue;
@@ -1007,7 +1013,19 @@ export function parseLeadsTags(leadsTag: string): string[] {
 
 /** "!tag" entries of the Leads Tag field: contacts carrying any of these never count as leads or bookings. */
 export function parseExcludedLeadsTags(leadsTag: string): string[] {
-  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t.startsWith('!')).map(t => t.slice(1).trim()).filter(Boolean);
+  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t.startsWith('!')).map(t => t.slice(1).trim())
+    .filter(t => t && !CONTACT_EXCLUSION_RE.test(t));
+}
+
+// "!contact:<GHL contact id>" entries of the Leads Tag field: that one contact
+// never counts as a lead or booking — an exclusion kept in our app only, with
+// nothing written to GHL (user decision 2026-12-28, Alloy Victory Park: a staff
+// member "Coach Butler" submitting the Ad Form repeatedly). Contact ids are
+// case-sensitive, so they are not lowercased.
+const CONTACT_EXCLUSION_RE = /^contact\s*:/i;
+export function parseExcludedContactIds(leadsTag: string): Set<string> {
+  return new Set(leadsTag.split('|').map(t => t.trim()).filter(t => t.startsWith('!')).map(t => t.slice(1).trim())
+    .filter(t => CONTACT_EXCLUSION_RE.test(t)).map(t => t.replace(CONTACT_EXCLUSION_RE, '').trim()).filter(Boolean));
 }
 
 // Confirms a PIT token actually has access to the given locationId, catching
