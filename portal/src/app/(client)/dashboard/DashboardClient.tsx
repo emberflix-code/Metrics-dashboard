@@ -30,6 +30,8 @@ interface Props {
   useSheetForLeads?: boolean;   // when true, Meta dashboard KPI reads leads from sheet_tab
   leadsSource?: 'meta' | 'sheet' | 'ghl';  // resolved server-side; drives Leads KPI source
   showBookings?: boolean;       // when true (and GHL is configured), show the 7th Bookings card
+  showSpsCards?: boolean;       // calendar-based Bookings + SPS cards, same counting as the Alloy monthly report (lib/calendarBookings.ts)
+  spsCardsStaffOnly?: boolean;  // the cards are set to "Coaches only": label them so staff know the client can't see them
   showBookRate?: boolean;       // when true, the Bookings card also renders book rate as subtitle
   showCpa?: boolean;            // when true (and a CPA sheet is configured), show the CPA KPI card
   showLtv?: boolean;            // when true (and a CPA sheet is configured), show the LTV KPI card
@@ -198,6 +200,16 @@ let _sheetLeadsRows: { day: string; campaign: string; leads: number }[] | null =
 let _leadsSource: 'meta' | 'sheet' | 'ghl' = 'meta';
 let _showBookings = false;
 let _showBookRate = false;
+// Calendar-based Bookings + SPS cards (/api/ghl/calendar-bookings). Null =
+// not fetched, or the fetch failed: the cards show "—" rather than a 0.
+interface CalendarBookingSet {
+  paid: number | null; total: number | null;
+  rows: { name: string; email: string; phone: string; day: string; calendar: string; status: string; cancelled: boolean; paid: boolean; repeat: boolean }[];
+}
+let _showSpsCards = false;
+let _spsCardsStaffOnly = false;
+let _calendarBookings: { synced: boolean; bookings: CalendarBookingSet; sps: CalendarBookingSet } | null = null;
+let _calendarBookingsReq = 0;
 let _showCreativeCampaignBreakdown = false;
 // Derived, not a raw prop: v3's byte-backed thumbnails only exist on the
 // cached sync path, so the tab is only ever shown when EVERY one of this
@@ -1123,6 +1135,23 @@ function renderCards(t: any, selCount=0) {
     if (bookingsSum > 0) subtitle += `<span class="block text-slate-500 text-[11px]">click to view</span>`;
     subtitle += ghlTzNote;
     cards.push({label:'Bookings', value:fmt(bookingsSum), icon:'calendar-check', color:'teal', delta:subtitle, notFilterable:true, onClick: bookingsSum > 0 ? '_openBookingsModal()' : undefined});
+  }
+  if (_showSpsCards && _platform === 'meta') {
+    const add = (name: string, kind: 'bookings' | 'sps', icon: string, color: string) => {
+      const label = _spsCardsStaffOnly ? `${name} <span class="text-[9px] font-medium normal-case tracking-normal text-amber-300 whitespace-nowrap" title="Only our team sees this card. The client does not.">coaches only</span>` : name;
+      const s = _calendarBookings?.[kind];
+      const note = (t: string) => `<span class="text-slate-500 text-[11px]">${t}</span>`;
+      if (!_calendarBookings) cards.push({ label, value: '—', icon, color, delta: note('could not load'), notFilterable: true });
+      else if (!_calendarBookings.synced) cards.push({ label, value: '—', icon, color, delta: note('ready after nightly sync'), notFilterable: true });
+      else if (!s || s.total === null || s.paid === null) cards.push({ label, value: 'N/A', icon, color, delta: note(kind === 'sps' ? 'none recorded in GHL' : 'no calendar set'), notFilterable: true });
+      else cards.push({
+        label, value: fmt(s.paid), icon, color, notFilterable: true,
+        delta: `<span class="text-slate-400 text-[11px]" title="From paid ads, out of ${fmt(s.total)} in total (paid + organic). Each person counts once per month, by appointment date.${s.rows.length ? ' Click to see who.' : ''}">paid &middot; ${fmt(s.total)} total${s.rows.length ? ' &middot; <span class="text-slate-500">view</span>' : ''}</span>`,
+        onClick: s.rows.length ? `_openCalendarBookingsModal('${kind}')` : undefined,
+      });
+    };
+    add('Bookings', 'bookings', 'calendar-check', 'teal');
+    add('SPS', 'sps', 'dumbbell', 'sky');
   }
   if (_showCpa && _cpaAcquisitionsByDay && _platform === 'meta') {
     let acquisitions = 0;
@@ -3761,7 +3790,20 @@ async function fetchSheetLeadsForMeta(): Promise<void> {
 // enabled. Buckets rows by day (for KPI + trend chart) and by Meta campaign
 // id (for the per-campaign table column).
 async function fetchGhlBookingsForClient(since: string, until: string): Promise<void> {
-  await Promise.all([fetchGhlBookingRows(since, until), fetchGhlLeadsForClient(since, until)]);
+  await Promise.all([fetchGhlBookingRows(since, until), fetchGhlLeadsForClient(since, until), fetchCalendarBookings(since, until)]);
+}
+
+async function fetchCalendarBookings(since: string, until: string): Promise<void> {
+  const req = ++_calendarBookingsReq;
+  if (!_showSpsCards || _platform !== 'meta') { _calendarBookings = null; return; }
+  let next: typeof _calendarBookings = null;
+  try {
+    const res = await fetch(`/api/ghl/calendar-bookings?since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`);
+    const json = await res.json();
+    if (res.ok && json.enabled) next = { synced: json.synced, bookings: json.bookings, sps: json.sps };
+  } catch { /* stays null */ }
+  // A slower response for an earlier date range must not overwrite the current one.
+  if (req === _calendarBookingsReq) _calendarBookings = next;
 }
 
 // Leads card source when the admin set leads_source = 'ghl'. Any failure
@@ -5309,6 +5351,39 @@ if (typeof window !== 'undefined') {
     document.body.style.overflow = 'hidden';
   };
 
+  // Bookings / SPS card click → every appointment behind the number. Opens on
+  // the paid list (the card's number); "All" adds organic bookings.
+  (window as any)._openCalendarBookingsModal = (kind: 'bookings' | 'sps', all = false) => {
+    const modal = document.getElementById('bookings-modal');
+    const body = document.getElementById('bookings-modal-body');
+    const heading = document.getElementById('bookings-modal-title');
+    const set = _calendarBookings?.[kind];
+    if (!modal || !body || !set) return;
+    const what = kind === 'sps' ? 'SPS (Starting Point Sessions)' : 'Bookings (intro calls)';
+    if (heading) heading.textContent = what;
+    const rows = all ? set.rows : set.rows.filter(r => r.paid);
+    const people = (all ? set.total : set.paid) ?? 0;
+    const tab = (on: boolean, label: string, arg: boolean) => `<button onclick="window._openCalendarBookingsModal('${kind}',${arg})" class="px-2.5 py-1 rounded-lg text-xs border ${on ? 'bg-slate-700 border-slate-600 text-white' : 'border-slate-700 text-slate-400 hover:text-white'}">${label}</button>`;
+    body.innerHTML = `
+      <div class="flex gap-2 mb-3">${tab(!all, `From paid ads (${fmt(set.paid ?? 0)})`, false)}${tab(all, `All (${fmt(set.total ?? 0)})`, true)}</div>
+      <p class="text-xs text-slate-500 mb-3">${people} ${people === 1 ? 'person' : 'people'} in the selected date range. Each person counts once per month; later entries are marked "repeat".</p>
+      ${rows.length === 0 ? '<p class="text-sm text-slate-400">Nobody in the selected date range.</p>' : `<ul class="divide-y divide-slate-800">
+        ${rows.map(r => {
+          const contact = [r.email, r.phone].filter(Boolean).map(esc).join(' · ');
+          return `
+          <li class="py-3">
+            <div class="flex items-start justify-between gap-3">
+              <span class="text-sm text-white">${esc(r.name)}${all ? ` <span class="text-[10px] ${r.paid ? 'text-teal-300">paid ad' : 'text-slate-500">organic'}</span>` : ''}${r.cancelled ? ' <span class="text-[10px] text-rose-300">cancelled</span>' : r.status === 'noshow' ? ' <span class="text-[10px] text-amber-300">no-show</span>' : ''}${r.repeat ? ' <span class="text-[10px] text-slate-500">repeat</span>' : ''}</span>
+              <span class="text-xs text-slate-500 font-mono whitespace-nowrap">${_dpDisplay(r.day)}</span>
+            </div>
+            <div class="mt-0.5 text-xs text-slate-400">${contact ? `${contact} · ` : ''}<span class="text-slate-500">${esc(r.calendar)}</span></div>
+          </li>`;
+        }).join('')}
+      </ul>`}`;
+    modal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  };
+
   (window as any)._closeBookingsModal = () => {
     const modal = document.getElementById('bookings-modal');
     if (!modal) return;
@@ -5457,7 +5532,7 @@ if (typeof window !== 'undefined') {
 }
 
 // ── React component ───────────────────────────────────────────────────────────
-export default function DashboardClient({ accountIds, clientName, campaignFilter, showAccount, platform = 'meta', hasGoogleAds = false, hasMeta = true, googleDataSource = 'sheet', googleLeadsSource = 'google', metaUrl, googleUrl, hasChatgptAds = false, useSheetForLeads = false, leadsSource = 'meta', showBookings = false, showBookRate = false, showCpa = false, showLtv = false, ltvValue = 0, showMetaLeadNames = false, dataSourceByAccount = {}, isAdminView = false, autoLoginToken, showCreativeCampaignBreakdown = false, showCreativesV3 = false, hideAdsetAdTabs = true, enablePageImageFallback = false, showMetaKpiSheet = false, enableCrossAccountCreativeTagging = false, showThemeBreakdown = false, showInsights = false, showGmnReport = false, hideCreativeTagging = false }: Props) {
+export default function DashboardClient({ accountIds, clientName, campaignFilter, showAccount, platform = 'meta', hasGoogleAds = false, hasMeta = true, googleDataSource = 'sheet', googleLeadsSource = 'google', metaUrl, googleUrl, hasChatgptAds = false, useSheetForLeads = false, leadsSource = 'meta', showBookings = false, showSpsCards = false, spsCardsStaffOnly = false, showBookRate = false, showCpa = false, showLtv = false, ltvValue = 0, showMetaLeadNames = false, dataSourceByAccount = {}, isAdminView = false, autoLoginToken, showCreativeCampaignBreakdown = false, showCreativesV3 = false, hideAdsetAdTabs = true, enablePageImageFallback = false, showMetaKpiSheet = false, enableCrossAccountCreativeTagging = false, showThemeBreakdown = false, showInsights = false, showGmnReport = false, hideCreativeTagging = false }: Props) {
   const [ready, setReady] = useState(0);
   _platform = platform;
   _googleDataSource = googleDataSource;
@@ -5466,6 +5541,8 @@ export default function DashboardClient({ accountIds, clientName, campaignFilter
   _leadsSource = leadsSource;
   _showBookings = showBookings;
   _showBookRate = showBookRate;
+  _showSpsCards = showSpsCards;
+  _spsCardsStaffOnly = spsCardsStaffOnly;
   _showCpa = showCpa;
   _showLtv = showLtv;
   // Meta is the only source with an instant form behind the count; a
@@ -6407,7 +6484,7 @@ export default function DashboardClient({ accountIds, clientName, campaignFilter
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl w-[95vw] max-w-[640px] max-h-[80vh] overflow-hidden flex flex-col" onClick={e=>e.stopPropagation()}>
           <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800">
             <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <i data-lucide="calendar-check" className="w-4 h-4 text-teal-400"></i> Booked leads
+              <i data-lucide="calendar-check" className="w-4 h-4 text-teal-400"></i> <span id="bookings-modal-title">Booked leads</span>
             </h3>
             <button onClick={()=>(window as any)._closeBookingsModal?.()} className="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
           </div>

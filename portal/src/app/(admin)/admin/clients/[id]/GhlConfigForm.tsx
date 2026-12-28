@@ -9,14 +9,16 @@ interface Props {
   currentLocationId: string;
   currentLeadsTag: string;
   currentShowBookings: boolean;
+  currentSpsCardsMode: 'off' | 'coach' | 'all';
   currentShowBookRate: boolean;
 }
 
-export default function GhlConfigForm({ clientId, hasToken, currentLocationId, currentLeadsTag, currentShowBookings, currentShowBookRate }: Props) {
+export default function GhlConfigForm({ clientId, hasToken, currentLocationId, currentLeadsTag, currentShowBookings, currentSpsCardsMode, currentShowBookRate }: Props) {
   const [token, setToken] = useState('');
   const [locationId, setLocationId] = useState(currentLocationId);
   const [leadsTag, setLeadsTag] = useState(currentLeadsTag);
   const [showBookings, setShowBookings] = useState(currentShowBookings);
+  const [spsCardsMode, setSpsCardsMode] = useState(currentSpsCardsMode);
   const [showBookRate, setShowBookRate] = useState(currentShowBookRate);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -33,6 +35,7 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
     setError('');
     const body: Record<string, unknown> = {
       show_bookings: showBookings,
+      sps_cards_mode: spsCardsMode,
       show_book_rate: showBookRate,
       ghl_location_id: locationId.trim(),
       ghl_leads_tag: leadsTag.trim(),
@@ -60,7 +63,7 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
     await fetch(`/api/admin/clients/${clientId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ghl_token_clear: true, show_bookings: false }),
+      body: JSON.stringify({ ghl_token_clear: true, show_bookings: false, sps_cards_mode: 'off' }),
     });
     setSaving(false);
     setClearingConfirmed(false);
@@ -123,6 +126,24 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
       </div>
 
       <div className="p-3 bg-slate-800/50 border border-slate-700/60 rounded-lg space-y-3">
+        <div>
+          <label htmlFor="sps-cards-mode" className="text-xs font-medium text-slate-300 block mb-1.5">Bookings and SPS cards (Alloy, same counting as the monthly report)</label>
+          <select
+            id="sps-cards-mode"
+            value={spsCardsMode}
+            onChange={e => setSpsCardsMode(e.target.value as typeof spsCardsMode)}
+            disabled={!hasToken && token.trim().length === 0}
+            className="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
+          >
+            <option value="off">Off</option>
+            <option value="coach">Coaches only (when our team views the client dashboard)</option>
+            <option value="all">Everyone, including the client</option>
+          </select>
+          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+            Counted from the GHL calendars: Bookings from the booking calendar set below, SPS from the Starting Point Session calendars. One per person per month, by appointment date. Updates nightly. Replaces the tag-based card below wherever it shows.
+          </p>
+        </div>
+
         <div className="flex items-start gap-3">
           <input
             id="show-bookings"

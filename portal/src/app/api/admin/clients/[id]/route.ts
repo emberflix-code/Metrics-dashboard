@@ -307,6 +307,13 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     await query('UPDATE clients SET show_bookings = $1 WHERE id = $2', [!!body.show_bookings, params.id]);
   }
 
+  if (body.sps_cards_mode !== undefined) {
+    if (!['off', 'coach', 'all'].includes(body.sps_cards_mode)) {
+      return NextResponse.json({ error: 'sps_cards_mode must be one of: off, coach, all' }, { status: 400 });
+    }
+    await query('UPDATE clients SET sps_cards_mode = $1 WHERE id = $2', [body.sps_cards_mode, params.id]);
+  }
+
   if (body.show_book_rate !== undefined) {
     await query('UPDATE clients SET show_book_rate = $1 WHERE id = $2', [!!body.show_book_rate, params.id]);
   }

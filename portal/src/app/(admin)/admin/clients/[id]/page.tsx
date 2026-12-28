@@ -61,6 +61,7 @@ interface ClientDetail {
   use_sheet_for_leads: boolean;
   leads_source: 'meta' | 'sheet' | 'ghl';
   show_bookings: boolean;
+  sps_cards_mode: 'off' | 'coach' | 'all';
   show_book_rate: boolean;
   ghl_location_id: string;
   ghl_leads_tag: string;
@@ -153,7 +154,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
     SELECT c.id, c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
            c.sheet_id, c.sheet_tab, c.google_sheet_tab, c.use_sheet_for_leads,
            c.google_data_source, c.google_ads_customer_ids, c.google_campaign_filter, c.google_leads_source,
-           c.leads_source, c.show_bookings, c.show_book_rate, c.ghl_location_id, c.ghl_leads_tag,
+           c.leads_source, c.show_bookings, c.sps_cards_mode, c.show_book_rate, c.ghl_location_id, c.ghl_leads_tag,
            (length(c.ghl_token_enc) > 0) AS has_ghl_token, c.data_source,
            c.cpa_sheet_id, c.cpa_sheet_tab, c.show_cpa, c.retainer_mode, c.retainer_flat_amount,
            c.ltv_value, c.show_ltv, c.active, c.show_creative_campaign_breakdown, c.show_creatives_v3,
@@ -501,6 +502,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
                 currentLocationId={client.ghl_location_id ?? ''}
                 currentLeadsTag={client.ghl_leads_tag ?? ''}
                 currentShowBookings={client.show_bookings ?? false}
+                currentSpsCardsMode={client.sps_cards_mode ?? 'off'}
                 currentShowBookRate={client.show_book_rate ?? false}
               />
               <Divider />

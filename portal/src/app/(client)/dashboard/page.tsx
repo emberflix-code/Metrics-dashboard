@@ -3,6 +3,7 @@ import { authOptions } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
+import { canSeeSpsCards } from '@/lib/calendarBookings';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import DashboardClient from './DashboardClient';
 import WhatWeChanged from './WhatWeChanged';
@@ -27,6 +28,7 @@ interface ClientRow {
   use_sheet_for_leads: boolean;
   leads_source: 'meta' | 'sheet' | 'ghl';
   show_bookings: boolean;
+  sps_cards_mode: string;
   show_book_rate: boolean;
   has_ghl_token: boolean;
   data_source: 'live' | 'cached';
@@ -95,7 +97,7 @@ export default async function DashboardPage({
     `SELECT c.id, c.show_marketing_changes, c.name, c.campaign_filter, c.ad_account_ids, c.show_account,
             c.sheet_id, c.sheet_tab, c.google_sheet_tab, c.use_sheet_for_leads,
             c.google_data_source, c.google_ads_customer_ids,
-            c.leads_source, c.show_bookings, c.show_book_rate,
+            c.leads_source, c.show_bookings, c.sps_cards_mode, c.show_book_rate,
             (length(c.ghl_token_enc) > 0) AS has_ghl_token, c.data_source,
             c.show_cpa, c.cpa_sheet_tab, c.show_ltv, c.ltv_value, c.show_meta_lead_names,
             c.show_creative_campaign_breakdown, c.show_creatives_v3, c.enable_cross_account_creative_tagging,
@@ -154,6 +156,7 @@ export default async function DashboardPage({
   }
 
   const impersonatedBy = session.user.impersonatedBy;
+  const spsCards = !!client?.has_ghl_token && canSeeSpsCards(client.sps_cards_mode, !!impersonatedBy);
   // Admin-approved changes only, and only when the client's switch is on (lib/marketingLog.ts).
   const marketingChanges = client?.show_marketing_changes ? await approvedChangesForClient(client.id, { limit: 12 }).catch(() => []) : [];
 
@@ -178,8 +181,11 @@ export default async function DashboardPage({
         hasChatgptAds={!!client?.has_chatgpt}
         useSheetForLeads={resolvedLeadsSource === 'sheet'}
         leadsSource={resolvedLeadsSource}
-        showBookings={!!(client?.show_bookings && client?.has_ghl_token)}
-        showBookRate={!!(client?.show_bookings && client?.show_book_rate && client?.has_ghl_token)}
+        // The calendar-based Bookings + SPS cards replace the tag-based Bookings card.
+        showSpsCards={spsCards}
+        spsCardsStaffOnly={client?.sps_cards_mode === 'coach'}
+        showBookings={!!(client?.show_bookings && !spsCards && client?.has_ghl_token)}
+        showBookRate={!!(client?.show_bookings && !spsCards && client?.show_book_rate && client?.has_ghl_token)}
         showCpa={!!(client?.show_cpa && client?.cpa_sheet_tab)}
         showLtv={!!(client?.show_ltv && client?.cpa_sheet_tab)}
         ltvValue={client?.ltv_value ?? 0}

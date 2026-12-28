@@ -93,7 +93,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
             c.location_address, ${CONTACT_COLS}, c.sort_order, c.leads_source, c.data_source, c.ad_account_ids, c.campaign_filter,
             c.google_data_source, c.google_ads_customer_ids, c.google_campaign_filter, c.google_sheet_tab,
             (length(c.ghl_token_enc) > 0 AND length(c.ghl_location_id) > 0) AS has_ghl_token,
-            c.show_creatives_v3, c.show_bookings,
+            c.show_creatives_v3, (c.show_bookings OR c.sps_cards_mode = 'all') AS show_bookings,
             (c.show_cpa AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS cpa_enabled,
             (c.show_ltv AND c.cpa_sheet_id <> '' AND c.cpa_sheet_tab <> '') AS ltv_enabled,
             (COALESCE(btrim(c.sheet_id), '') <> '' AND COALESCE(btrim(c.sheet_tab), '') <> '') AS has_leads_sheet,

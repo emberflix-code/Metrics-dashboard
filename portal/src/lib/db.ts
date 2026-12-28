@@ -88,6 +88,8 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS ghl_location_id TEXT NO
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS leads_source TEXT NOT NULL DEFAULT 'meta'`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS show_bookings BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS show_book_rate BOOLEAN NOT NULL DEFAULT false`).catch(() => {});
+// Calendar-based Bookings + SPS cards (migration 063, lib/calendarBookings.ts).
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS sps_cards_mode TEXT NOT NULL DEFAULT 'off' CHECK (sps_cards_mode IN ('off', 'coach', 'all'))`).catch(() => {});
 
 // Agency Overview: per-client GHL tag identifying "real" form-submission
 // leads (see migration 020). A contact counts as a lead when it carries this
