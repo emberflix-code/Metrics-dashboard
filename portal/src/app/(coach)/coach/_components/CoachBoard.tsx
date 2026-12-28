@@ -14,7 +14,8 @@ import InsightsModal from './InsightsModal';
 import ClientEmailModal from './ClientEmailModal';
 import ReactivationSection from './ReactivationSection';
 import { openClientDashboard } from './openDashboard';
-import type { ReactivationClub } from '@/lib/coach/scope';
+import type { ClubContacts, ReactivationClub } from '@/lib/coach/scope';
+import { EmailLink, PhoneLink } from './ContactLink';
 
 // Key in prefs.collapsed for the Reactivations & Reviews section.
 const REACTIVATION_SECTION_KEY = '__reactivations';
@@ -31,6 +32,7 @@ export interface BoardClient {
   coachName: string;
   contactName: string;
   locationAddress: string;
+  contacts: ClubContacts;
   leadsSource: string;
   hasMeta: boolean;
   hasGoogle: boolean;
@@ -99,6 +101,10 @@ function configText(c: BoardClient, key: string): string {
     case 'marketing_type': return c.marketingType;
     case 'coach': return c.coachName;
     case 'contact': return c.contactName;
+    case 'owner_email': return c.contacts.ownerEmail;
+    case 'owner_phone': return c.contacts.ownerPhone;
+    case 'gym_email': return c.contacts.gymEmail;
+    case 'gym_phone': return c.contacts.gymPhone;
     case 'location': return c.locationAddress;
     case 'launch_date': return c.launchDate;
     case 'leads_source': return c.leadsSource;
@@ -171,7 +177,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         if (!names.includes(coachFilter.toLowerCase())) return false;
       }
       if (!term) return true;
-      return [c.name, c.offer, c.offerDetails, c.marketingType, c.coachName, c.contactName].some(v => v.toLowerCase().includes(term));
+      return [c.name, c.offer, c.offerDetails, c.marketingType, c.coachName, c.contactName, c.contacts.ownerEmail, c.contacts.gymEmail].some(v => v.toLowerCase().includes(term));
     });
   }, [clients, search, isAdmin, coachFilter]);
 
@@ -434,6 +440,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       case 'marketing_type': return c.marketingType || dash;
       case 'coach': return c.coachName || dash;
       case 'contact': return c.contactName || dash;
+      case 'owner_email': return <EmailLink value={c.contacts.ownerEmail} />;
+      case 'owner_phone': return <PhoneLink value={c.contacts.ownerPhone} />;
+      case 'gym_email': return <EmailLink value={c.contacts.gymEmail} />;
+      case 'gym_phone': return <PhoneLink value={c.contacts.gymPhone} />;
       case 'launch_date': return <LaunchDate day={c.launchDate} />;
       case 'location': return <span className="text-slate-400">{c.locationAddress || '—'}</span>;
       case 'leads_source': return <span className="text-[11px] uppercase tracking-wide text-slate-400">{c.leadsSource}</span>;

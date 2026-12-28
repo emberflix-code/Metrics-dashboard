@@ -34,6 +34,7 @@ export default async function CoachPage() {
     coachName: c.coachName,
     contactName: c.contactName,
     locationAddress: c.locationAddress,
+    contacts: c.contacts,
     leadsSource: c.leadsSource,
     hasMeta: !isGoogleOnlyClient({ ad_account_ids: c.adAccountIds, google_data_source: c.googleDataSource }) && (c.adAccountIds.length > 0 || c.isRollup),
     hasGoogle: c.googleDataSource === 'api' ? c.googleCustomerIds.length > 0 : !!c.googleSheetTab,

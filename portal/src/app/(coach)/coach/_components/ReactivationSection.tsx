@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react';
 import { groupColorFor } from '@/lib/groupColors';
 import type { ReactivationClub } from '@/lib/coach/scope';
 import { openClientDashboard } from './openDashboard';
+import { EmailLink, PhoneLink } from './ContactLink';
 
 const SECTION = 'Google Reviews & Reactivations';
 const blank = (s: string) => !s.trim() || /^n\/?a$/i.test(s.trim());
@@ -21,6 +22,17 @@ function StatusPill({ value }: { value: string }) {
     : v === 'exhausted' ? 'bg-slate-500/15 text-slate-300 border-slate-500/30'
     : 'bg-blue-500/10 text-blue-300 border-blue-500/30';
   return <span className={`inline-block text-[11px] px-2 py-0.5 rounded-full border whitespace-nowrap ${cls}`}>{value.trim()}</span>;
+}
+
+/** Email over phone, stacked; one dash when both are blank. */
+function ContactCell({ email, phone }: { email: string; phone: string }) {
+  if (!email.trim() && !phone.trim()) return <span className="text-slate-500">—</span>;
+  return (
+    <span className="flex flex-col gap-0.5 max-w-[230px]">
+      {email.trim() && <EmailLink value={email} />}
+      {phone.trim() && <PhoneLink value={phone} />}
+    </span>
+  );
 }
 
 function OpenButton({ clientId }: { clientId: string }) {
@@ -44,7 +56,7 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
     return rows.filter(r => {
       if (coach && !r.coachName.split(',').map(n => n.trim().toLowerCase()).includes(coach)) return false;
       if (!term) return true;
-      return [r.name, r.coachName, r.buildStatus, r.offer, r.offerDetails, r.reactivationStatus, r.reviewsStatus, r.task].some(v => v.toLowerCase().includes(term));
+      return [r.name, r.coachName, r.buildStatus, r.offer, r.offerDetails, r.reactivationStatus, r.reviewsStatus, r.task, r.contacts.ownerEmail, r.contacts.gymEmail].some(v => v.toLowerCase().includes(term));
     });
   }, [rows, search, coachFilter]);
 
@@ -70,7 +82,7 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
       </button>
       {open && (
         <div className="coach-scroll overflow-x-auto">
-          <table className="w-full min-w-[1100px] text-sm border-separate border-spacing-0">
+          <table className="w-full min-w-[1500px] text-sm border-separate border-spacing-0">
             <thead className="text-[11px] uppercase tracking-wider text-slate-400">
               <tr>
                 <th scope="col" className={th}>Club</th>
@@ -80,12 +92,14 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
                 <th scope="col" className={th}>Reactivations</th>
                 <th scope="col" className={th}>Reviews</th>
                 <th scope="col" className={th}>Task</th>
+                <th scope="col" className={th}>Owner contact</th>
+                <th scope="col" className={th}>Gym contact</th>
                 <th scope="col" className={`${th} text-right`}>Dashboard</th>
               </tr>
             </thead>
             <tbody className="text-xs text-slate-300">
               {visible.length === 0 && (
-                <tr><td colSpan={8} className="px-3 py-6 text-center text-slate-500">No reactivation or reviews clubs match{search ? ` “${search}”` : ''}.</td></tr>
+                <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">No reactivation or reviews clubs match{search ? ` “${search}”` : ''}.</td></tr>
               )}
               {visible.map(r => (
                 <tr key={r.name} className="hover:bg-slate-900">
@@ -99,6 +113,8 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
                   <td className={td}><StatusPill value={r.reactivationStatus} /></td>
                   <td className={td}><StatusPill value={r.reviewsStatus} /></td>
                   <td className={td}>{r.task || <span className="text-slate-500">—</span>}</td>
+                  <td className={td}><ContactCell email={r.contacts.ownerEmail} phone={r.contacts.ownerPhone} /></td>
+                  <td className={td}><ContactCell email={r.contacts.gymEmail} phone={r.contacts.gymPhone} /></td>
                   <td className={`${td} text-right`}><OpenButton clientId={r.clientId} /></td>
                 </tr>
               ))}

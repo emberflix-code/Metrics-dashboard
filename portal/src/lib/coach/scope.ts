@@ -20,6 +20,8 @@ export interface CoachClient {
   coachName: string;
   contactName: string;
   locationAddress: string;
+  /** Owner/gym contact details from the marketing sheet ('' = not on the sheet). */
+  contacts: ClubContacts;
   sortOrder: number;
   leadsSource: string;
   dataSource: string;
@@ -44,7 +46,15 @@ export interface CoachClient {
   contactEmail: string;
 }
 
-interface ClientRow {
+/** Owner + gym contact details (marketing sheet columns), '' when blank. */
+export interface ClubContacts { ownerEmail: string; ownerPhone: string; gymEmail: string; gymPhone: string }
+const CONTACT_COLS = 'c.owner_email, c.owner_phone, c.gym_email, c.gym_phone';
+type ContactRow = { owner_email: string; owner_phone: string; gym_email: string; gym_phone: string };
+const toContacts = (r: ContactRow): ClubContacts => ({
+  ownerEmail: r.owner_email || '', ownerPhone: r.owner_phone || '', gymEmail: r.gym_email || '', gymPhone: r.gym_phone || '',
+});
+
+interface ClientRow extends ContactRow {
   id: string; name: string; active: boolean; is_rollup: boolean; marketing_type: string; offer: string; offer_details: string; launch_date: string | null;
   coach_name: string; client_contact_name: string; location_address: string; sort_order: number;
   leads_source: string; data_source: string; ad_account_ids: string[] | null; campaign_filter: string;
@@ -74,7 +84,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
   if (!opts.includeInactive) where.push('c.active = true');
   const rows = await query<ClientRow>(
     `SELECT c.id, c.name, c.active, c.is_rollup, c.marketing_type, c.offer, c.offer_details, to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date, c.coach_name, c.client_contact_name,
-            c.location_address, c.sort_order, c.leads_source, c.data_source, c.ad_account_ids, c.campaign_filter,
+            c.location_address, ${CONTACT_COLS}, c.sort_order, c.leads_source, c.data_source, c.ad_account_ids, c.campaign_filter,
             c.google_data_source, c.google_ads_customer_ids, c.google_campaign_filter, c.google_sheet_tab,
             (length(c.ghl_token_enc) > 0 AND length(c.ghl_location_id) > 0) AS has_ghl_token,
             c.show_creatives_v3, c.show_bookings,
@@ -92,7 +102,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
   return rows.map(r => ({
     id: r.id, name: r.name, active: r.active, isRollup: r.is_rollup,
     marketingType: r.marketing_type || '', offer: r.offer || '', offerDetails: r.offer_details || '', launchDate: r.launch_date || '', coachName: r.coach_name || '',
-    contactName: r.client_contact_name || '', locationAddress: r.location_address || '', sortOrder: r.sort_order,
+    contactName: r.client_contact_name || '', locationAddress: r.location_address || '', contacts: toContacts(r), sortOrder: r.sort_order,
     leadsSource: r.leads_source || 'meta', dataSource: r.data_source || 'live',
     adAccountIds: r.ad_account_ids || [], campaignFilter: r.campaign_filter || '',
     googleDataSource: r.google_data_source || 'sheet', googleCustomerIds: r.google_ads_customer_ids || [],
@@ -118,6 +128,7 @@ export interface ReactivationClub {
   reviewsStatus: string;
   task: string;
   launchDate: string;
+  contacts: ClubContacts;
 }
 
 /** The reactivation/reviews clubs this session may see (same coach rule as the clients). */
@@ -128,12 +139,12 @@ export async function loadReactivationClubs(ctx: CoachContext): Promise<Reactiva
   const where: string[] = [];
   if (coach !== null) { params.push(coach); where.push(COACH_MATCH_SQL); }
   try {
-    const rows = await query<{
+    const rows = await query<ContactRow & {
       name: string; client_id: string | null; coach_name: string; build_status: string; offer: string; offer_details: string;
       reactivation_status: string; reviews_status: string; task: string; launch_date: string | null;
     }>(
       `SELECT c.name, c.client_id, c.coach_name, c.build_status, c.offer, c.offer_details, c.reactivation_status, c.reviews_status, c.task,
-              to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date
+              to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date, ${CONTACT_COLS}
        FROM reactivation_clubs c
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
        ORDER BY c.sort_order ASC, c.name ASC`,
@@ -142,6 +153,7 @@ export async function loadReactivationClubs(ctx: CoachContext): Promise<Reactiva
     return rows.map(r => ({
       name: r.name, clientId: r.client_id || '', coachName: r.coach_name, buildStatus: r.build_status, offer: r.offer, offerDetails: r.offer_details,
       reactivationStatus: r.reactivation_status, reviewsStatus: r.reviews_status, task: r.task, launchDate: r.launch_date || '',
+      contacts: toContacts(r),
     }));
   } catch {
     return []; // table not created yet (first boot after deploy)

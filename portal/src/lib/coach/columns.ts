@@ -28,6 +28,10 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'channels', label: 'Platform', kind: 'config', cost: 'cheap', align: 'left', help: 'Meta | Google — dimmed when not set up' },
   { key: 'leads_source', label: 'Leads From', kind: 'config', cost: 'cheap', align: 'left', help: 'Where the client dashboard counts leads: Meta, Sheet or GHL' },
   { key: 'contact', label: 'Owner', kind: 'config', cost: 'cheap', align: 'left' },
+  { key: 'owner_email', label: 'Owner Email', kind: 'config', cost: 'cheap', align: 'left', help: "Owner's Email from the marketing sheet — click to write an email" },
+  { key: 'owner_phone', label: 'Owner Phone', kind: 'config', cost: 'cheap', align: 'left', help: "Owner's Phone from the marketing sheet — click to call" },
+  { key: 'gym_email', label: 'Gym Email', kind: 'config', cost: 'cheap', align: 'left', help: "Gym's Email from the marketing sheet — click to write an email" },
+  { key: 'gym_phone', label: 'Gym Phone', kind: 'config', cost: 'cheap', align: 'left', help: "Gym's Phone from the marketing sheet — click to call" },
   { key: 'launch_date', label: 'Launch Date', kind: 'config', cost: 'cheap', align: 'left', help: 'From the marketing sheet — hover a date to see how long ago it was' },
   { key: 'location', label: 'Location', kind: 'config', cost: 'cheap', align: 'left' },
   { key: 'data_source', label: 'Meta Data', kind: 'config', cost: 'cheap', align: 'center', help: 'Cached = synced daily (fast); Live = fetched from Meta on every load' },
@@ -62,7 +66,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
 // Default column widths (px). 'name' = the Client column, 'actions' = the buttons column.
 const DEFAULT_WIDTHS: Record<string, number> = {
   name: 280, actions: 430, offer: 260, marketing_type: 150, coach: 170, channels: 140, leads_source: 110,
-  contact: 160, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
+  contact: 160, owner_email: 220, owner_phone: 140, gym_email: 220, gym_phone: 140, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
   bookings_on: 120, cpa_on: 90, ltv_on: 90, monthly_budget: 130, mtd_spend: 140,
 };
 export const MIN_COL_WIDTH = 60;

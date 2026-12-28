@@ -57,6 +57,11 @@ pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS monthly_ad_budget NUMER
 // and the physical location address. Plain text, informational only — not
 // used by any dashboard computation.
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS client_contact_name TEXT NOT NULL DEFAULT ''`).catch(() => {});
+// Migration 058: owner + gym contact details from the marketing sheet (coach board columns).
+pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS owner_email TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS owner_phone TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS gym_email TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS coach_name TEXT NOT NULL DEFAULT ''`).catch(() => {});
 pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS location_address TEXT NOT NULL DEFAULT ''`).catch(() => {});
 
@@ -1205,7 +1210,10 @@ pool.query(`CREATE TABLE IF NOT EXISTS reactivation_clubs (
   launch_date          DATE,
   sort_order           INTEGER NOT NULL DEFAULT 0,
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
-)`).catch(() => {});
+)`).then(() => pool.query(`ALTER TABLE reactivation_clubs ADD COLUMN IF NOT EXISTS owner_email TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS owner_phone TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS gym_email TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`)).catch(() => {});
 
 // Phase 3 — alert dismissals (marketer UI).
 pool.query(`CREATE TABLE IF NOT EXISTS marketer_alert_dismissals (
