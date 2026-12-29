@@ -27,7 +27,7 @@ export default async function MarketingLogPage({ searchParams }: { searchParams:
         canHide={isSuperadmin(staff.email)}
         clients={clients.map(c => ({ id: c.id, name: c.name, rollup: c.is_rollup, shows: c.show_marketing_changes }))}
         initial={{
-          preset: first(searchParams.preset) || '7', since: first(searchParams.since), until: first(searchParams.until),
+          preset: first(searchParams.preset) || (first(searchParams.tab) === 'qa' ? '7' : 'today'), since: first(searchParams.since), until: first(searchParams.until),
           client: first(searchParams.client), marketer: first(searchParams.marketer), review: first(searchParams.review) === '1',
           tab: first(searchParams.tab) === 'qa' ? 'qa' : 'changes',
         }}

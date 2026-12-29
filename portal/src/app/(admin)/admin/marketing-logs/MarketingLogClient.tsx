@@ -33,6 +33,9 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
   const [tab, setTab] = useState<'changes' | 'qa'>(initial.tab);
   const [qaVersion, setQaVersion] = useState(0); // reloads the queue after its settings change
   const [preset, setPreset] = useState(initial.preset);
+  // The log opens on today, QA on 7 days: older unchecked work must not drop out of sight.
+  // Switching tabs swaps one default for the other and leaves any other dates alone.
+  const openTab = (t: 'changes' | 'qa') => { if (t === tab) return; if (t === 'qa' && preset === 'today') setPreset('7'); if (t === 'changes' && preset === '7') setPreset('today'); setTab(t); };
   const [since, setSince] = useState(initial.since);
   const [until, setUntil] = useState(initial.until);
   const [client, setClient] = useState(initial.client);
@@ -378,7 +381,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
     <div className="mt-5 space-y-4">
       <div className="flex gap-1 border-b border-slate-800" role="tablist">
         {([['changes', 'Changes'], ['qa', 'QA — check each other’s work']] as const).map(([t, l]) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => openTab(t)}
             className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>{l}</button>
         ))}
       </div>
@@ -535,7 +538,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
           </thead>
           <tbody>
             {!data && loading && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">Loading…</td></tr>}
-            {data && shownRows.length === 0 && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">{onlyFlagged ? 'No possible mistakes in this range.' : review ? 'Nothing waiting for review.' : 'No changes in this range.'}</td></tr>}
+            {data && shownRows.length === 0 && <tr><td colSpan={COLS} className="px-3 py-10 text-center text-slate-500">{onlyFlagged ? 'No possible mistakes in this range.' : review ? 'Nothing waiting for review.' : 'No changes in this range.'}{preset === 'today' && !onlyFlagged && !review && <span className="mt-2 block text-slate-400">Changes made since the last copy from Meta aren’t here yet. <button type="button" onClick={refresh} disabled={loading} className="text-blue-300 underline underline-offset-2 hover:text-blue-200 disabled:opacity-50">Refresh from Meta</button></span>}</td></tr>}
             {days.map(d => (
               <Fragment key={d.day}>
                 <tr className="bg-slate-900/80">

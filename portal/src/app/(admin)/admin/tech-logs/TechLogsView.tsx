@@ -125,7 +125,7 @@ export default function TechLogsView({ canRun, canOpenClient, initialTab }: { ca
   const setTab = (t: Tab) => { setTabState(t); window.history.replaceState(null, '', t === 'changes' ? '/admin/tech-logs' : `/admin/tech-logs?tab=${t}`); };
   const qa = useQa(), [pf, setPf] = useState<ProblemFilter>({ club: '', check: '' }), [effect, setEffect] = useState<string | null>(null);
   const openProblems = (f: ProblemFilter) => { setPf(f); setTab('problems'); window.scrollTo({ top: 0 }); };
-  const [preset, setPreset] = useState('7'), [since, setSince] = useState(''), [until, setUntil] = useState('');
+  const [preset, setPreset] = useState('today'), [since, setSince] = useState(''), [until, setUntil] = useState('');
   const [club, setClub] = useState(''), [areas, setAreas] = useState<Set<Area>>(new Set()), [who, setWho] = useState('');
   const [text, setText] = useState(''), [q, setQ] = useState(''), [item, setItem] = useState<TechEvent | null>(null);
   const [byClub, setByClub] = useState(true), [allOpen, setAllOpen] = useState(false), [opened, setOpened] = useState<Set<string>>(new Set());
