@@ -127,8 +127,26 @@ function TierSummary({ rows }: { rows: CallRow[] }) {
   );
 }
 
+/** One week's launches: campaigns (Google Ads included), then reactivations. */
 function Launches({ rows, today, empty }: { rows: LaunchRow[]; today: string; empty: string }) {
   if (!rows.length) return <p className="text-sm text-slate-400">{empty}</p>;
+  const groups = [
+    { label: 'Campaigns', rows: rows.filter(l => l.kind !== 'Reactivation') },
+    { label: 'Reactivations', rows: rows.filter(l => l.kind === 'Reactivation') },
+  ].filter(g => g.rows.length);
+  return (
+    <div className="space-y-4">
+      {groups.map(g => (
+        <div key={g.label}>
+          <h3 className="mb-1.5 text-sm font-medium text-slate-300">{g.label} <span className="font-normal text-slate-500">{g.rows.length}</span></h3>
+          <LaunchList rows={g.rows} today={today} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LaunchList({ rows, today }: { rows: LaunchRow[]; today: string }) {
   return (
     <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-900/60">
       {rows.map(l => {
@@ -137,7 +155,7 @@ function Launches({ rows, today, empty }: { rows: LaunchRow[]; today: string; em
           <li key={l.id} className="px-4 py-3 grid gap-x-6 gap-y-1 sm:grid-cols-[130px_1fr_auto]">
             <p className={`text-sm font-medium ${l.date === today ? 'text-white' : 'text-slate-400'}`}>{dayName(l.date)}{l.date === today && <span className="block text-xs text-blue-300">Today</span>}</p>
             <div className="min-w-0">
-              <p className="text-sm text-slate-100 font-medium">{l.name} <span className="text-slate-500 font-normal">· {l.kind}</span></p>
+              <p className="text-sm text-slate-100 font-medium">{l.name}{l.kind === 'Google Ads' && <span className="text-slate-500 font-normal"> · Google Ads</span>}</p>
               <p className="text-xs text-slate-400">{[l.build, l.clientStatus && `client ${l.clientStatus}`, l.offer, l.budget ? `$${l.budget.toLocaleString('en-US')}/month` : '', l.coach].filter(Boolean).join(' · ')}</p>
               {l.kind !== 'Reactivation' && l.missing.length > 0 && (
                 <details className="mt-1 text-xs text-slate-400">
