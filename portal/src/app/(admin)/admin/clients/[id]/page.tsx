@@ -400,7 +400,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
             <Section locked={!canEdit} id="overview" title="Overview" desc="Status, coach, budget and location.">
               <div className="space-y-4 divide-y divide-slate-800">
                 <ActiveToggle clientId={client.id} current={client.active ?? true} />
-                <div className="pt-4"><IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} /></div>
+                <fieldset disabled={!canAccounts} className="pt-4 min-w-0"><IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} /></fieldset>
                 {!client.is_rollup && (
                   <div className="pt-4 grid gap-4 md:grid-cols-2">
                     <CoachSelect clientId={client.id} current={client.coach_name ?? ''} options={coachOptions} />
@@ -457,7 +457,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
               </fieldset>
               <Divider />
               <SubHead title="Campaign filter" desc="Campaigns whose name contains this keyword (case-insensitive) are shown. Blank shows every campaign — not recommended." />
-              <fieldset disabled={!canEdit} className="min-w-0">
+              <fieldset disabled={!canEdit || !canAccounts} className="min-w-0">
                 <CampaignFilterForm clientId={client.id} currentFilter={client.campaign_filter} />
               </fieldset>
               <Divider />

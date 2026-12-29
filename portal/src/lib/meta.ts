@@ -372,6 +372,64 @@ export function resolveResultsFromActions(actions?: { action_type: string; value
   return m['lead'] || 0;
 }
 
+// ── Request params forwarded to Graph ─────────────────────────────────────
+// Graph lets a field expand into linked objects (`source_campaign{…}`,
+// `ads{leads{field_data}}`), which the campaign-name filter never sees, so a
+// client could read another club's campaign or lead details on a shared
+// account. Only plain, known field names are forwarded; anything else is dropped.
+const ENTITY_FIELDS = new Set([
+  'id', 'name', 'status', 'effective_status', 'configured_status', 'objective',
+  'campaign_id', 'adset_id', 'account_id', 'daily_budget', 'lifetime_budget', 'budget_remaining',
+  'start_time', 'stop_time', 'end_time', 'created_time', 'updated_time',
+  'bid_strategy', 'optimization_goal', 'billing_event', 'buying_type',
+]);
+const INSIGHT_FIELDS = new Set([
+  'account_id', 'account_name', 'campaign_id', 'campaign_name', 'adset_id', 'adset_name', 'ad_id', 'ad_name',
+  'objective', 'reach', 'impressions', 'frequency', 'spend', 'clicks', 'unique_clicks',
+  'inline_link_clicks', 'inline_link_click_ctr', 'cost_per_inline_link_click', 'ctr', 'cpc', 'cpm', 'cpp',
+  'actions', 'action_values', 'cost_per_action_type', 'conversions', 'cost_per_conversion',
+  'date_start', 'date_stop',
+]);
+const INSIGHT_LEVELS = new Set(['account', 'campaign', 'adset', 'ad']);
+const ATTRIBUTION_WINDOWS = new Set(['1d_view', '7d_view', '28d_view', '1d_click', '7d_click', '28d_click', '1d_ev', 'dda', 'default']);
+
+function pickFields(raw: string | null, allowed: ReadonlySet<string>, fallback: string): string {
+  const kept = (raw || '').split(',').map(s => s.trim()).filter(f => allowed.has(f));
+  return kept.length ? Array.from(new Set(kept)).join(',') : fallback;
+}
+/** Plain entity field names for /campaigns, /adsets, /ads. */
+export function safeEntityFields(raw: string | null): string {
+  return pickFields(raw, ENTITY_FIELDS, 'id,name,effective_status');
+}
+/** Plain insight field names for /insights. */
+export function safeInsightFields(raw: string | null, fallback = 'campaign_name,reach,impressions,spend,inline_link_clicks,actions'): string {
+  return pickFields(raw, INSIGHT_FIELDS, fallback);
+}
+export function safeInsightLevel(raw: string | null): string {
+  return raw && INSIGHT_LEVELS.has(raw) ? raw : 'campaign';
+}
+/** Whole number in [1, max]; anything else → the default. */
+export function safeLimit(raw: string | null, dflt: number, max = 500): string {
+  const n = Number(raw);
+  return String(Number.isInteger(n) && n >= 1 ? Math.min(n, max) : dflt);
+}
+/** time_increment: 1–90 days, 'monthly' or 'all_days'; null when absent/invalid. */
+export function safeTimeIncrement(raw: string | null): string | null {
+  if (!raw) return null;
+  if (raw === 'monthly' || raw === 'all_days') return raw;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? String(n) : null;
+}
+/** action_attribution_windows as a JSON array of known windows; null when absent/invalid. */
+export function safeAttributionWindows(raw: string | null): string | null {
+  if (!raw) return null;
+  let list: unknown;
+  try { list = raw.trim().startsWith('[') ? JSON.parse(raw) : raw.split(','); } catch { return null; }
+  if (!Array.isArray(list)) return null;
+  const kept = list.map(v => String(v).trim()).filter(v => ATTRIBUTION_WINDOWS.has(v));
+  return kept.length ? JSON.stringify(kept) : null;
+}
+
 /** Strip access_token from paging.next before sending to client. */
 export function sanitizePaging(json: Record<string, unknown>): Record<string, unknown> {
   const paging = json?.paging as Record<string, unknown> | undefined;

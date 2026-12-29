@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
+import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse, safeInsightFields, safeInsightLevel, safeLimit, safeTimeIncrement, safeAttributionWindows } from '@/lib/meta';
 
 // Follows a Meta paging.next URL on the client's behalf (the browser never
 // holds a Meta token). The URL comes from the browser, so it is untrusted:
@@ -13,6 +13,13 @@ import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampa
 const PATH_RE = /^\/v\d+\.\d+\/act_(\d+)\/insights\/?$/;
 
 type Filter = { field?: string; operator?: string; value?: unknown };
+
+// Params Meta puts in an insights paging.next URL (plus `filtering`, which is
+// rebuilt below). Anything else is dropped.
+const NEXT_PAGE_PARAMS = new Set([
+  'fields', 'level', 'limit', 'time_range', 'time_increment', 'action_attribution_windows',
+  'filtering', 'after', 'before', 'access_token',
+]);
 
 export async function GET(req: NextRequest) {
   try {
@@ -43,6 +50,20 @@ export async function GET(req: NextRequest) {
 
     // Graph honours a `method` override on GET; this proxy is read-only.
     metaUrl.searchParams.delete('method');
+    // Same param rules as /api/meta/insights, so a hand-edited URL can't add
+    // field expansions or other parameters the first page would refuse.
+    const sp = metaUrl.searchParams;
+    sp.set('fields', safeInsightFields(sp.get('fields')));
+    if (sp.has('level')) sp.set('level', safeInsightLevel(sp.get('level')));
+    if (sp.has('limit')) sp.set('limit', safeLimit(sp.get('limit'), 100));
+    for (const [key, safe] of [['time_increment', safeTimeIncrement], ['action_attribution_windows', safeAttributionWindows]] as const) {
+      if (!sp.has(key)) continue;
+      const v = safe(sp.get(key));
+      if (v) sp.set(key, v); else sp.delete(key);
+    }
+    for (const key of Array.from(sp.keys())) {
+      if (!NEXT_PAGE_PARAMS.has(key)) sp.delete(key);
+    }
 
     const multiKeyword = isMultiKeywordFilter(campaignFilter);
     if (campaignFilter && !multiKeyword) {

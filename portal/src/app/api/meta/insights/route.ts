@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
+import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse, safeInsightFields, safeInsightLevel, safeLimit, safeTimeIncrement, safeAttributionWindows } from '@/lib/meta';
 
 export async function GET(req: NextRequest) {
   try {
@@ -15,21 +15,24 @@ export async function GET(req: NextRequest) {
     // filters are applied locally below instead of sent to Meta. That requires
     // campaign_name in the response regardless of what the caller asked for.
     const multiKeyword = isMultiKeywordFilter(campaignFilter);
-    const requestedFields = sp.get('fields') || 'campaign_name,reach,impressions,spend,inline_link_clicks,actions';
-    const needsCampaignName = multiKeyword && !requestedFields.includes('campaign_name');
+    // Plain known field names only (see safeInsightFields in lib/meta).
+    const requestedFields = safeInsightFields(sp.get('fields'));
+    const needsCampaignName = multiKeyword && !requestedFields.split(',').includes('campaign_name');
 
     const url = new URL(`https://graph.facebook.com/v22.0/act_${accountId}/insights`);
     url.searchParams.set('fields', needsCampaignName ? `${requestedFields},campaign_name` : requestedFields);
-    url.searchParams.set('level', sp.get('level') || 'campaign');
+    const level = safeInsightLevel(sp.get('level'));
+    url.searchParams.set('level', level);
     url.searchParams.set('time_range', sp.get('time_range') || '{}');
-    url.searchParams.set('limit', sp.get('limit') || '100');
-    if (sp.get('time_increment')) url.searchParams.set('time_increment', sp.get('time_increment')!);
-    if (sp.get('action_attribution_windows')) url.searchParams.set('action_attribution_windows', sp.get('action_attribution_windows')!);
+    url.searchParams.set('limit', safeLimit(sp.get('limit'), 100));
+    const timeIncrement = safeTimeIncrement(sp.get('time_increment'));
+    if (timeIncrement) url.searchParams.set('time_increment', timeIncrement);
+    const windows = safeAttributionWindows(sp.get('action_attribution_windows'));
+    if (windows) url.searchParams.set('action_attribution_windows', windows);
 
     // Meta's /insights endpoint silently drops DELETED + ARCHIVED entities
     // unless we explicitly opt them in. Mirroring Meta BM's "All statuses"
     // mode at every level so spend reconciles with the BM screenshot total.
-    const level = sp.get('level') || 'campaign';
     const ALL_STATUSES = ['ACTIVE','PAUSED','DELETED','PENDING_REVIEW','DISAPPROVED','PREAPPROVED','PENDING_BILLING_INFO','CAMPAIGN_PAUSED','ARCHIVED','ADSET_PAUSED','IN_PROCESS','WITH_ISSUES'];
     const nameFilter = campaignFilter && !multiKeyword
       ? [{ field: 'campaign.name', operator: 'CONTAIN', value: campaignFilter }]

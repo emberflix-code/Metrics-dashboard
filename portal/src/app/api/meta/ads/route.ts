@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
+import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse, safeEntityFields, safeLimit } from '@/lib/meta';
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,14 +12,16 @@ export async function GET(req: NextRequest) {
     const token = tokenForAccount(accountId);
 
     const url = new URL(`https://graph.facebook.com/v22.0/act_${accountId}/ads`);
-    const requestedFields = sp.get('fields') || 'id,name,effective_status';
+    // Plain known field names only: Graph field expansion would bypass the
+    // campaign-name filter (see safeEntityFields in lib/meta).
+    const requestedFields = safeEntityFields(sp.get('fields'));
     // Meta's CONTAIN only matches one substring — multi-keyword (region/umbrella)
     // filters are applied locally below instead of sent to Meta. That requires
     // campaign.name in the response regardless of what the caller asked for.
     const multiKeyword = isMultiKeywordFilter(campaignFilter);
-    const needsCampaignName = multiKeyword && !requestedFields.includes('campaign');
+    const needsCampaignName = multiKeyword;
     url.searchParams.set('fields', needsCampaignName ? `${requestedFields},campaign{name}` : requestedFields);
-    url.searchParams.set('limit', sp.get('limit') || '200');
+    url.searchParams.set('limit', safeLimit(sp.get('limit'), 200));
 
     // See campaigns route for rationale — explicitly include DELETED + ARCHIVED
     // so ads with spend in the selected range stay visible in the table.

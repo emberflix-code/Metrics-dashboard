@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
+import { requireStaffApi, logAccess, isSuperadmin } from '@/lib/staffAuth';
 import { EMAIL_RE, getEmailSettings, MailError, recentEmails, renderEmail, saveEmailSettings, sendMail } from '@/lib/mailer';
 
 // "Manage users & access", not "tokens": whoever controls the mail server
@@ -7,16 +9,37 @@ import { EMAIL_RE, getEmailSettings, MailError, recentEmails, renderEmail, saveE
 const PERM = 'users.manage' as const;
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 
+// Changing the mail server is superadmin-only (SUPERADMIN_EMAILS), and never
+// while viewing as someone: whoever runs the mail server receives every
+// password link, so with "Manage users" alone an admin could reset a
+// superadmin's password through their own server and take that login.
+async function canEditSettings(email: string): Promise<boolean> {
+  if (!isSuperadmin(email)) return false;
+  const session = await getServerSession(authOptions).catch(() => null);
+  return !!session && !session.user.impersonatedBy;
+}
+
+async function refuseUnlessSuperadmin(email: string): Promise<NextResponse | null> {
+  if (!await canEditSettings(email)) {
+    console.warn('[SECURITY] email settings change refused', JSON.stringify({ user: email }));
+    return NextResponse.json({ error: 'Only superadmins can change the email settings.' }, { status: 403 });
+  }
+  return null;
+}
+
 export async function GET() {
   const staff = await requireStaffApi(PERM);
   if (staff instanceof NextResponse) return staff;
   const [settings, log] = await Promise.all([getEmailSettings(), recentEmails()]);
-  return NextResponse.json({ settings, log, me: staff.email }, NO_STORE);
+  const canEdit = await canEditSettings(staff.email);
+  return NextResponse.json({ settings, log, me: staff.email, canEdit }, NO_STORE);
 }
 
 export async function PUT(req: NextRequest) {
   const staff = await requireStaffApi(PERM);
   if (staff instanceof NextResponse) return staff;
+  const refused = await refuseUnlessSuperadmin(staff.email);
+  if (refused) return refused;
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
   try {

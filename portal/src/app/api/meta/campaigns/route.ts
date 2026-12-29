@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
+import { getClientConnection, sanitizePaging, isMultiKeywordFilter, matchesCampaignFilter, metaErrorResponse, safeEntityFields, safeLimit } from '@/lib/meta';
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,8 +12,10 @@ export async function GET(req: NextRequest) {
     const token = tokenForAccount(accountId);
 
     const url = new URL(`https://graph.facebook.com/v22.0/act_${accountId}/campaigns`);
-    url.searchParams.set('fields', sp.get('fields') || 'id,name,effective_status');
-    url.searchParams.set('limit', sp.get('limit') || '200');
+    // Plain known field names only: Graph field expansion would bypass the
+    // campaign-name filter (see safeEntityFields in lib/meta).
+    url.searchParams.set('fields', safeEntityFields(sp.get('fields')));
+    url.searchParams.set('limit', safeLimit(sp.get('limit'), 200));
 
     // Include DELETED + ARCHIVED. effective_status alone misses truly-deleted
     // campaigns (Meta separates "live status" from "configured status"), so we

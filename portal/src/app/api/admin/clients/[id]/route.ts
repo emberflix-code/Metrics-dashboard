@@ -22,21 +22,51 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: 'Invalid body' }, { status: 400 });
   }
 
-  // Which permissions this change needs: ad accounts and the client's
-  // password have their own; every other field is "Edit client settings".
+  // Which permissions this change needs. The client's password has its own.
+  // Ad accounts, the campaign filters and the rollup flag decide which
+  // campaigns a client sees — on a shared ad account, clearing a filter shows
+  // every club's data — so changing any of them needs "Assign ad accounts".
+  // Every other field is "Edit client settings".
   const keys = Object.keys(body);
-  const need: Permission[] = [];
-  if (keys.includes('ad_account_ids')) need.push('clients.accounts');
-  if (keys.includes('password')) need.push('clients.secrets');
-  if (keys.some(k => k !== 'ad_account_ids' && k !== 'password')) need.push('clients.edit');
-  const staff = await requireStaffApi(need.length ? need[0] : 'clients.edit');
+  const staff = await requireStaffApi(keys.includes('password') ? 'clients.secrets' : keys.includes('ad_account_ids') ? 'clients.accounts' : 'clients.edit');
   if (staff instanceof NextResponse) return staff;
-  if (!need.every(p => can(staff, p))) {
-    return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
+
+  // Types first, so a bad value can't leave the change half-saved.
+  for (const k of ['campaign_filter', 'google_campaign_filter'] as const) {
+    if (body[k] !== undefined && body[k] !== null && typeof body[k] !== 'string') {
+      return NextResponse.json({ error: `${k} must be text` }, { status: 400 });
+    }
+  }
+  if (body.ad_account_ids !== undefined && (!Array.isArray(body.ad_account_ids) || !body.ad_account_ids.every((a: unknown) => typeof a === 'string'))) {
+    return NextResponse.json({ error: 'ad_account_ids must be an array' }, { status: 400 });
   }
 
-  const [client] = await query('SELECT id FROM clients WHERE id = $1', [params.id]);
+  if (body.google_ads_customer_ids !== undefined && !Array.isArray(body.google_ads_customer_ids)) {
+    return NextResponse.json({ error: 'google_ads_customer_ids must be an array' }, { status: 400 });
+  }
+
+  const [client] = await query<{ id: string; campaign_filter: string | null; google_campaign_filter: string | null; is_rollup: boolean | null; google_ads_customer_ids: string[] | null }>(
+    'SELECT id, campaign_filter, google_campaign_filter, is_rollup, google_ads_customer_ids FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
+
+  // Only an actual change to a scope field needs "Assign ad accounts"
+  // (forms that resend the current value keep working for editors).
+  const changes = (k: 'campaign_filter' | 'google_campaign_filter') =>
+    body[k] !== undefined && String(body[k] ?? '').trim() !== (client[k] ?? '').trim();
+  const idSet = (v: unknown) => JSON.stringify(Array.from(new Set((Array.isArray(v) ? v : []).map(id => String(id).replace(/\D/g, '')).filter(Boolean))).sort());
+  const googleIdsChange = body.google_ads_customer_ids !== undefined && idSet(body.google_ads_customer_ids) !== idSet(client.google_ads_customer_ids);
+  const scopeEdit = keys.includes('ad_account_ids') || changes('campaign_filter') || changes('google_campaign_filter') || googleIdsChange
+    || (body.is_rollup !== undefined && !!body.is_rollup !== !!client.is_rollup);
+  const need: Permission[] = [];
+  if (scopeEdit) need.push('clients.accounts');
+  if (keys.includes('password')) need.push('clients.secrets');
+  if (keys.some(k => k !== 'ad_account_ids' && k !== 'password')) need.push('clients.edit');
+  if (!need.every(p => can(staff, p))) {
+    console.warn('[SECURITY] client change refused', JSON.stringify({ user: staff.email, client: params.id, keys }));
+    return NextResponse.json({ error: scopeEdit && !can(staff, 'clients.accounts')
+      ? 'Changing which campaigns a client sees (campaign filters, Google Ads accounts, rollup) needs the “Assign ad accounts” permission.'
+      : 'You don’t have permission to do that.' }, { status: 403 });
+  }
 
   // Marketer module: anything that changes which campaigns this client
   // "owns" invalidates the persisted campaign -> client attribution
@@ -50,7 +80,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 
   if (body.campaign_filter !== undefined) {
-    await query('UPDATE clients SET campaign_filter = $1 WHERE id = $2', [body.campaign_filter.trim(), params.id]);
+    await query('UPDATE clients SET campaign_filter = $1 WHERE id = $2', [String(body.campaign_filter ?? '').trim(), params.id]);
   }
 
   if (body.ad_account_ids !== undefined) {

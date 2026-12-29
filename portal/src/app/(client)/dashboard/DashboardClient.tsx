@@ -956,7 +956,7 @@ function populateMetaKpiFilterBar() {
       else if (dim.key === 'state') _kpiFilterState = 'all';
       else _kpiFilterLandingPage = 'all';
     }
-    el.innerHTML = `<option value="all">All</option>` + values.map(v => `<option value="${v.replace(/"/g,'&quot;')}"${v===selected?' selected':''}>${v}</option>`).join('');
+    el.innerHTML = `<option value="all">All</option>` + values.map(v => `<option value="${esc(v)}"${v===selected?' selected':''}>${esc(v)}</option>`).join('');
     el.value = selected;
   }
 }
@@ -1376,12 +1376,12 @@ function renderTable() {
   tbody.innerHTML = data.map((c:any,i:number)=>{
     const rowKey=c.id||c.name; const checked=_selectedRows.has(rowKey);
     const isFilterMatch = matchesFilter(c);
-    const subLabel = _currentLevel==='ad'?`<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs">${c.campaignName||''} › ${c.adsetName||''}</div>`:_currentLevel==='adset'?`<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs">${c.campaignName||''}</div>`:'';
+    const subLabel = _currentLevel==='ad'?`<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs">${esc(c.campaignName)} › ${esc(c.adsetName)}</div>`:_currentLevel==='adset'?`<div class="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs">${esc(c.campaignName)}</div>`:'';
     const filterBadge = isFilterMatch ? `<span class="ml-1.5 inline-flex items-center gap-0.5 text-[9px] font-semibold uppercase tracking-wider text-blue-300 bg-blue-500/15 px-1.5 py-0.5 rounded" title="Matches the active Campaign Type/Offer/Location/State/Landing Page filter"><i data-lucide="filter" class="w-2.5 h-2.5"></i> match</span>` : '';
     return `<tr class="border-b border-slate-800/50 hover:bg-slate-800/30 transition-colors fade-up ${checked?'bg-blue-500/5':''} ${isFilterMatch?'bg-blue-500/[0.03]':''}" style="animation-delay:${i*30}ms">
-      <td class="w-8 px-3 py-3 sticky left-0 bg-inherit"><input type="checkbox" data-key="${rowKey}" onchange="window._handleCheckbox('${rowKey}')" ${checked?'checked':''} class="w-3.5 h-3.5 rounded border-slate-600 bg-slate-800 accent-blue-500 cursor-pointer"></td>
-      <td class="px-4 py-3 sticky left-8 bg-inherit"><div class="font-medium text-white leading-tight flex items-center flex-wrap">${c.name}${filterBadge}</div>${subLabel}</td>
-      ${_showAccount ? `<td class="px-4 py-3 text-xs text-slate-400 font-mono">${c.account||''}</td>` : ''}
+      <td class="w-8 px-3 py-3 sticky left-0 bg-inherit"><input type="checkbox" data-key="${esc(rowKey)}" onchange="window._handleCheckbox(this.dataset.key)" ${checked?'checked':''} class="w-3.5 h-3.5 rounded border-slate-600 bg-slate-800 accent-blue-500 cursor-pointer"></td>
+      <td class="px-4 py-3 sticky left-8 bg-inherit"><div class="font-medium text-white leading-tight flex items-center flex-wrap">${esc(c.name)}${filterBadge}</div>${subLabel}</td>
+      ${_showAccount ? `<td class="px-4 py-3 text-xs text-slate-400 font-mono">${esc(c.account)}</td>` : ''}
       <td class="px-4 py-3">${deliveryBadge(c.status)}</td>
       <td class="text-right px-4 py-3 font-mono text-xs">${fmt(c.reach)}</td>
       <td class="text-right px-4 py-3 font-mono text-xs">${fmt(c.impressions)}</td>
@@ -5295,7 +5295,7 @@ if (typeof window !== 'undefined') {
         <ul class="divide-y divide-slate-800">
           ${_cpaWonLeads.map(l => `
             <li class="py-2.5 flex items-center justify-between gap-3">
-              <span class="text-sm text-white">${l.name}</span>
+              <span class="text-sm text-white">${esc(l.name)}</span>
               <span class="text-xs text-slate-500 font-mono">${_dpDisplay(l.day)}</span>
             </li>`).join('')}
         </ul>`;

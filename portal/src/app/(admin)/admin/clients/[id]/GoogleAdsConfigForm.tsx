@@ -34,7 +34,7 @@ export default function GoogleAdsConfigForm({ clientId, currentDataSource, curre
     e.preventDefault();
     setSaving(true);
     setSaved(false);
-    await fetch(`/api/admin/clients/${clientId}`, {
+    const res = await fetch(`/api/admin/clients/${clientId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -45,6 +45,11 @@ export default function GoogleAdsConfigForm({ clientId, currentDataSource, curre
       }),
     });
     setSaving(false);
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setSyncMessage(d.error || `Not saved (${res.status})`);
+      return;
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   }

@@ -18,12 +18,14 @@ export default function EmailSettings() {
   const [busy, setBusy] = useState<'' | 'save' | 'test'>('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saved, setSaved] = useState<EmailSettingsView | null>(null);
+  const [canEdit, setCanEdit] = useState(false);
 
   const load = useCallback(async (first: boolean) => {
     const res = await fetch('/api/admin/settings/email', { cache: 'no-store' });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) { setMsg({ ok: false, text: d.error || 'Couldn’t load the email settings.' }); return; }
     setLog(d.log);
+    setCanEdit(!!d.canEdit);
     if (first) { setS(d.settings); setSaved(d.settings); setTestTo(d.me); }
   }, []);
   useEffect(() => { load(true); }, [load]);
@@ -57,7 +59,9 @@ export default function EmailSettings() {
         {saved?.updatedAt && <span className="text-slate-500">— updated {new Date(saved.updatedAt).toLocaleString()} by {saved.updatedBy}</span>}
       </div>
 
+      {!canEdit && <p className="text-xs text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">Only superadmins can change these settings. You can still send a test and see recent emails.</p>}
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); send('save'); }}>
+      <fieldset disabled={!canEdit} className="space-y-4 disabled:opacity-60">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Email address you send from">
             <input className={field} type="text" inputMode="email" autoComplete="off" required placeholder="you@yourdomain.com" value={s.username}
@@ -89,6 +93,7 @@ export default function EmailSettings() {
         </details>
         <label className="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" checked={s.enabled} onChange={e => set({ enabled: e.target.checked })} /> Send emails</label>
         <button type="submit" disabled={!!busy || !dirty} className="px-4 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg">{busy === 'save' ? 'Saving…' : 'Save'}</button>
+      </fieldset>
       </form>
 
       <form className="flex flex-wrap items-end gap-2 border-t border-slate-800 pt-4" onSubmit={e => { e.preventDefault(); send('test'); }}>
