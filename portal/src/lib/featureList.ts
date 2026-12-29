@@ -19,6 +19,11 @@ export const FEATURES = {
     description: 'The Fulfillment sheet page (clubs by cost-per-lead tier from monday.com), its links on the coach board and in the admin menu, and the monday.com section in Settings for admins who manage tokens. Coaches see only their own clubs.',
     requires: null,
   },
+  client_check: {
+    label: 'Client check',
+    description: 'Admin page comparing the active clients on monday.com with the dashboards here, and listing dashboards that aren’t fully set up. Uses the monday.com token.',
+    requires: null,
+  },
   scorecard: {
     label: 'Weekly scorecard',
     description: 'Chart icon beside each club on the coach board, the scorecard modal, the Weekly scorecard page and its header button.',

@@ -11,6 +11,7 @@ interface NavItem { href: string; label: string; icon: keyof typeof ICONS; match
 const ICONS = {
   clients: 'M17 20h5v-2a3 3 0 00-5.36-1.86M17 20H7m10 0v-2c0-.66-.13-1.28-.36-1.86M7 20H2v-2a3 3 0 015.36-1.86M7 20v-2c0-.66.13-1.28.36-1.86m0 0a5 5 0 019.28 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
   overview: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
+  clientcheck: 'M4 4v5h.58m15.36 2A8 8 0 004.58 9m0 0H9m11 11v-5h-.58m0 0a8 8 0 01-15.36-2m15.36 2H15',
   monitoring: 'M3 12h4l3-8 4 16 3-8h4',
   leadscheck: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
   calendar: 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
@@ -27,6 +28,7 @@ const ICONS = {
 
 const MAIN: NavItem[] = [
   { href: '/admin', label: 'Clients', icon: 'clients', match: p => p === '/admin' || p.startsWith('/admin/clients'), perm: 'clients.view' },
+  { href: '/admin/client-check', label: 'Client check', icon: 'clientcheck', match: p => p.startsWith('/admin/client-check'), perm: 'clients.view' },
   { href: '/admin/overview', label: 'Agency Overview', icon: 'overview', match: p => p.startsWith('/admin/overview'), perm: 'overview.view' },
   { href: '/admin/leads-check', label: 'Leads check', icon: 'leadscheck', match: p => p.startsWith('/admin/leads-check'), perm: 'overview.view' },
   { href: '/admin/booking-calendars', label: 'Booking calendars', icon: 'calendar', match: p => p.startsWith('/admin/booking-calendars'), perm: 'clients.edit' },
@@ -52,8 +54,8 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean }) {
-  const main = MAIN.filter(i => hasAny(perms, i.perm));
+export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showClientCheck }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showClientCheck: boolean }) {
+  const main = MAIN.filter(i => hasAny(perms, i.perm) && (showClientCheck || i.href !== '/admin/client-check'));
   const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet'));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';

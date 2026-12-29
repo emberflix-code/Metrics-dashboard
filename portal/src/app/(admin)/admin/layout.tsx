@@ -1,6 +1,6 @@
 import { query } from '@/lib/db';
 import { requireStaffPage } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
+import { featuresFor } from '@/lib/features';
 import { ADMIN_PAGES, hasAny, type Permission } from '@/lib/permissions';
 import AdminNav from './AdminNav';
 import MarketerNav from '@/app/(marketer)/marketer/_components/MarketerNav';
@@ -19,6 +19,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const staff = await requireStaffPage(ADMIN_AREA_PERMS);
   const by = (await getServerSession(authOptions))?.user.impersonatedBy;
 
+  const features = await featuresFor({ email: staff.email, isAdmin: true });
   const marketerOnly = !ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
 
   const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
@@ -37,7 +38,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="min-h-screen bg-slate-950 lg:flex">
       {marketerOnly
         ? <MarketerNav email={staff.email} showCoach={hasAny(staff.perms, 'coach.view')} />
-        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={await canSee('fulfillment_sheet', { email: staff.email, isAdmin: true })} />}
+        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showClientCheck={features.client_check} />}
       <div className="flex-1 min-w-0">{children}</div>
     </div>
     </>

@@ -91,6 +91,14 @@ export function matchClub<T extends { name: string }>(name: string, clients: T[]
   return near.length === 1 ? near[0] : null;
 }
 
+const COMMON = new Set('alloy anytime fitness the gym club studio studios training personal center centre athletic north south east west and google ads park city road'.split(' '));
+/** Clubs sharing a distinctive word with `name`: a hint for a person, never a match. */
+export function similarClubs<T extends { name: string }>(name: string, clients: T[], max = 3): T[] {
+  const words = (s: string) => splitRegion(s).base.split(' ').filter(w => w.length > 3 && !COMMON.has(w));
+  const mine = new Set(words(name));
+  return clients.filter(c => words(c.name).some(w => mine.has(w))).slice(0, max);
+}
+
 // A contact with this many appointments in one period is a placeholder used to
 // block time off, not a lead (Alloy Fox Valley: one contact 11 times in a week).
 export const BLOCKED_TIME_MIN = 5;

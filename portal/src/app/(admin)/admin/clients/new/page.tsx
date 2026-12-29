@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 export default function NewClientPage() {
@@ -9,6 +9,12 @@ export default function NewClientPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [alloyReminder, setAlloyReminder] = useState<{ clientId: string; alloyOpsId: string | null } | null>(null);
+
+  // “Create dashboard” on Client check passes the monday name, so the two always match.
+  useEffect(() => {
+    const name = new URLSearchParams(window.location.search).get('name');
+    if (name) setForm(f => ({ ...f, name: f.name || name.slice(0, 200) }));
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

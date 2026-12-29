@@ -7,13 +7,16 @@ import { addDays, boardToday, BOARD_TZ } from '@/lib/coach/dateRange';
 import { fetchCheckboxColumns, fetchGroupItems, fetchItemsByDate, type MondayItem } from '@/lib/monday';
 import { calendarWeek, launchWeek, matchClub, spendDays, tierOf, type DayRange, type Tier } from './rules';
 
-const GROUP = { pt: 'new_group69806__1', membership: 'new_group91854', ghlPps: 'challenge_ghl_pps_mkkmccd0', google: 'group_mm12wwb2' };
-const COL = {
+export const MONDAY_GROUP = { pt: 'new_group69806__1', membership: 'new_group91854', ghlPps: 'challenge_ghl_pps_mkkmccd0', google: 'group_mm12wwb2' };
+export const MONDAY_COL = {
   coach: 'people_mkkb1wrz', budget: 'ad_spend__monthly_', offer: 'current_play', offerText: 'text_mm418dxe', cpl: 'numeric', trend: 'color4',
   lastCpl: 'numeric7', lastTrend: 'color42', spend: 'numbers_mkkz12tm', leads: 'numbers_mkkz8byr', build: 'build_status', clientStatus: 'color_mm5nb1aa',
   launch: 'date41', goodToLaunch: 'checkbox_mkky7n3a',
 };
 const NOT_ACTIVE = new Set(['', 'campaign off', 'not ready to go live']);
+const GROUP = MONDAY_GROUP, COL = MONDAY_COL;
+/** Does this Build Status count as an active client? */
+export const isActiveBuild = (status: string | undefined) => !NOT_ACTIVE.has((status || '').trim().toLowerCase());
 
 export type Block = 'clubs' | 'alloy' | 'google';
 export interface CallRow {
@@ -58,7 +61,7 @@ export async function loadFulfillmentSheet(ctx: CoachContext, token: string, tod
   const mine = (i: MondayItem, clientId: string | null) => ctx.isAdmin || !!clientId
     || (!!ctx.coachName && (i.v[COL.coach] || '').split(',').some(n => n.trim().toLowerCase() === ctx.coachName.toLowerCase()));
 
-  const isOn = (i: MondayItem) => !NOT_ACTIVE.has((i.v[COL.build] || '').toLowerCase());
+  const isOn = (i: MondayItem) => isActiveBuild(i.v[COL.build]);
   const spendOf = (i: MondayItem) => num(i.v[COL.spend]) || 0;
   const figuresDay = mostCommonDay(items.filter(i => isOn(i) && spendOf(i) > 0), today);
 
