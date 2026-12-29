@@ -120,6 +120,26 @@ export async function loadBuildData(token: string): Promise<BuildData> {
   };
 }
 
+export interface ClientSync { status: string; changes: DetailChange[]; /** Empty here and on monday. */ emptyBoth: DetailKey[] }
+/** One client against its own monday row, whatever the row's status. null = monday has no row with this name. */
+export async function loadClientSync(token: string, clientId: string): Promise<ClientSync | null> {
+  const [items, clients] = await Promise.all([fetchGroupItems(token, Object.values(MONDAY_GROUP), Object.values(C)), loadClients()]);
+  const here = clients.find(c => c.id === clientId);
+  if (!here) return null;
+  const { isGoogle, isOn, isUpcoming } = mondayRules(items);
+  // Active rows first, then client groups before Google, as in the full list. Matched against every client, so two clubs with near names are never mixed up.
+  const live = (i: MondayItem) => (isOn(i) || isUpcoming(i) ? 0 : 1);
+  const rows = items.filter(i => matchClub(i.name, clients)?.id === clientId || (here.active && matchClub(i.name, clients.filter(c => c.active))?.id === clientId))
+    .sort((a, b) => live(a) - live(b) || Number(isGoogle(a)) - Number(isGoogle(b)));
+  if (!rows.length) return null;
+  const m = detailsOf(rows[0]), all = rows.filter(r => live(r) === live(rows[0])).map(detailsOf);
+  return {
+    status: rows[0].v[C.build] || 'No build status',
+    changes: DETAIL_KEYS.filter(k => m[k] && !all.some(a => sameDetail(k, here[k] || '', a[k]))).map(k => ({ key: k, here: here[k] || '', monday: m[k] })),
+    emptyBoth: DETAIL_KEYS.filter(k => k !== 'offer_details' && !here[k] && all.every(a => !a[k])),
+  };
+}
+
 /** Campaigns (from the last Meta sync) a filter would show, and other active clients already showing them. */
 export async function previewCampaigns(accountIds: string[], filter: string): Promise<{ total: number; names: string[]; alsoOn: string[] }> {
   if (!accountIds.length || !filter.trim()) return { total: 0, names: [], alsoOn: [] };

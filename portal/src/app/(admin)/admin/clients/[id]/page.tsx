@@ -20,6 +20,7 @@ import IsRollupToggle from './IsRollupToggle';
 import CoachSelect from './CoachSelect';
 import BudgetInput from './BudgetInput';
 import ClientDetailsForm from './ClientDetailsForm';
+import MondaySync from './MondaySync';
 import HideCreativeTaggingToggle from './HideCreativeTaggingToggle';
 import ChatgptAdsConfigForm from './ChatgptAdsConfigForm';
 import { listCoachNames } from '@/lib/coach/scope';
@@ -143,7 +144,7 @@ interface BmConnectionRow {
   accounts_json: { id: string; name?: string }[];
 }
 
-export default async function ClientDetailPage({ params }: { params: { id: string } }) {
+export default async function ClientDetailPage({ params, searchParams }: { params: { id: string }; searchParams: { sync?: string } }) {
   const staff = await requireStaffPage('clients.view');
   const canEdit = can(staff, 'clients.edit');
   const showBuild = await canSee('build_dashboard', { email: staff.email, isAdmin: true });
@@ -425,7 +426,8 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
             </Section>
 
             {/* Client details */}
-            <Section locked={!canEdit} id="details" title="Client details" desc="Name, offer, contacts, address, retainer and next invoice. Normally filled by the marketing sheet sync; each field saves when you leave it.">
+            <Section locked={!canEdit} id="details" title="Client details" desc={`Name, offer, contacts, address, retainer and next invoice. ${showBuild ? 'Sync them from monday.com, or edit here' : 'Normally filled by the marketing sheet sync'}; each field saves when you leave it.`}>
+              {showBuild && canEdit && !client.is_rollup && <MondaySync clientId={client.id} name={client.name} auto={searchParams.sync === 'monday'} />}
               <ClientDetailsForm
                 clientId={client.id}
                 initial={{

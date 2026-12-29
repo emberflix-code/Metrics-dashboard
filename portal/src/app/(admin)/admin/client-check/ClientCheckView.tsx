@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { ClientCheck, MissingClub } from '@/lib/clientCheck';
+import type { ClientCheck, Gap, MissingClub } from '@/lib/clientCheck';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (d: string) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '');
@@ -33,6 +33,13 @@ function MissingRow({ c, canCreate, canBuild }: { c: MissingClub; canCreate: boo
         : canCreate && <a className={`text-sm ${linkCls}`} href={`/admin/clients/new?name=${encodeURIComponent(c.name)}`}>Create dashboard</a>}
     </li>
   );
+}
+
+/** guided: GHL opens Connect GHL, and details (coach…) open with monday's values ready to copy. */
+function FixLink({ id, gap, guided }: { id: string; gap: Gap; guided: boolean }) {
+  const [href, label] = guided && gap.text === 'GHL isn’t connected' ? [`/admin/clients/${id}/connect-ghl`, 'Connect GHL']
+    : guided && gap.section === 'details' ? [`/admin/clients/${id}?sync=monday#details`, 'Sync from monday'] : [`/admin/clients/${id}#${gap.section}`, 'Fix'];
+  return <a className={linkCls} href={href}>{label}</a>;
 }
 
 export default function ClientCheckView({ canCreate, canBuild, canConnect }: { canCreate: boolean; canBuild: boolean; canConnect: boolean }) {
@@ -90,7 +97,7 @@ export default function ClientCheckView({ canCreate, canBuild, canConnect }: { c
                     {c.gaps.map(g => (
                       <li key={g.text} className="text-xs flex items-start gap-2">
                         <span aria-hidden="true" className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${g.level === 'must' ? 'bg-red-400' : 'bg-slate-500'}`} />
-                        <span className={g.level === 'must' ? 'text-red-300' : 'text-slate-400'}>{g.text}. <a className={linkCls} href={canConnect && g.text === 'GHL isn’t connected' ? `/admin/clients/${c.id}/connect-ghl` : `/admin/clients/${c.id}#${g.section}`}>{canConnect && g.text === 'GHL isn’t connected' ? 'Connect GHL' : 'Fix'}</a></span>
+                        <span className={g.level === 'must' ? 'text-red-300' : 'text-slate-400'}>{g.text}. <FixLink id={c.id} gap={g} guided={canConnect} /></span>
                       </li>
                     ))}
                   </ul>
