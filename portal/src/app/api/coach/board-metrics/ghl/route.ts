@@ -6,7 +6,8 @@ import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, getAccountTimezone } from '@/lib/meta';
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
-import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { loadPaidFlags } from '@/lib/paidBooking';
+import { BOOKING_TAG, fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 
 // GHL Leads / Bookings board columns — live GoHighLevel calls, so opt-in and
 // separate from the cached metrics. Counted exactly like the Agency
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
         const token = decrypt(s.ghl_token_enc);
         const [leads, bookings, subs] = await Promise.all([
           fetchGhlLeads({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag }),
-          fetchGhlBookings({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag }),
+          loadPaidFlags(s.ghl_location_id, s.ghl_leads_tag || '', { withTag: BOOKING_TAG }).catch(() => null).then(paidFlags => fetchGhlBookings({ token, locationId: s.ghl_location_id, leadsTag: s.ghl_leads_tag , paidFlags })),
           fetchGhlFormSubmissions({ token, locationId: s.ghl_location_id }),
         ]);
         // Location's own timezone (leadership 2026-12-08); ad account's as fallback.

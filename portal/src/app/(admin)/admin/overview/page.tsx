@@ -2,7 +2,8 @@ import { requireStaffPage } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAdminClientMetaScope, matchesCampaignFilter, getAccountTimezone } from '@/lib/meta';
-import { fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { loadPaidFlags } from '@/lib/paidBooking';
+import { BOOKING_TAG, fetchGhlLeads, fetchGhlBookings, fetchGhlFormSubmissions, dayInTimezone, collectGhlLeads, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import ActiveToggle from '../clients/[id]/ActiveToggle';
 import OverviewRangeSelect from './OverviewRangeSelect';
@@ -253,7 +254,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: { p
         const token = decrypt(c.ghl_token_enc);
         const [leadsResult, bookingsResult, submissionsResult] = await Promise.all([
           fetchGhlLeads({ token, locationId: c.ghl_location_id, leadsTag: c.ghl_leads_tag }),
-          fetchGhlBookings({ token, locationId: c.ghl_location_id, leadsTag: c.ghl_leads_tag }),
+          loadPaidFlags(c.ghl_location_id, c.ghl_leads_tag || '', { withTag: BOOKING_TAG }).catch(() => null).then(paidFlags => fetchGhlBookings({ token, locationId: c.ghl_location_id, leadsTag: c.ghl_leads_tag , paidFlags })),
           fetchGhlFormSubmissions({ token, locationId: c.ghl_location_id }),
         ]);
 

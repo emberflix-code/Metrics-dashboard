@@ -8,7 +8,8 @@
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { getAccountTimezone } from '@/lib/meta';
-import { fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { loadPaidFlags } from '@/lib/paidBooking';
+import { BOOKING_TAG, fetchGhlBookings, fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { fetchSheetRows } from '@/lib/sheets';
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import { loadMarketerScope, type MarketerClient } from '@/lib/marketerScope';
@@ -104,7 +105,7 @@ async function externalCountsForClients(clients: MarketerClient[], since: string
       const timezone = await resolveGhlTimezone(token, c.ghlLocationId, async () => (acct && metaToken ? getAccountTimezone(acct, metaToken) : null));
       const inRange = (iso: string) => { const d = dayInTimezone(iso, timezone); return d >= since && d <= until; };
       try {
-        const booked = await fetchGhlBookings({ token, locationId: c.ghlLocationId, leadsTag: c.ghlLeadsTag });
+        const booked = await fetchGhlBookings({ token, locationId: c.ghlLocationId, leadsTag: c.ghlLeadsTag, paidFlags: await loadPaidFlags(c.ghlLocationId, c.ghlLeadsTag || '', { withTag: BOOKING_TAG }).catch(() => null) });
         e.bookings = new Set(booked.rows.filter(r => inRange(r.date)).map(r => r.contactId)).size;
       } catch (err) {
         e.bookingsError = (err instanceof GhlError ? `${err.code}: ${err.message}` : (err instanceof Error ? err.message : String(err))).slice(0, 160);

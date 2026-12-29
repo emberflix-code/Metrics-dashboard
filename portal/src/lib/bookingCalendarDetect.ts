@@ -13,20 +13,24 @@
 // appointments don't count, no-shows do.
 import { query } from './db';
 import { leadRule, classifyLead, scoreCalendars, type LeadInfo, scopeStatus, SCOPE_LABEL, type DetectionResult, type CalendarRow, type EventRow, type ScopeStatus } from './bookingCalendarScore';
+import { loadPaidFlags } from './paidBooking';
 export * from './bookingCalendarScore';
 
-/** For each contact: is it our ad lead (Leads Tag; with no tag set, a tracked campaign)? */
+/** For each contact: is it our ad lead (lib/paidBooking.ts; with no tag set, a tracked campaign)? */
 export async function loadLeadFlags(locationId: string, contactIds: string[], leadsTag: string): Promise<Map<string, LeadInfo>> {
   const out = new Map<string, LeadInfo>();
   if (!contactIds.length) return out;
   const rule = leadRule(leadsTag);
-  const rows = await query<{ contact_id: string; tags: string[]; has_campaign: boolean }>(
+  const [paid, rows] = await Promise.all([loadPaidFlags(locationId, leadsTag, { contactIds }), query<{ contact_id: string; tags: string[]; has_campaign: boolean }>(
     `SELECT contact_id, tags,
             (COALESCE(attribution->>'campaign', '') <> '' OR COALESCE(last_attribution->>'campaign', '') <> ''
              OR COALESCE(attribution->>'campaignId', '') <> '' OR COALESCE(last_attribution->>'campaignId', '') <> '') AS has_campaign
        FROM ghl_contacts WHERE location_id = $1 AND contact_id = ANY($2)`,
-    [locationId, contactIds]);
-  for (const r of rows) out.set(r.contact_id, classifyLead(rule, r.tags || [], r.has_campaign));
+    [locationId, contactIds])]);
+  for (const r of rows) {
+    const info = classifyLead(rule, r.tags || [], r.has_campaign);
+    out.set(r.contact_id, { ...info, lead: paid?.get(r.contact_id) ?? info.lead });
+  }
   return out;
 }
 

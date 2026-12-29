@@ -5,10 +5,11 @@
 //     or when it was booked); cancelled ones count, the booking happened;
 //   - one per person per month: a cancel + rebook in the same month is one;
 //   - staff / internal calendar entries are left out;
-//   - Paid = has the Leads Tag (or a "<tag> …" variant), nothing else (Bradley,
-//     2026-12-29): organic, website and QR-code people are in Total only.
+//   - Paid = came from our ads (lib/paidBooking.ts): organic, website and QR-code
+//     people are in Total only.
 // Reads ONLY the GHL cache (lib/ghlCache.ts, refreshed nightly): no GHL calls.
 import { query } from './db';
+import { loadPaidFlags } from './paidBooking';
 import { parseLeadsTags, parseExcludedLeadsTags, parseExcludedContactIds } from './ghl';
 
 const STAFF_EMAIL = /@(teamalloy\.com|alloypersonaltraining\.com|highspeed\.media)$/i;
@@ -109,7 +110,12 @@ export async function getCalendarBookings(
   const excludedIds = parseExcludedContactIds(client.leadsTag);
   const isTagged = (c: ContactRec) => c.tags.some(t => { const l = t.toLowerCase().trim(); return include.some(b => l === b || l.startsWith(`${b} `)); });
   const isExcluded = (c: ContactRec) => excludedIds.has(c.contact_id) || c.tags.some(t => exclude.includes(t.toLowerCase().trim()));
-  const isPaid = (c: ContactRec) => !isExcluded(c) && isTagged(c);
+  // Only the people on these calendars, or named in an appointment's title (resolve below).
+  const booked = new Set(events.map(e => e.contact_id)), titles = events.map(e => (e.title || '').toLowerCase()).join('\n');
+  const paidFlags = await loadPaidFlags(loc, client.leadsTag, { contactIds: contacts
+    .filter(c => booked.has(c.contact_id) || (c.first_name.trim().length > 1 && c.last_name.trim().length > 1 && titles.includes(`${c.first_name.trim()} ${c.last_name.trim()}`.toLowerCase())))
+    .map(c => c.contact_id) });
+  const isPaid = (c: ContactRec) => !isExcluded(c) && (paidFlags?.get(c.contact_id) ?? isTagged(c));
 
   // Coaches sometimes book the slot on themselves and name the lead in the title.
   const named = contacts
@@ -135,7 +141,7 @@ export async function getCalendarBookings(
     const paid = !!c && isPaid(c);
     const name = c ? `${c.first_name} ${c.last_name}`.trim() : '';
     const staff = !name || STAFF_EMAIL.test(c?.email || '') || !!c?.tags.some(x => x.toLowerCase() === 'exclude') || INTERNAL.test(title);
-    if (!paid && staff) return null;
+    if (staff && !(c && !isExcluded(c) && isTagged(c))) return null;
     return { ...base, name: name || title || 'Unknown', email: c?.email || '', phone: c?.phone || '', paid };
   };
 

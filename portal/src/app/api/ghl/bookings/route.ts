@@ -3,7 +3,8 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
-import { fetchGhlBookings, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
+import { loadPaidFlags } from '@/lib/paidBooking';
+import { BOOKING_TAG, fetchGhlBookings, dayInTimezone, resolveGhlTimezone, GhlError } from '@/lib/ghl';
 import { getClientConnection, getAccountTimezone } from '@/lib/meta';
 
 // Returns booked-contact attribution rows from GHL, optionally clipped to
@@ -50,7 +51,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const result = await fetchGhlBookings({ token, locationId: client.ghl_location_id || undefined, leadsTag: client.ghl_leads_tag || '' });
+    const result = await fetchGhlBookings({ token, locationId: client.ghl_location_id || undefined, leadsTag: client.ghl_leads_tag || '', paidFlags: await loadPaidFlags(client.ghl_location_id || '', client.ghl_leads_tag || '', { withTag: BOOKING_TAG }).catch(() => null) });
 
     // Dated in the GHL location's own timezone (leadership decision
     // 2026-12-08, see lib/ghl.ts getGhlLocationTimezone) so the club's numbers

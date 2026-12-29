@@ -100,7 +100,7 @@ interface GhlContact {
 
 interface GhlAttribution {
   campaign?: string; campaignId?: string; fbc?: string;
-  gclid?: string; gbraid?: string; wbraid?: string;
+  gclid?: string; gbraid?: string; wbraid?: string; fbclid?: string; adId?: string;
   utmSource?: string; sessionSource?: string;
   url?: string;
 }
@@ -131,6 +131,12 @@ export function isGoogleAttribution(a: GhlAttribution | null | undefined): boole
   if (!a) return false;
   if (a.gclid || a.gbraid || a.wbraid) return true;
   return /\bgoogle\b|adwords/i.test(a.utmSource || '');
+}
+
+/** This visit came through an ad or a Facebook/Instagram link: a click id, an ad id, or GHL's "Paid …" source. */
+export function isAdClick(a: Partial<GhlAttribution> | null | undefined): boolean {
+  if (!a) return false;
+  return !!(a.fbclid || a.fbc || a.adId) || isGoogleAttribution(a) || /^paid /i.test(a.sessionSource || '') || /[?&]fbclid=/.test(a.url || '');
 }
 
 interface SearchResponse {
@@ -250,8 +256,8 @@ export function dayInTimezone(isoTimestamp: string, timezone: string): string {
 //
 // The Leads Tag field accepts several tags separated by `|` — see
 // parseLeadsTags below for why.
-export async function fetchGhlBookings(opts: { token: string; locationId?: string; leadsTag?: string }): Promise<GhlFetchResult> {
-  const { token } = opts;
+export async function fetchGhlBookings(opts: { token: string; locationId?: string; leadsTag?: string; paidFlags?: Map<string, boolean> | null }): Promise<GhlFetchResult> {
+  const { token, paidFlags } = opts; // paidFlags: lib/paidBooking.ts, by contact; one it doesn't know falls back to the Leads Tag
   const leadsTags = parseLeadsTags(opts.leadsTag || '');
   const leadsTag = leadsTags.join('|');
   const excludedTags = parseExcludedLeadsTags(opts.leadsTag || '');
@@ -264,7 +270,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
     throw new GhlError('NO_TOKEN', 'GHL location ID is required. Paste it in the admin form next to the PIT.', 400);
   }
 
-  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}|!${excludedTags.join('|')}|!c:${Array.from(excludedContacts).join('|')}`;
+  const cacheKey = `${hashToken(token)}|${locationId}|${leadsTag}|!${excludedTags.join('|')}|!c:${Array.from(excludedContacts).join('|')}|p:${paidFlags ? Array.from(paidFlags.values()).filter(Boolean).length : ''}`;
   const hit = _cache.get(cacheKey);
   if (hit && hit.expires > Date.now()) return hit.result;
 
@@ -338,7 +344,7 @@ export async function fetchGhlBookings(opts: { token: string; locationId?: strin
 
       if (leadsTag) {
         const tags = details.tags;
-        if (!tags.some(t => leadsTags.includes(t.toLowerCase()))) continue;
+        if (!(paidFlags?.get(c.id) ?? tags.some(t => leadsTags.includes(t.toLowerCase())))) continue;
         const isCancelled = tags.includes(CANCELLED_TAG);
         if (isCancelled) cancelledContacts++;
         rows.push({
@@ -433,6 +439,8 @@ export interface GhlLeadRow {
   // first OR last touch came from Google Ads (isGoogleAttribution) — the
   // Google dashboard's Leads card counts only these when google_leads_source = 'ghl'
   fromGoogle?: boolean;
+  // false = tagged, but neither touch came through an ad (rule 6)
+  adClick?: boolean;
   // Google campaign id from the attribution landing URL (googleCampaignIdFromUrl), '' if none
   googleCampaignId?: string;
   // contact no longer exists in GHL (the club deleted it) — from the nightly
@@ -531,6 +539,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
         attributionCampaigns: touchCampaigns(c.attributionSource, c.lastAttributionSource),
         fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
         googleCampaignId: contactGoogleCampaignId(c),
+        adClick: isAdClick(c.attributionSource) || isAdClick(c.lastAttributionSource),
       });
     }
 
@@ -902,6 +911,9 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 //      campaign still counts (Facebook click that lost its UTMs on our ad page),
 //      as do Google leads, and days our Meta sync hasn't covered yet
 //      (ourCampaignsThrough) — a campaign launched today isn't known until tonight.
+//   6. (user + Bradley, 2026-12-30) a contact created in range from our campaign who
+//      BOOKED without ever sending the ad form counts, tag or not (bookedContacts);
+//      a tagged contact with no campaign, no ad form and no ad click doesn't.
 // The same person on two GHL contacts counts once: same full name and the same
 // (or one-typo-apart) email or phone — see sameContactPerson.
 export interface GhlLeadEntry {
@@ -910,7 +922,7 @@ export interface GhlLeadEntry {
   name: string;
   email: string;
   day: string;
-  via: 'tag' | 'ad_form';
+  via: 'tag' | 'ad_form' | 'booking';
   // Google campaign this lead came from: the counted submission's own
   // gad_campaignid, else the contact's attribution URL; '' if unknown
   googleCampaignId: string;
@@ -926,21 +938,24 @@ export function collectGhlLeads(opts: {
   untaggedContacts?: GhlLeadRow[];
   isOurCampaign?: (campaign: string) => boolean;
   deletedContacts?: GhlLeadRow[];
-  mergedContactIds?: string[];     // deleted duplicates of a live lead: never counted
+  mergedContacts?: Record<string, string>; // deleted duplicate -> the live lead it is: its forms are that lead's
+  bookedContacts?: GhlLeadRow[];   // untagged, from our campaign, booked (rule 6)
   ourCampaignsThrough?: string;    // last day the client's Meta campaigns are synced; rule 5 is off without it
 }): GhlLeadEntry[] {
-  const { submissions, leadsTag, timezone, since, until, isOurCampaign } = opts;
+  const merged = opts.mergedContacts || {};
+  const submissions = opts.submissions.map(s => (merged[s.contactId] ? { ...s, contactId: merged[s.contactId] } : s));
+  const { leadsTag, timezone, since, until, isOurCampaign } = opts;
   const liveIds = new Set(opts.leads.map(r => r.contactId));
   const leads = [...opts.leads, ...(opts.deletedContacts || []).filter(r => !liveIds.has(r.contactId))];
   const byContactId = new Map(leads.map(r => [r.contactId, r] as const));
   const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
   const excludedTags = parseExcludedLeadsTags(leadsTag);
   const excludedContacts = parseExcludedContactIds(leadsTag);
-  const merged = new Set(opts.mergedContactIds || []);
   // rule 5: campaigns are named, none is ours, and the sync covers that day
   const notOurs = (day: string, camps: string[]) =>
     !!isOurCampaign && !!opts.ourCampaignsThrough && day <= opts.ourCampaignsThrough && camps.length > 0 && !camps.some(c => isOurCampaign(c));
   const notOursContacts = new Set<string>();
+  const adFormContacts = new Set(submissions.filter(s => s.isAdForm).map(s => s.contactId));
   const out: GhlLeadEntry[] = [];
   const peopleByContact = new Map<string, Set<string>[]>();
   const countedContacts = new Set<string>();
@@ -952,7 +967,6 @@ export function collectGhlLeads(opts: {
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   const tagConfigured = parseLeadsTags(leadsTag).length > 0;
   for (const s of ordered) {
-    if (merged.has(s.contactId)) continue;
     let contact = byContactId.get(s.contactId);
     if (contact) {
       // tagged contact: the tag rules decide ("!tag" exclusions, offer lines)
@@ -993,13 +1007,23 @@ export function collectGhlLeads(opts: {
       googleCampaignId: s.googleCampaignId || contact?.googleCampaignId || '' });
   }
   for (const r of leads) {
-    if (countedContacts.has(r.contactId) || notOursContacts.has(r.contactId) || merged.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
+    if (countedContacts.has(r.contactId) || notOursContacts.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
     if (isTestSubmission(r.name, r.email)) continue;
     const day = dayInTimezone(r.date, timezone);
     if (day < since || day > until) continue;
     if (!r.fromGoogle && notOurs(day, r.attributionCampaigns || [])) continue;
+    if (r.adClick === false && opts.ourCampaignsThrough && !adFormContacts.has(r.contactId)) continue;
     countedContacts.add(r.contactId);
     out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag', googleCampaignId: r.googleCampaignId || '' });
+  }
+  for (const r of opts.bookedContacts || []) {
+    if (countedContacts.has(r.contactId) || adFormContacts.has(r.contactId) || liveIds.has(r.contactId) || excludedContacts.has(r.contactId)) continue;
+    if (excludedTags.length && r.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
+    if (isTestSubmission(r.name, r.email)) continue;
+    const day = dayInTimezone(r.date, timezone);
+    if (day < since || day > until) continue;
+    countedContacts.add(r.contactId);
+    out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'booking', googleCampaignId: r.googleCampaignId || '' });
   }
   // One person on two GHL contacts: keep the earliest day.
   const kept: GhlLeadEntry[] = [];
