@@ -13,7 +13,12 @@ Order for a month (`<M>` = `YYYY-MM`, `<S>` = a scratch folder):
 4. `npx --yes tsx scripts/monthly-report/_alloy_month_offers.ts <M> <S>/alloy_offers_<M>.json` — per location × offer.
 5. `npx --yes tsx scripts/monthly-report/_alloy_month_top_creatives.ts <M> <S>/alloy_top_creatives_<M>.json` — top 10 creatives (env `QA_DIR` writes contact sheets to check the grouping).
 6. `python scripts/monthly-report/_build_alloy_month_xlsx.py <S>/live_vs_cached_<since>_<until>.json "Sep 2026" "September 1-30, 2026" ../reports/alloy_live_vs_cached_<M> <pulled date> <bookings> <ghl_leads> <offers> <top_creatives>`
-   → xlsx + csv + tsv + `.payload.json`; then recalculate the xlsx in Excel.
+   → xlsx + csv + tsv + `.payload.json`.
+   Then the bookings people see (Paid / Total, SPS, offers, click-through lists), from December 2026 on:
+   `npx --yes tsx scripts/monthly-report/_alloy_month_paid.ts <M> <S>/alloy_paid_<M>.json` (~2 min; after the month has ended and the nightly GHL copy of the 1st has run), then
+   `python scripts/monthly-report/_apply_paid.py <S>/alloy_paid_<M>.json ../reports/alloy_live_vs_cached_<M>.payload.json ../reports/alloy_live_vs_cached_<M>.xlsx`, then recalculate the xlsx in Excel.
+   Same code as the dashboard cards, so both always match. Don't run it on September–November 2026: those stay as published.
+   Add the Presale `groups` to the payload before publishing. The csv / tsv keep the builder's tag-based bookings: don't use them for bookings.
 7. `npx --yes tsx scripts/monthly-report/_publish_monthly_report.ts --client <uuid> --month <M> --file ../reports/alloy_live_vs_cached_<M>.payload.json` (`--draft`, `--unpublish`, `--show`).
 
 Helpers: `_alloy_unmatched_campaigns.ts <since> <until>` (spending Alloy campaigns no location filter matches),

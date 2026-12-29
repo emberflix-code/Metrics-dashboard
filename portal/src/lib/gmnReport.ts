@@ -111,6 +111,10 @@ export interface GmnReportPayload {
   // How Bookings / SPS count a person: 'person-month' = once per month however many days they booked (Bradley,
   // 2026-12-12). Absent on paid-split snapshots = once per person + date (the Nov 13 rule).
   bookingCountRule?: 'person-month';
+  // 'our-campaign' (December 2026 on): Paid = came from one of our own campaigns, lib/paidBooking.ts (Bradley,
+  // 2026-12-30). In the entry lists adLead is then false for a tagged person who doesn't count as paid; viaNote says
+  // why. Absent = Leads Tag, our campaign or our ad form.
+  paidRule?: 'our-campaign';
 }
 
 /** Which click-through list a location's number opens: its Bookings entries or its SPS entries. */

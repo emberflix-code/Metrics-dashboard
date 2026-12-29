@@ -240,6 +240,7 @@ export default function GmnReportClient({ clientName, months, selectedMonth, rep
           monthLabel={report.monthLabel}
           row={report.locations.find(r => r.label === openBookings.label)}
           perMonth={report.bookingCountRule === 'person-month'}
+          byCampaign={report.paidRule === 'our-campaign'}
           brand={panelBrand}
           onClose={() => setOpenBookings(null)}
         />
@@ -367,8 +368,8 @@ const STATUS_LABEL: Record<string, string> = { confirmed: 'Confirmed', showed: '
 
 // Who is behind a location's Bookings (or SPS) numbers: each calendar entry with its date, calendar, status and the paid
 // ad (our Meta campaign) the lead came from. Loaded on open from /api/gmn-report/bookings.
-function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, row, perMonth = false, brand, onClose }: {
-  location: string; kind: GmnBookingKind; paidOnly?: boolean; month: string; monthLabel: string; row?: GmnMetricRow; perMonth?: boolean; brand?: BrandKey; onClose: () => void;
+function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, row, perMonth = false, byCampaign = false, brand, onClose }: {
+  location: string; kind: GmnBookingKind; paidOnly?: boolean; month: string; monthLabel: string; row?: GmnMetricRow; perMonth?: boolean; byCampaign?: boolean; brand?: BrandKey; onClose: () => void;
 }) {
   const sps = kind === 'sps';
   const [allRows, setRows] = useState<GmnBooking[] | null>(null);
@@ -443,8 +444,9 @@ function BookingsPanel({ location, kind, paidOnly = false, month, monthLabel, ro
           <section>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
               <p className="text-xs text-slate-400">
-                Calendar{calendars.length === 1 ? '' : 's'}: {calendars.join(' · ')}. &quot;From our paid ads&quot; = the lead carries the
-                location&apos;s ad-lead tag or submitted one of our ad forms; the campaign shows when GoHighLevel recorded it.{' '}
+                Calendar{calendars.length === 1 ? '' : 's'}: {calendars.join(' · ')}. &quot;From our paid ads&quot; = {byCampaign
+                  ? 'the lead came from one of our own ad campaigns'
+                  : 'the lead carries the location\u2019s ad-lead tag or submitted one of our ad forms'}; the campaign shows when GoHighLevel recorded it.{' '}
                 {perMonth && counted
                   ? `Every ${sps ? 'SPS appointment' : 'calendar entry'} this month is listed, except staff / internal events (not leads). The numbers count each person once for the month, even if they booked on several days (e.g. cancelled and rebooked); their later entries are marked "Repeat".`
                   : perDate
