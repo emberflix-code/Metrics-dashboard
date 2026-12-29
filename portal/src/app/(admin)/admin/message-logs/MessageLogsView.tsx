@@ -251,7 +251,7 @@ function Scores({ s, canOpenClient, onClub }: { s: MsgScores; canOpenClient: boo
 type Tab = 'messages' | 'waiting' | 'scores';
 export default function MessageLogsView({ canOpenClient }: { canOpenClient: boolean }) {
   const [tab, setTab] = useState<Tab>('messages');
-  const [preset, setPreset] = useState('7'), [since, setSince] = useState(''), [until, setUntil] = useState('');
+  const [preset, setPreset] = useState('today'), [since, setSince] = useState(''), [until, setUntil] = useState('');
   const [club, setClub] = useState(''), [who, setWho] = useState(''), [text, setText] = useState(''), [q, setQ] = useState('');
   const [channels, setChannels] = useState<Set<Channel>>(new Set()), [kinds, setKinds] = useState<Set<MsgKind>>(new Set(DEFAULT_KINDS));
   const [opened, setOpened] = useState<Set<string>>(new Set());
