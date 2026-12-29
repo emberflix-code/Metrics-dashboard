@@ -99,7 +99,7 @@ interface GhlContact {
 }
 
 interface GhlAttribution {
-  campaign?: string; fbc?: string;
+  campaign?: string; campaignId?: string; fbc?: string;
   gclid?: string; gbraid?: string; wbraid?: string;
   utmSource?: string; sessionSource?: string;
   url?: string;
@@ -112,6 +112,11 @@ interface GhlAttribution {
 export function googleCampaignIdFromUrl(url: string | undefined): string {
   const m = /[?&]gad_campaignid=(\d+)/.exec(url || '');
   return m ? m[1] : '';
+}
+/** Every campaign (id or name) named on the contact's first and last touch; [] when neither names one. */
+export function touchCampaigns(first?: { campaign?: string; campaignId?: string } | null, last?: { campaign?: string; campaignId?: string } | null): string[] {
+  return Array.from(new Set([first?.campaign, first?.campaignId, last?.campaign, last?.campaignId]
+    .map(x => String(x || '').trim()).filter(Boolean)));
 }
 function contactGoogleCampaignId(c: GhlContact): string {
   return googleCampaignIdFromUrl(c.attributionSource?.url) || googleCampaignIdFromUrl(c.lastAttributionSource?.url);
@@ -523,6 +528,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
         phone: c.phone?.trim() || '',
         tags: Array.isArray(c.tags) ? c.tags : [],
         hasAttribution: campaignId.length > 0,
+        attributionCampaigns: touchCampaigns(c.attributionSource, c.lastAttributionSource),
         fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
         googleCampaignId: contactGoogleCampaignId(c),
       });
@@ -581,8 +587,7 @@ export async function fetchUntaggedAdFormContacts(opts: {
         });
         if (res.ok) {
           const c: GhlContact = (await res.json())?.contact || {};
-          const camps = [c.attributionSource?.campaign, c.lastAttributionSource?.campaign]
-            .map(x => (x || '').trim()).filter(Boolean);
+          const camps = touchCampaigns(c.attributionSource, c.lastAttributionSource);
           row = {
             campaignId: camps[0] || '', date: c.dateAdded || '', contactId: id,
             name: [c.firstName, c.lastName].filter(Boolean).join(' ').trim(),
@@ -889,6 +894,16 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 //      GHL, with their last-seen tags; they go through rules 1–2 like live ones.
 //      A deleted contact the cache never saw (untaggedContacts row with deleted)
 //      counts under rule 3, judged by the submission's own utm_campaign.
+//   5. (user decision 2026-12-29) a lead that NAMES a campaign counts only if one
+//      named campaign is ours: "if it is not one of our campaign in our ad account
+//      it is not ours even if they used the lead form and page" (Birmingham /
+//      Rochester MI, South Tampa's print ad). Any of the submission's campaign and
+//      the contact's first/last touch is enough. A submission that names no
+//      campaign still counts (Facebook click that lost its UTMs on our ad page),
+//      as do Google leads, and days our Meta sync hasn't covered yet
+//      (ourCampaignsThrough) — a campaign launched today isn't known until tonight.
+// The same person on two GHL contacts counts once: same full name and the same
+// (or one-typo-apart) email or phone — see sameContactPerson.
 export interface GhlLeadEntry {
   contactId: string;
   contact: GhlLeadRow | undefined;
@@ -911,6 +926,8 @@ export function collectGhlLeads(opts: {
   untaggedContacts?: GhlLeadRow[];
   isOurCampaign?: (campaign: string) => boolean;
   deletedContacts?: GhlLeadRow[];
+  mergedContactIds?: string[];     // deleted duplicates of a live lead: never counted
+  ourCampaignsThrough?: string;    // last day the client's Meta campaigns are synced; rule 5 is off without it
 }): GhlLeadEntry[] {
   const { submissions, leadsTag, timezone, since, until, isOurCampaign } = opts;
   const liveIds = new Set(opts.leads.map(r => r.contactId));
@@ -919,6 +936,11 @@ export function collectGhlLeads(opts: {
   const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
   const excludedTags = parseExcludedLeadsTags(leadsTag);
   const excludedContacts = parseExcludedContactIds(leadsTag);
+  const merged = new Set(opts.mergedContactIds || []);
+  // rule 5: campaigns are named, none is ours, and the sync covers that day
+  const notOurs = (day: string, camps: string[]) =>
+    !!isOurCampaign && !!opts.ourCampaignsThrough && day <= opts.ourCampaignsThrough && camps.length > 0 && !camps.some(c => isOurCampaign(c));
+  const notOursContacts = new Set<string>();
   const out: GhlLeadEntry[] = [];
   const peopleByContact = new Map<string, Set<string>[]>();
   const countedContacts = new Set<string>();
@@ -930,6 +952,7 @@ export function collectGhlLeads(opts: {
     .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
   const tagConfigured = parseLeadsTags(leadsTag).length > 0;
   for (const s of ordered) {
+    if (merged.has(s.contactId)) continue;
     let contact = byContactId.get(s.contactId);
     if (contact) {
       // tagged contact: the tag rules decide ("!tag" exclusions, offer lines)
@@ -943,14 +966,20 @@ export function collectGhlLeads(opts: {
       if (!tagConfigured || !s.formName || !u || !isOurCampaign) continue;
       if (excludedTags.length && u.tags.some(t => excludedTags.includes(t.toLowerCase()))) continue;
       if (excludedContacts.has(u.contactId)) continue;
-      // a deleted contact has no attribution left to read: the submission's own utm_campaign decides (rule 4)
-      const camps = u.deleted ? [s.campaignId].filter(Boolean) : (u.attributionCampaigns || []);
+      // The submission's own utm_campaign counts too: GHL overwrites the last touch
+      // on every visit, so a later website visit hid our lead (Novi Dec 7 2026). A
+      // deleted contact has only that one left to read (rule 4).
+      const camps = [s.campaignId, ...(u.attributionCampaigns || [])].filter(Boolean);
       if (!camps.some(c => isOurCampaign(c))) continue;
       contact = u;
     }
     if (isTestSubmission(s.submittedName || contact?.name || '', contact?.email || '')) continue;
     const day = dayInTimezone(s.date, timezone);
     if (day < since || day > until) continue;
+    if (s.campaignId && !s.googleCampaignId && !contact?.fromGoogle && notOurs(day, [s.campaignId, ...(contact?.attributionCampaigns || [])])) {
+      notOursContacts.add(s.contactId);
+      continue;
+    }
     // Same person if the names match loosely (samePerson) — a family's
     // different first names stay separate people. Alloy Geneva / West Arvada
     // Dec 4–7 2026 each double-counted one person.
@@ -964,14 +993,44 @@ export function collectGhlLeads(opts: {
       googleCampaignId: s.googleCampaignId || contact?.googleCampaignId || '' });
   }
   for (const r of leads) {
-    if (countedContacts.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
+    if (countedContacts.has(r.contactId) || notOursContacts.has(r.contactId) || merged.has(r.contactId) || !isQualifyingLead(r, leadsTag)) continue;
     if (isTestSubmission(r.name, r.email)) continue;
     const day = dayInTimezone(r.date, timezone);
     if (day < since || day > until) continue;
+    if (!r.fromGoogle && notOurs(day, r.attributionCampaigns || [])) continue;
     countedContacts.add(r.contactId);
     out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag', googleCampaignId: r.googleCampaignId || '' });
   }
-  return out;
+  // One person on two GHL contacts: keep the earliest day.
+  const kept: GhlLeadEntry[] = [];
+  for (const e of [...out].sort((a, b) => a.day.localeCompare(b.day))) {
+    if (!kept.some(k => k.contactId !== e.contactId && sameContactPerson(k, e))) kept.push(e);
+  }
+  const keep = new Set(kept);
+  return out.filter(e => keep.has(e));
+}
+
+// Two different GHL contacts are one person when the full name is the same and
+// the email or phone is the same or one typo apart (Alloy Dec 2026: "hmail.com",
+// one phone digit). The same name alone is not enough.
+function sameContactPerson(a: GhlLeadEntry, b: GhlLeadEntry): boolean {
+  const na = Array.from(nameWords(a.name)).join(' '), nb = Array.from(nameWords(b.name)).join(' ');
+  if (na !== nb || !na.includes(' ')) return false;
+  const ea = a.email.toLowerCase(), eb = b.email.toLowerCase();
+  if (ea && eb && typosApart(ea, eb) <= 2) return true;
+  const pa = (a.contact?.phone || '').replace(/\D/g, '').slice(-10), pb = (b.contact?.phone || '').replace(/\D/g, '').slice(-10);
+  return pa.length === 10 && pb.length === 10 && typosApart(pa, pb) <= 1;
+}
+
+/** Edit distance: letters added, dropped or changed to turn one text into the other. */
+function typosApart(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
 }
 
 // Test entries ("Bradley test", "asdf", @test.com) are never leads — the same
@@ -993,12 +1052,23 @@ function isSubset(a: Set<string>, b: Set<string>): boolean {
 // Two names submitted on ONE contact are the same person when either is
 // blank, one's words all appear in the other ("Emily M" vs "Emily (Em) M",
 // a dropped middle name), or the last word matches and one first word starts
-// the other (a shortened first name: "Chris M" vs "Christina M").
+// the other (a shortened first name: "Chris M" vs "Christina M"). Also a typo or
+// a cut-off surname (Alloy Dec 2026 counted these twice): the same first name
+// with a surname that starts the other or is one letter off ("Sierra K",
+// "Bowend"/"Bowens"), or the same surname with a first name one letter off
+// ("Lisa"/"Liss") unless the letter is a final a/o ("Maria"/"Mario": a couple).
 function samePerson(a: Set<string>, b: Set<string>): boolean {
   if (!a.size || !b.size || isSubset(a, b) || isSubset(b, a)) return true;
   const wa = Array.from(a), wb = Array.from(b);
-  if (wa.length < 2 || wb.length < 2 || wa[wa.length - 1] !== wb[wb.length - 1]) return false;
-  return wa[0].startsWith(wb[0]) || wb[0].startsWith(wa[0]);
+  if (wa.length < 2 || wb.length < 2) return false;
+  const la = wa[wa.length - 1], lb = wb[wb.length - 1];
+  if (la !== lb) return wa[0] === wb[0] && (la.startsWith(lb) || lb.startsWith(la) || (Math.min(la.length, lb.length) >= 4 && typosApart(la, lb) <= 1));
+  return wa[0].startsWith(wb[0]) || wb[0].startsWith(wa[0]) || firstNameTypo(wa[0], wb[0]);
+}
+
+function firstNameTypo(a: string, b: string): boolean {
+  if (Math.min(a.length, b.length) < 4 || typosApart(a, b) > 1) return false;
+  return !(a.slice(0, -1) === b.slice(0, -1) && /[ao]$/.test(a) && /[ao]$/.test(b));
 }
 
 // The admin Leads Tag field holds one tag or several separated by `|` (same
