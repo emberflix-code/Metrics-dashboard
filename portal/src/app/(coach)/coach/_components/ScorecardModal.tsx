@@ -7,6 +7,7 @@
 // page's lifetime, so reopening or switching back to a week is instant.
 // With notes on, the coach writes a note, picks which suggested lines go in
 // and adds a "What we're doing" line; all three autosave together.
+// Superadmins can email themselves a test of the week (owners never get it).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Scorecard } from '@/lib/scorecard/compute';
@@ -14,11 +15,12 @@ import { recentWeeks, type ScorecardWeek } from '@/lib/scorecard/weeks';
 import { scorecardEmailHtml, suggestedLines } from '@/lib/scorecard/email';
 
 export interface ScorecardNote { note: string; skipped: string[]; doing: string; updatedBy: string; updatedAt: string }
-export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; canNote: boolean; logoUrl: string; dashboardUrl: string; subject: string; html: string };
+export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; canNote: boolean; canTestSend?: boolean; logoUrl: string; dashboardUrl: string; subject: string; html: string };
 export type ScorecardResult = ScorecardOk | { error: string };
 
 const NOTE_MAX = 1000;
 const DOING_MAX = 300;
+type SendState = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent'; to: string } | { kind: 'error'; message: string };
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
 interface Draft { note: string; skipped: string[]; doing: string }
 const EMPTY: Draft = { note: '', skipped: [], doing: '' };
@@ -77,6 +79,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [preview, setPreview] = useState<Draft>(EMPTY);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
+  const [send, setSend] = useState<SendState>({ kind: 'idle' });
   // What the server holds for the loaded week, and the pending autosave.
   const stored = useRef<{ week: string; draft: Draft } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -120,6 +123,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     setResult(null);
     stored.current = null;
     setSave({ kind: 'idle' });
+    setSend({ kind: 'idle' });
     fetchScorecard(club.id, week, fresh).then(r => {
       if (!live) return;
       setResult(r);
@@ -148,6 +152,22 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     edit({ skipped: include ? skipped : [...skipped, key] }, 300);
   };
   const changeWeek = (wk: string) => { void flush(); setWeek(wk); };
+
+  /** Save any pending edits, then email this week's scorecard to the superadmin only. */
+  const sendTest = async () => {
+    setSend({ kind: 'sending' });
+    try {
+      await flush();
+      const res = await fetch(`/api/coach/clients/${encodeURIComponent(club.id)}/scorecard/test-send`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Could not send (${res.status})`);
+      setSend({ kind: 'sent', to: j.to });
+    } catch (e) {
+      setSend({ kind: 'error', message: e instanceof Error ? e.message : 'Could not send' });
+    }
+  };
 
   useEffect(() => load(), [load]);
 
@@ -255,8 +275,18 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
                 </div>
               </fieldset>
             </div>}
-            <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg p-3">
-              <span className="text-slate-500">Subject: </span>{s.subject}
+            <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg p-3 flex flex-wrap items-center gap-2">
+              <span className="mr-auto"><span className="text-slate-500">Subject: </span>{s.subject}</span>
+              {s.canTestSend && <>
+                <span aria-live="polite" className={send.kind === 'error' ? 'text-red-300' : 'text-slate-400'}>
+                  {send.kind === 'sent' ? `Sent to ${send.to}` : send.kind === 'error' ? send.message : ''}
+                </span>
+                <button type="button" onClick={() => { void sendTest(); }} disabled={send.kind === 'sending' || over || doingOver}
+                  title="Emails this week's scorecard to you only. The owner is not emailed."
+                  className="h-7 px-3 rounded-md border border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-50">
+                  {send.kind === 'sending' ? 'Sending…' : 'Send test to me'}
+                </button>
+              </>}
             </div>
             <iframe title={`Email preview for ${club.name}`} sandbox="" srcDoc={html}
               className="w-full h-[1500px] rounded-lg bg-white border border-slate-800" />

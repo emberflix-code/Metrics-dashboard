@@ -6,9 +6,11 @@ import { computeScorecard } from '@/lib/scorecard/compute';
 import { scorecardEmailHtml, scorecardSubject } from '@/lib/scorecard/email';
 import { getNote } from '@/lib/scorecard/notes';
 import { coachFeaturesFor } from '@/lib/features';
+import { scorecardTestSender } from '@/lib/scorecard/testSend';
 
 // Weekly scorecard (Friday → Thursday) for one of the coach's clubs, plus the
-// owner email as it would look. Coach review only: nothing is sent from here.
+// owner email as it would look. Nothing is sent from here (superadmins can
+// email themselves a test via ./test-send).
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
@@ -28,7 +30,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const dashboardUrl = `${req.nextUrl.origin}/login`;
     return NextResponse.json(
       {
-        scorecard, note, canNote: features.scorecard_notes, logoUrl, dashboardUrl, subject: scorecardSubject(scorecard),
+        scorecard, note, canNote: features.scorecard_notes, canTestSend: !!scorecardTestSender(ctx.session), logoUrl, dashboardUrl, subject: scorecardSubject(scorecard),
         html: scorecardEmailHtml(scorecard, { logoUrl, dashboardUrl, note: note?.note, skipped: note?.skipped, doing: note?.doing }),
       },
       { headers: { 'Cache-Control': 'no-store' } });
