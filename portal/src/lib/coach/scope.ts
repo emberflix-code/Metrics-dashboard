@@ -138,7 +138,6 @@ export interface ReactivationClub {
   offerDetails: string;
   reactivationStatus: string;
   reviewsStatus: string;
-  task: string;
   launchDate: string;
   contacts: ClubContacts;
 }
@@ -153,9 +152,9 @@ export async function loadReactivationClubs(ctx: CoachContext): Promise<Reactiva
   try {
     const rows = await query<ContactRow & {
       name: string; client_id: string | null; coach_name: string; build_status: string; offer: string; offer_details: string;
-      reactivation_status: string; reviews_status: string; task: string; launch_date: string | null;
+      reactivation_status: string; reviews_status: string; launch_date: string | null;
     }>(
-      `SELECT c.name, c.client_id, c.coach_name, c.build_status, c.offer, c.offer_details, c.reactivation_status, c.reviews_status, c.task,
+      `SELECT c.name, c.client_id, c.coach_name, c.build_status, c.offer, c.offer_details, c.reactivation_status, c.reviews_status,
               to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date, ${CONTACT_COLS}
        FROM reactivation_clubs c
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -164,7 +163,7 @@ export async function loadReactivationClubs(ctx: CoachContext): Promise<Reactiva
     );
     return rows.map(r => ({
       name: r.name, clientId: r.client_id || '', coachName: r.coach_name, buildStatus: r.build_status, offer: r.offer, offerDetails: r.offer_details,
-      reactivationStatus: r.reactivation_status, reviewsStatus: r.reviews_status, task: r.task, launchDate: r.launch_date || '',
+      reactivationStatus: r.reactivation_status, reviewsStatus: r.reviews_status, launchDate: r.launch_date || '',
       contacts: toContacts(r),
     }));
   } catch {

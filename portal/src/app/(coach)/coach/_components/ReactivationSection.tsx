@@ -56,7 +56,7 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
     return rows.filter(r => {
       if (coach && !r.coachName.split(',').map(n => n.trim().toLowerCase()).includes(coach)) return false;
       if (!term) return true;
-      return [r.name, r.coachName, r.buildStatus, r.offer, r.offerDetails, r.reactivationStatus, r.reviewsStatus, r.task, r.contacts.ownerEmail, r.contacts.gymEmail].some(v => v.toLowerCase().includes(term));
+      return [r.name, r.coachName, r.buildStatus, r.offer, r.offerDetails, r.reactivationStatus, r.reviewsStatus, r.contacts.ownerEmail, r.contacts.gymEmail].some(v => v.toLowerCase().includes(term));
     });
   }, [rows, search, coachFilter]);
 
@@ -91,7 +91,6 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
                 <th scope="col" className={th}>Marketing offer (coach)</th>
                 <th scope="col" className={th}>Reactivations</th>
                 <th scope="col" className={th}>Reviews</th>
-                <th scope="col" className={th}>Task</th>
                 <th scope="col" className={th}>Owner contact</th>
                 <th scope="col" className={th}>Gym contact</th>
                 <th scope="col" className={`${th} text-right`}>Dashboard</th>
@@ -99,7 +98,7 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
             </thead>
             <tbody className="text-xs text-slate-300">
               {visible.length === 0 && (
-                <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">No reactivation or reviews clubs match{search ? ` “${search}”` : ''}.</td></tr>
+                <tr><td colSpan={9} className="px-3 py-6 text-center text-slate-500">No reactivation or reviews clubs match{search ? ` “${search}”` : ''}.</td></tr>
               )}
               {visible.map(r => (
                 <tr key={r.name} className="hover:bg-slate-900">
@@ -112,7 +111,6 @@ export default function ReactivationSection({ rows, search, coachFilter, open, o
                   </td>
                   <td className={td}><StatusPill value={r.reactivationStatus} /></td>
                   <td className={td}><StatusPill value={r.reviewsStatus} /></td>
-                  <td className={td}>{r.task || <span className="text-slate-500">—</span>}</td>
                   <td className={td}><ContactCell email={r.contacts.ownerEmail} phone={r.contacts.ownerPhone} /></td>
                   <td className={td}><ContactCell email={r.contacts.gymEmail} phone={r.contacts.gymPhone} /></td>
                   <td className={`${td} text-right`}><OpenButton clientId={r.clientId} /></td>
