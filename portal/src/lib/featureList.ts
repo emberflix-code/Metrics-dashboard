@@ -49,6 +49,11 @@ export const FEATURES = {
     description: 'Coaches write a note per club per week; it shows at the top of the owner email. Needs Weekly scorecard.',
     requires: 'scorecard',
   },
+  seasonality: {
+    label: 'Seasonality',
+    description: 'Admin page with each club’s numbers per month (spend, leads, bookings, sales) that the season pattern and forecasts are built from, and the button that recounts them. Internal only: never shown to clients.',
+    requires: null,
+  },
 } as const;
 export type Feature = keyof typeof FEATURES;
 export const FEATURE_KEYS = Object.keys(FEATURES) as Feature[];

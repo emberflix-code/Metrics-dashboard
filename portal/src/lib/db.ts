@@ -1396,6 +1396,36 @@ pool.query(`CREATE TABLE IF NOT EXISTS scorecard_schedule (
   PRIMARY KEY (scope, key)
 )`).catch(() => {});
 
+// Migration 073: seasonality phase 1 — one row per club per month (scorecard rules), internal only.
+pool.query(`CREATE TABLE IF NOT EXISTS club_monthly_stats (
+  client_id       UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  month           DATE NOT NULL,
+  until_day       DATE NOT NULL,
+  spend           NUMERIC(12,2) NOT NULL DEFAULT 0,
+  meta_spend      NUMERIC(12,2),
+  google_spend    NUMERIC(12,2),
+  leads           INTEGER,
+  meta_leads      INTEGER,
+  google_leads    INTEGER,
+  bookings_total  INTEGER,
+  bookings_paid   INTEGER,
+  sales           INTEGER,
+  leads_source    TEXT NOT NULL DEFAULT '',
+  complete        BOOLEAN NOT NULL DEFAULT false,
+  warnings        TEXT[] NOT NULL DEFAULT '{}',
+  computed_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (client_id, month)
+)`).then(() => pool.query(`CREATE INDEX IF NOT EXISTS idx_club_monthly_stats_month ON club_monthly_stats (month)`))
+  .then(() => pool.query(`CREATE TABLE IF NOT EXISTS club_monthly_run (
+  id           SMALLINT PRIMARY KEY CHECK (id = 1),
+  scope        TEXT NOT NULL DEFAULT '',
+  started_at   TIMESTAMPTZ,
+  finished_at  TIMESTAMPTZ,
+  clubs        INTEGER NOT NULL DEFAULT 0,
+  failed       INTEGER NOT NULL DEFAULT 0,
+  started_by   TEXT NOT NULL DEFAULT ''
+)`)).catch(() => {});
+
 // Migration 065: coach board feature switches (superadmin-only, Admin → Settings).
 pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (
   key         TEXT PRIMARY KEY,

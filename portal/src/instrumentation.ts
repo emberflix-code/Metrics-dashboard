@@ -23,5 +23,7 @@ export async function register() {
     startTechLogsScheduler();
     const { startMessageLogsScheduler } = await import('./lib/messageLogs/scheduler');
     startMessageLogsScheduler();
+    const { startSeasonalityScheduler } = await import('./lib/seasonality/scheduler');
+    startSeasonalityScheduler();
   }
 }
