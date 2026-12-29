@@ -1378,7 +1378,11 @@ pool.query(`CREATE TABLE IF NOT EXISTS scorecard_notes (
   updated_by  TEXT NOT NULL DEFAULT '',
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (client_id, week_since)
-)`).catch(() => {});
+)`)
+  // Migration 069: "Lines to include" (after the table exists).
+  .then(() => pool.query(`ALTER TABLE scorecard_notes ADD COLUMN IF NOT EXISTS skipped_lines TEXT[] NOT NULL DEFAULT '{}'`))
+  .then(() => pool.query(`ALTER TABLE scorecard_notes ADD COLUMN IF NOT EXISTS doing TEXT NOT NULL DEFAULT ''`))
+  .catch(() => {});
 
 // Migration 065: coach board feature switches (superadmin-only, Admin → Settings).
 pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (

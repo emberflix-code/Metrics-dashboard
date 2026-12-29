@@ -25,8 +25,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   try {
     const [scorecard, note] = await Promise.all([computeScorecard(client, week), features.scorecard_notes ? getNote(client.id, week.since) : null]);
     const logoUrl = `${req.nextUrl.origin}/gmn-logo-full.png`;
+    const dashboardUrl = `${req.nextUrl.origin}/login`;
     return NextResponse.json(
-      { scorecard, note, canNote: features.scorecard_notes, logoUrl, subject: scorecardSubject(scorecard), html: scorecardEmailHtml(scorecard, { logoUrl, note: note?.note }) },
+      {
+        scorecard, note, canNote: features.scorecard_notes, logoUrl, dashboardUrl, subject: scorecardSubject(scorecard),
+        html: scorecardEmailHtml(scorecard, { logoUrl, dashboardUrl, note: note?.note, skipped: note?.skipped, doing: note?.doing }),
+      },
       { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';

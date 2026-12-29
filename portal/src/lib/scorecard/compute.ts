@@ -6,8 +6,9 @@
 //                plus Google Ads conversions for Google API clubs. Each channel is
 //                rounded to whole leads first; totals, costs and % changes use the
 //                whole numbers shown (decision 2026-12-24).
-//   bookings   — the club's confirmed booking calendars (countCalendarBookings):
-//                one per person per month, Total and Paid (= our ad lead)
+//   bookings   — the dashboard's Bookings card rule (getCalendarBookings, user
+//                decision 2026-12-29): each person once, cancelled kept, staff and
+//                internal entries out; Total and Paid (= has the ad lead tag)
 //   sales      — Won rows on the club's CPA tracker tab, valued at the club's own
 //                LTV setting (same as its dashboard; user decision 2026-12-29)
 //   pacing     — the coach board's month pacing, as of the week's last day
@@ -23,7 +24,8 @@ import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTime
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 import { fetchSheetRows } from '@/lib/sheets';
 import { fetchAcquisitionRows } from '@/lib/acquisitionSheet';
-import { countCalendarBookings } from '@/lib/bookingCalendarDetect';
+import { getCalendarBookings } from '@/lib/calendarBookings';
+import { proratedRetainerForRange } from '@/lib/retainer';
 import { previousWeek, type ScorecardWeek } from './weeks';
 
 export interface ScorecardPeriod {
@@ -55,6 +57,8 @@ export interface ScorecardSales {
   totalSince: string;
   valuePerSale: number | null;
   revenue: number | null;
+  /** (Meta spend + GMN fee, month 1st → week end) ÷ month's sales, like the CPA card; null with no sales. */
+  monthCost: number | null;
 }
 
 export interface Scorecard {
@@ -62,11 +66,13 @@ export interface Scorecard {
   name: string;
   coachName: string;
   ownerFirstName: string;
+  /** Club launch date, when set (sales "since launch"). */
+  launchDate: string | null;
   week: ScorecardPeriod;
   prev: ScorecardPeriod;
   /** % change vs the week before, 1 decimal; null when last week was 0 or missing. */
   change: { spend: number | null; leads: number | null; cpl: number | null; bookingsPaid: number | null; bookingsTotal: number | null };
-  pacing: { budget: number; spent: number; pct: number | null; monthLabel: string } | null;
+  pacing: { budget: number; spent: number; pct: number | null; monthLabel: string; /** Spend due by the week's last day. */ target: number | null } | null;
   sales: ScorecardSales | null;
   sources: { leads: string; google: string; bookings: string };
   /** Ad data cached through (earliest of Meta/Google for this club). */
@@ -81,6 +87,7 @@ interface ClubConfig {
   ghl_token_enc: string; ghl_location_id: string; ghl_leads_tag: string;
   booking_calendar_ids: string[] | null; sheet_id: string; sheet_tab: string;
   cpa_sheet_id: string; cpa_sheet_tab: string; ltv_value: string | null; google_leads_source: string;
+  retainer_mode: 'flat' | 'monthly'; retainer_flat_amount: string | null;
 }
 
 const pctChange = (now: number | null, before: number | null): number | null =>
@@ -94,7 +101,8 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
   const warnings: string[] = [];
   const [cfg] = await query<ClubConfig>(
     `SELECT ghl_token_enc, ghl_location_id, ghl_leads_tag, booking_calendar_ids, sheet_id, sheet_tab,
-            cpa_sheet_id, cpa_sheet_tab, ltv_value::text AS ltv_value, google_leads_source
+            cpa_sheet_id, cpa_sheet_tab, ltv_value::text AS ltv_value, google_leads_source,
+            retainer_mode, retainer_flat_amount::text AS retainer_flat_amount
        FROM clients WHERE id = $1`, [c.id]);
   if (!cfg) throw new Error('Client not found');
 
@@ -170,14 +178,32 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
   const gLeads = (m: Record<string, unknown>) => (googleApi && !googleFromGhl && m.g_leads !== null && m.g_leads !== undefined ? Math.round(Number(m.g_leads)) : null);
 
   // ── Bookings ──
-  async function bookings(since: string, until: string) {
+  async function bookings(since: string, until: string): Promise<{ total: number; paid: number } | null> {
     if (!calendars.length || !ghlTz) return null;
-    return countCalendarBookings({ ghl_location_id: cfg.ghl_location_id, ghl_leads_tag: cfg.ghl_leads_tag || '', booking_calendar_ids: calendars }, since, until, ghlTz);
+    const r = await getCalendarBookings({ locationId: cfg.ghl_location_id, leadsTag: cfg.ghl_leads_tag || '', bookingCalendarIds: calendars }, since, until, ghlTz);
+    if (!r.synced) throw new Error('the nightly GHL copy hasn’t run for this location yet');
+    return r.bookings.total === null || r.bookings.paid === null ? null : { total: r.bookings.total, paid: r.bookings.paid };
   }
   const [bw, bp] = await Promise.all([bookings(w.since, w.until), bookings(p.since, p.until)]).catch(err => {
     warnings.push(`Bookings: ${(err instanceof Error ? err.message : 'failed').slice(0, 160)}`);
     return [null, null] as const;
   });
+
+  /** Cost per sale for the month so far, the CPA card's way: (Meta spend + retainer for months with spend) ÷ sales. */
+  async function monthCostPerSale(monthSince: string, won: number): Promise<number | null> {
+    const [m, retainers] = await Promise.all([
+      computeBoardMetrics([c], ['spend'], monthSince, w.until).then(r => r[c.id] || {}),
+      query<{ month: string; amount: string }>(`SELECT to_char(month, 'YYYY-MM') AS month, amount FROM client_retainers WHERE client_id = $1`, [c.id]),
+    ]);
+    const spend = Number(m.spend) || 0;
+    const retainer = proratedRetainerForRange(monthSince, w.until, {
+      mode: cfg.retainer_mode === 'monthly' ? 'monthly' : 'flat',
+      flatAmount: Number(cfg.retainer_flat_amount) || 0,
+      monthlyAmounts: Object.fromEntries(retainers.map(r => [r.month, Number(r.amount)])),
+      monthsWithSpend: { [monthSince.slice(0, 7)]: spend > 0 },
+    });
+    return r2((spend + retainer) / won);
+  }
 
   // ── Sales from the CPA tracker ──
   let sales: ScorecardSales | null = null;
@@ -191,10 +217,13 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
       const n = (since: string, until: string) => won.filter(r => r.day >= since && r.day <= until).length;
       const value = cfg.ltv_value !== null && Number(cfg.ltv_value) > 0 ? Number(cfg.ltv_value) : null;
       const total = n(totalSince, w.until);
+      const monthSince = `${w.until.slice(0, 7)}-01`;
+      const month = n(monthSince, w.until);
       sales = {
         week: n(w.since, w.until), prevWeek: n(p.since, p.until),
-        month: n(`${w.until.slice(0, 7)}-01`, w.until), monthLabel: monthLabel(w.until),
+        month, monthLabel: monthLabel(w.until),
         total, totalSince, valuePerSale: value, revenue: value === null ? null : r2(total * value),
+        monthCost: month > 0 ? await monthCostPerSale(monthSince, month) : null,
       };
     } catch (err) {
       warnings.push(`Sales tracker: ${(err instanceof Error ? err.message : 'failed').slice(0, 160)}`);
@@ -220,9 +249,10 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
 
   // ── Pacing as of the week's last day ──
   const pm = (await computeMonthPacing([c], ['monthly_budget', 'mtd_spend', 'pacing'], w.until))[c.id] || {};
+  const target = pm.pacing_target === null || pm.pacing_target === undefined ? null : Number(pm.pacing_target);
   const pacing = pm.monthly_budget ? {
     budget: Number(pm.monthly_budget), spent: Number(pm.mtd_spend) || 0,
-    pct: pm.pacing === null || pm.pacing === undefined ? null : Number(pm.pacing), monthLabel: monthLabel(w.until),
+    pct: pm.pacing === null || pm.pacing === undefined ? null : Number(pm.pacing), monthLabel: monthLabel(w.until), target,
   } : null;
 
   // ── Freshness ──
@@ -234,6 +264,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
   return {
     clientId: c.id, name: c.name, coachName: c.coachName,
     ownerFirstName: (c.contactName || '').trim().split(/\s+/)[0] || '',
+    launchDate: c.launchDate || null,
     week, prev,
     change: {
       spend: pctChange(week.spend, prev.spend), leads: pctChange(week.leads, prev.leads), cpl: pctChange(week.cpl, prev.cpl),
@@ -243,7 +274,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
     sources: {
       leads: leadsLabel,
       google: googleFromGhl ? 'Google leads from GHL — not included yet' : googleApi ? 'Google Ads conversions, whole leads' : c.googleSheetTab ? 'Google from the sheet — not included' : 'No Google',
-      bookings: calendars.length ? (ghlTz ? `Booking calendar${calendars.length > 1 ? 's' : ''} in GHL, one per person per month` : 'Booking calendar set, GHL not reachable') : 'No booking calendar set',
+      bookings: calendars.length ? (ghlTz ? `Booking calendar${calendars.length > 1 ? 's' : ''} in GHL, the dashboard’s Bookings rule (each person once, cancelled kept, staff out)` : 'Booking calendar set, GHL not reachable') : 'No booking calendar set',
     },
     dataThrough: through, incomplete, warnings,
   };

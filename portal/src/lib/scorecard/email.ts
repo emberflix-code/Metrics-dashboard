@@ -1,148 +1,304 @@
-// The weekly scorecard as the owner would get it by email (design board A,
-// light GMN brand), built from a Scorecard. Plain module, inline styles and
-// tables only so it renders the same in Gmail/Outlook. Release 1 only
-// previews it on the coach board; nothing is sent. Client-safe (no server
-// imports): the scorecard modal re-renders it live while a coach types a note.
+// The weekly scorecard as the owner would get it by email, laid out like the
+// "Owner email (phone)" board of the scorecard canvas (light GMN brand), built
+// from a Scorecard. Plain module, inline styles and tables only so it renders
+// the same in Gmail/Outlook. Nothing is sent yet: the coach board previews it.
+// Client-safe (no server imports): the scorecard modal re-renders it live
+// while a coach types a note or ticks the lines to include.
 import type { Scorecard } from './compute';
 import { formatRangeLabel } from '@/lib/coach/dateRange';
 
 const C = {
   text: '#1c1530', secondary: '#5f5a73', muted: '#6b6580', panel: '#f6f4f9', border: '#e6e1ee',
-  good: '#0b6b2e', bad: '#b3261e', warn: '#9a4f00', brand: '#281838', orange: '#E08010',
+  good: '#0b6b2e', goodBg: '#e8f3ec', bad: '#b3261e', warn: '#9a4f00', warnBg: '#fdf1e3',
+  brand: '#281838', bandText: '#cfc6e0', bandRule: '#4a3a5e', orange: '#E08010',
 };
 const esc = (s: string) => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch] as string));
 const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 const int = (n: number) => n.toLocaleString('en-US');
+const plural = (n: number, one: string, many = one + 's') => `${int(n)} ${n === 1 ? one : many}`;
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const dayLabel = (d: string) => `${WEEKDAY[new Date(d + 'T00:00:00Z').getUTCDay()]} ${formatRangeLabel(d, d).replace(/, \d{4}$/, '')}`;
+const shortDay = (d: string) => formatRangeLabel(d, d).replace(/, \d{4}$/, '');
+const dayLabel = (d: string) => `${WEEKDAY[new Date(d + 'T00:00:00Z').getUTCDay()]} ${shortDay(d)}`;
+const monthName = (label: string) => label.split(' ')[0];
 
 /** The club name without the brand prefix, for the subject line. */
 export function shortClubName(name: string): string {
   return name.replace(/^alloy personal training\s*[-–]?\s*/i, 'Alloy ').replace(/\s+/g, ' ').trim();
 }
 
-/** "↑ 5.3%" / "↓ 37.5%" / "same", with whether up is good for this number. */
-function changeText(pct: number | null, upIsGood: boolean | null): { text: string; color: string } {
-  if (pct === null) return { text: 'no comparison', color: C.muted };
-  if (pct === 0) return { text: 'same as last week', color: C.secondary };
-  const up = pct > 0;
-  return { text: `${up ? '↑' : '↓'} ${Math.abs(pct).toLocaleString('en-US', { maximumFractionDigits: 1 })}% vs last week`, color: upIsGood === null ? C.secondary : up === upIsGood ? C.good : C.bad };
+/** The signing coach: the first one listed on the club. */
+export function signingCoach(coachNames: string): string {
+  return (coachNames.split(',')[0] || '').trim();
 }
 
 export function scorecardSubject(s: Scorecard): string {
   const club = shortClubName(s.name);
   const parts: string[] = [];
-  if (s.week.leads !== null) parts.push(`${int(s.week.leads)} lead${s.week.leads === 1 ? '' : 's'}`);
-  if (s.week.bookingsPaid !== null) parts.push(`${int(s.week.bookingsPaid)} intro call${s.week.bookingsPaid === 1 ? '' : 's'}`);
+  if (s.week.leads !== null) parts.push(plural(s.week.leads, 'lead'));
+  // All intro calls, as the canvas subject line; the tile splits out ad leads.
+  if (s.week.bookingsTotal !== null) parts.push(plural(s.week.bookingsTotal, 'intro call'));
   return `Your week at ${club}${parts.length ? ': ' + parts.join(', ') : ''}`;
 }
 
-/** Short, plain "went well" / "to watch" lines from the week-over-week changes (10% or more). */
-export function highlights(s: Scorecard): { good: string[]; watch: string[] } {
-  const good: string[] = [], watch: string[] = [];
-  const line = (pct: number | null, upIsGood: boolean, upText: string, downText: string) => {
+// ── Lines a coach picks from ("Lines to include") ──────────────────────────
+
+export interface ScorecardLine { key: string; kind: 'good' | 'watch'; text: string }
+
+/** Suggested "what went well" / "what to watch" lines (changes of 10% or more). Keys are stable per kind of line. */
+export function suggestedLines(s: Scorecard): ScorecardLine[] {
+  const out: ScorecardLine[] = [];
+  const line = (key: string, pct: number | null, upIsGood: boolean, upText: string, downText: string, from: string, to: string) => {
     if (pct === null || Math.abs(pct) < 10) return;
-    const t = `${pct > 0 ? upText : downText} ${Math.abs(Math.round(pct))}% from last week`;
-    ((pct > 0) === upIsGood ? good : watch).push(t);
+    out.push({ key, kind: (pct > 0) === upIsGood ? 'good' : 'watch', text: `${pct > 0 ? upText : downText} ${Math.abs(Math.round(pct))}% from last week (${from} → ${to}).` });
   };
-  line(s.change.leads, true, 'Leads rose', 'Leads fell');
-  line(s.change.cpl, false, 'Cost per lead rose', 'Cost per lead dropped');
-  line(s.change.bookingsPaid, true, 'Intro calls from ad leads rose', 'Intro calls from ad leads fell');
-  if (s.sales && s.sales.week > 0) good.push(`${s.sales.week} new member${s.sales.week === 1 ? '' : 's'} from your ads this week`);
-  if (s.pacing?.pct !== null && s.pacing?.pct !== undefined) {
-    if (s.pacing.pct > 125) watch.push(`Spend is ahead of plan for ${s.pacing.monthLabel.split(' ')[0]} (${Math.round(s.pacing.pct)}% of the budget due so far)`);
-    else if (s.pacing.pct < 75) watch.push(`Spend is behind plan for ${s.pacing.monthLabel.split(' ')[0]} (${Math.round(s.pacing.pct)}% of the budget due so far)`);
+  const w = s.week, p = s.prev;
+  if (w.leads !== null && p.leads !== null) line('leads', s.change.leads, true, 'Leads rose', 'Leads fell', int(p.leads), int(w.leads));
+  if (w.cpl !== null && p.cpl !== null) line('cpl', s.change.cpl, false, 'Cost per lead rose', 'Cost per lead dropped', money(p.cpl), money(w.cpl));
+  if (w.bookingsPaid !== null && p.bookingsPaid !== null) line('calls', s.change.bookingsPaid, true, 'Intro calls from ad leads rose', 'Intro calls from ad leads fell', int(p.bookingsPaid), int(w.bookingsPaid));
+  if (w.bookingsPaid !== null && w.bookingsTotal !== null && w.bookingsTotal - w.bookingsPaid > 0 && w.bookingsTotal >= 4 && (w.bookingsTotal - w.bookingsPaid) / w.bookingsTotal >= 0.3) {
+    out.push({ key: 'calls_other', kind: 'watch', text: `${int(w.bookingsTotal - w.bookingsPaid)} of the ${int(w.bookingsTotal)} people who booked an intro call were not ad leads.` });
   }
-  return { good, watch };
+  if (s.sales && s.sales.week > 0) out.push({ key: 'sales', kind: 'good', text: `${plural(s.sales.week, 'new member')} from your ads this week.` });
+  if (s.pacing?.pct !== null && s.pacing?.pct !== undefined) {
+    const m = monthName(s.pacing.monthLabel);
+    if (s.pacing.pct > 125) out.push({ key: 'pacing', kind: 'watch', text: `Spend is ahead of plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
+    else if (s.pacing.pct < 75) out.push({ key: 'pacing', kind: 'watch', text: `Spend is behind plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
+  }
+  return out;
 }
 
-function tile(label: string, value: string, change: { text: string; color: string }): string {
-  return `<td width="50%" valign="top" style="padding:6px;">
-    <div style="background:${C.panel};border:1px solid ${C.border};border-radius:10px;padding:14px 14px 12px;">
-      <div style="font-size:12px;color:${C.secondary};margin:0 0 6px;">${esc(label)}</div>
+/** Kept for callers that want the old shape: included lines split by kind. */
+export function highlights(s: Scorecard, skipped: string[] = []): { good: string[]; watch: string[] } {
+  const lines = suggestedLines(s).filter(l => !skipped.includes(l.key));
+  return { good: lines.filter(l => l.kind === 'good').map(l => l.text), watch: lines.filter(l => l.kind === 'watch').map(l => l.text) };
+}
+
+// ── Pieces ─────────────────────────────────────────────────────────────────
+
+/** "↓ 0.8% vs $1,190.97", coloured when up or down is good or bad for this number. */
+function changeLine(pct: number | null, before: string | null, upIsGood: boolean | null): string {
+  if (pct === null) return `<div style="font-size:12px;color:${C.muted};">no comparison</div>`;
+  if (pct === 0) return `<div style="font-size:12px;color:${C.secondary};">same as last week</div>`;
+  const up = pct > 0;
+  const color = upIsGood === null ? C.secondary : up === upIsGood ? C.good : C.bad;
+  const weight = upIsGood === null ? 400 : 600;
+  return `<div style="font-size:12px;font-weight:${weight};color:${color};">${up ? '↑' : '↓'} ${Math.abs(pct).toLocaleString('en-US', { maximumFractionDigits: 1 })}%${before ? ` vs ${esc(before)}` : ''}</div>`;
+}
+
+function tile(label: string, value: string, change: string, extra = ''): string {
+  return `<td width="50%" valign="top" style="padding:5px;">
+    <div style="border:1px solid ${C.border};border-radius:12px;padding:12px;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:${C.secondary};margin:0 0 4px;">${esc(label)}</div>
       <div style="font-size:24px;font-weight:700;color:${C.text};margin:0 0 4px;">${esc(value)}</div>
-      <div style="font-size:12px;color:${change.color};">${esc(change.text)}</div>
+      ${change}${extra}
     </div></td>`;
 }
 
-/** Coach note block under the greeting; '' when there is no note. */
-function noteBlock(note: string | undefined, coachNames: string): string {
-  const text = (note || '').trim();
-  if (!text) return '';
-  const first = (coachNames.split(',')[0] || '').trim().split(/\s+/)[0] || 'your coach';
-  return `
-    <div style="margin:0 0 14px;padding:12px 14px;background:#fff7ec;border-left:4px solid ${C.orange};border-radius:6px;">
-      <div style="font-size:12px;font-weight:700;color:${C.warn};margin:0 0 6px;">A note from ${esc(first)}</div>
-      <div style="font-size:14px;line-height:1.5;color:${C.text};">${esc(text).replace(/\n/g, '<br>')}</div>
-    </div>`;
+const ICON_OK = '✓', ICON_WARN = '!';
+function chip(kind: 'good' | 'warn', text: string): string {
+  const [fg, bg, icon] = kind === 'good' ? [C.good, C.goodBg, ICON_OK] : [C.warn, C.warnBg, ICON_WARN];
+  return `<span style="display:inline-block;margin:0 6px 6px 0;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:600;color:${fg};background:${bg};">${icon}&nbsp; ${esc(text)}</span>`;
 }
 
-export function scorecardEmailHtml(s: Scorecard, opts: { logoUrl: string; note?: string }): string {
-  const club = shortClubName(s.name);
-  const range = `${dayLabel(s.week.since)} – ${dayLabel(s.week.until)}`;
-  const hi = s.ownerFirstName ? `Hi ${esc(s.ownerFirstName)},` : 'Hi,';
-  const coach = (s.coachName.split(',')[0] || 'your GMN coach').trim();
-  const h = highlights(s);
+/** One or two short status chips under the greeting. */
+function statusChips(s: Scorecard): string {
+  const chips: string[] = [];
+  if (s.change.leads !== null) chips.push(s.change.leads >= -10 ? chip('good', 'Leads on track') : chip('warn', 'Fewer leads'));
+  if (s.change.bookingsPaid !== null && Math.abs(s.change.bookingsPaid) >= 10) {
+    chips.push(s.change.bookingsPaid > 0 ? chip('good', 'More calls from ad leads') : chip('warn', 'Fewer calls from ad leads'));
+  }
+  if (s.pacing?.pct !== null && s.pacing?.pct !== undefined) {
+    if (s.pacing.pct >= 75 && s.pacing.pct <= 125) chips.push(chip('good', 'Budget on track'));
+    else chips.push(chip('warn', s.pacing.pct > 125 ? 'Spend ahead of plan' : 'Spend behind plan'));
+  }
+  return chips.length ? `<div style="margin:0 0 6px;">${chips.join('')}</div>` : '';
+}
 
-  const tiles: string[] = [
+/** Budget bar with an orange mark where spend should be by the week's last day. Table cells only, so Outlook draws it. */
+function budgetBar(spentPct: number, targetPct: number | null): string {
+  const clamp = (n: number) => Math.max(0, Math.min(100, n));
+  const fill = clamp(spentPct);
+  const mark = targetPct === null ? null : clamp(targetPct);
+  const cuts = Array.from(new Set([0, fill, ...(mark === null ? [] : [mark]), 100])).sort((a, b) => a - b);
+  const cells: string[] = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const from = cuts[i], to = cuts[i + 1];
+    const w = Math.round((to - from) * 10) / 10;
+    if (w <= 0) continue;
+    const bg = to <= fill ? C.brand : C.border;
+    const markHere = mark !== null && from === mark && mark > 0;
+    cells.push(`<td width="${w}%" style="height:10px;background:${bg};${markHere ? `border-left:3px solid ${C.orange};` : ''}font-size:0;line-height:0;">&nbsp;</td>`);
+  }
+  if (mark !== null && mark >= 100) cells[cells.length - 1] = cells[cells.length - 1].replace('font-size:0;', `border-right:3px solid ${C.orange};font-size:0;`);
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border-radius:999px;overflow:hidden;"><tr>${cells.join('')}</tr></table>`;
+}
+
+function section(inner: string, style = `border:1px solid ${C.border};`): string {
+  return `<tr><td style="padding:0 16px 14px;"><div style="${style}border-radius:12px;padding:14px;">${inner}</div></td></tr>`;
+}
+
+export interface ScorecardEmailOptions {
+  logoUrl: string;
+  /** Coach note, shown under the greeting. */
+  note?: string;
+  /** Keys of suggested lines the coach left out. */
+  skipped?: string[];
+  /** Coach's "What we're doing" line. */
+  doing?: string;
+  /** Where "See your dashboard" goes; no button when missing. */
+  dashboardUrl?: string;
+}
+
+export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): string {
+  const range = `${dayLabel(s.week.since)} – ${dayLabel(s.week.until)}`;
+  const prevRange = formatRangeLabel(s.prev.since, s.prev.until).replace(/, \d{4}$/, '');
+  const hi = s.ownerFirstName ? `Hi ${esc(s.ownerFirstName)},` : 'Hi,';
+  const coach = signingCoach(s.coachName);
+  const coachFirst = coach.split(/\s+/)[0] || '';
+  const note = (opts.note || '').trim();
+  const doing = (opts.doing || '').trim();
+  const lines = suggestedLines(s).filter(l => !(opts.skipped || []).includes(l.key));
+  const good = lines.filter(l => l.kind === 'good'), watch = lines.filter(l => l.kind === 'watch');
+  const w = s.week, p = s.prev;
+
+  // ── Sales band ──
+  const salesBand = s.sales ? `
+  <tr><td style="padding:0 16px 14px;">
+    <div style="background:${C.brand};border-radius:12px;padding:16px;color:#ffffff;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${C.bandText};margin:0 0 10px;">Sales from your GMN ads</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td width="50%" valign="top" style="padding:0 8px 0 0;">
+          <div style="font-size:12px;color:${C.bandText};">This week</div>
+          <div style="font-size:28px;line-height:1.2;font-weight:700;">${int(s.sales.week)}</div>
+          <div style="font-size:12px;font-weight:600;color:${C.bandText};">${s.sales.week === s.sales.prevWeek ? 'same as last week' : `${s.sales.week > s.sales.prevWeek ? '↑' : '↓'} ${int(Math.abs(s.sales.week - s.sales.prevWeek))} vs last week`}</div>
+        </td>
+        <td width="50%" valign="top">
+          <div style="font-size:12px;color:${C.bandText};">In total</div>
+          <div style="font-size:28px;line-height:1.2;font-weight:700;">${int(s.sales.total)}</div>
+          <div style="font-size:12px;color:${C.bandText};">Since ${s.launchDate ? 'launch on ' : ''}${esc(shortDay(s.sales.totalSince))}</div>
+        </td>
+      </tr></table>
+      ${s.sales.revenue !== null && s.sales.valuePerSale !== null ? `
+      <div style="border-top:1px solid ${C.bandRule};margin:12px 0 0;padding:12px 0 0;">
+        <div style="font-size:12px;color:${C.bandText};">Estimated revenue added</div>
+        <div style="font-size:28px;line-height:1.2;font-weight:700;">${money0(s.sales.revenue)}</div>
+        <div style="font-size:12px;color:${C.bandText};">${plural(s.sales.total, 'sale')} at ${money0(s.sales.valuePerSale)} each, a running total</div>
+      </div>` : ''}
+    </div>
+  </td></tr>` : '';
+
+  // ── Greeting + coach note ──
+  const greeting = `
+  <tr><td style="padding:0 16px 14px;">
+    <div style="background:${C.panel};border-radius:12px;padding:16px;">
+      <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${C.text};">${hi}</p>
+      <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${C.text};">${note ? esc(note).replace(/\n/g, '<br>') : `Here’s how your ads did from ${esc(range)}, compared with the week before.`}</p>
+      <p style="margin:0;font-size:13px;line-height:1.5;color:${C.secondary};">${coach ? `${esc(coach)}, your GMN coach` : 'Your GMN team'}</p>
+    </div>
+  </td></tr>`;
+
+  // ── Tiles ──
+  const tiles = [
     // Spend going up or down isn't good or bad on its own.
-    tile('Ad spend', money(s.week.spend), changeText(s.change.spend, null)),
-    tile('Leads', s.week.leads === null ? '—' : int(s.week.leads), changeText(s.change.leads, true)),
-    tile('Cost per lead', s.week.cpl === null ? '—' : money(s.week.cpl), changeText(s.change.cpl, false)),
-    s.week.bookingsPaid !== null
-      ? tile('Intro calls from ad leads', int(s.week.bookingsPaid), changeText(s.change.bookingsPaid, true))
-      : tile('Intro calls', '—', { text: 'not tracked for this club yet', color: C.muted }),
+    tile('Ad spend', money(w.spend), changeLine(s.change.spend, money(p.spend), null)),
+    tile('Leads', w.leads === null ? '—' : int(w.leads), changeLine(s.change.leads, p.leads === null ? null : int(p.leads), true)),
+    tile('Cost per lead', w.cpl === null ? '—' : money(w.cpl), changeLine(s.change.cpl, p.cpl === null ? null : money(p.cpl), false)),
+    w.bookingsPaid !== null
+      ? tile('Calls from ad leads', int(w.bookingsPaid), changeLine(s.change.bookingsPaid, p.bookingsPaid === null ? null : int(p.bookingsPaid), true),
+        w.bookingsTotal !== null ? `<div style="font-size:12px;color:${C.secondary};">${plural(w.bookingsTotal, 'intro call')} in all</div>` : '')
+      : tile('Intro calls', '—', `<div style="font-size:12px;color:${C.muted};">not tracked for this club yet</div>`),
   ];
 
-  const salesBand = s.sales ? `
-    <tr><td style="background:${C.brand};padding:18px 24px;color:#ffffff;">
-      <div style="font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#d9d2e6;margin:0 0 10px;">Sales from your GMN ads</div>
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-        <td valign="top" style="padding-right:8px;"><div style="font-size:26px;font-weight:700;">${int(s.sales.week)}</div><div style="font-size:12px;color:#d9d2e6;">this week${s.sales.week !== s.sales.prevWeek ? ` (${s.sales.week > s.sales.prevWeek ? '↑' : '↓'} ${Math.abs(s.sales.week - s.sales.prevWeek)} vs last week)` : ''}</div></td>
-        <td valign="top" style="padding-right:8px;"><div style="font-size:26px;font-weight:700;">${int(s.sales.total)}</div><div style="font-size:12px;color:#d9d2e6;">in total since ${esc(formatRangeLabel(s.sales.totalSince, s.sales.totalSince))}</div></td>
-        ${s.sales.revenue !== null ? `<td valign="top"><div style="font-size:26px;font-weight:700;">${money0(s.sales.revenue)}</div><div style="font-size:12px;color:#d9d2e6;">estimated revenue added (${int(s.sales.total)} × ${money0(s.sales.valuePerSale!)})</div></td>` : ''}
+  // ── New members this month ──
+  const nm = s.sales;
+  const newMembers = nm && nm.month > 0 ? section(`
+      <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:${C.secondary};margin:0 0 6px;">New members</div>
+      <div style="font-size:20px;font-weight:700;color:${C.text};margin:0 0 6px;">${int(nm.month)} in ${esc(monthName(nm.monthLabel))}</div>
+      ${nm.valuePerSale !== null ? `<div style="font-size:13px;line-height:1.5;color:${C.text};">Estimated value of ${esc(monthName(nm.monthLabel))}’s ${int(nm.month)}: <strong>${money0(nm.month * nm.valuePerSale)}</strong> at ${money0(nm.valuePerSale)} each</div>` : ''}
+      ${nm.monthCost !== null ? `<div style="font-size:13px;line-height:1.5;color:${C.text};">Cost per new member in ${esc(monthName(nm.monthLabel))}: <strong>${money(nm.monthCost)}</strong> (ads + GMN fee)</div>` : ''}`) : '';
+
+  // ── Month budget ──
+  let budget = '';
+  if (s.pacing && s.pacing.budget > 0) {
+    const pc = s.pacing;
+    const onTrack = pc.pct !== null && pc.pct >= 75 && pc.pct <= 125;
+    const status = pc.pct === null ? '' : onTrack
+      ? `<span style="font-size:13px;font-weight:600;color:${C.good};">✓ On track</span>`
+      : `<span style="font-size:13px;font-weight:600;color:${C.warn};">! ${pc.pct > 125 ? 'Ahead of plan' : 'Behind plan'}</span>`;
+    budget = section(`
+      <div style="font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:${C.secondary};margin:0 0 8px;">${esc(monthName(pc.monthLabel))} ad budget</div>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 8px;"><tr>
+        <td style="font-size:15px;color:${C.text};"><strong>${money(pc.spent)}</strong> of ${money(pc.budget)} spent</td>
+        <td align="right">${status}</td>
       </tr></table>
-    </td></tr>` : '';
+      ${budgetBar((pc.spent / pc.budget) * 100, pc.target === null ? null : (pc.target / pc.budget) * 100)}
+      ${pc.target !== null ? `<div style="font-size:12px;line-height:1.5;color:${C.secondary};margin:8px 0 0;">Orange mark: where spend should be by ${esc(shortDay(w.until))} (${money(pc.target)})</div>` : ''}`);
+  }
 
-  const pacing = s.pacing ? `
-    <p style="margin:16px 0 0;font-size:14px;color:${C.text};">
-      <strong>${esc(s.pacing.monthLabel.split(' ')[0])} so far:</strong> ${money(s.pacing.spent)} of your ${money(s.pacing.budget)} ad budget${s.pacing.pct !== null ? ` — ${Math.round(s.pacing.pct)}% of what was planned by ${esc(dayLabel(s.week.until))}` : ''}.
-    </p>` : '';
+  // ── This week: went well / to watch / what we're doing ──
+  const block = (title: string, color: string, icon: string, items: string[]) => items.length ? `
+      <div style="margin:0 0 14px;">
+        <div style="font-size:13px;font-weight:700;color:${color};margin:0 0 4px;">${icon}&nbsp; ${esc(title)}</div>
+        ${items.map(t => `<p style="margin:0 0 4px;font-size:14px;line-height:1.5;color:${C.text};">${esc(t)}</p>`).join('')}
+      </div>` : '';
+  const weekLines = good.length || watch.length || doing ? `
+  <tr><td style="padding:4px 16px 0;">
+    <div style="font-size:16px;font-weight:700;color:${C.text};margin:0 0 12px;">This week</div>
+    ${block('What went well', C.good, '✓', good.map(l => l.text))}
+    ${block('What to watch', C.warn, '!', watch.map(l => l.text))}
+    ${block('What we’re doing', C.brand, '→', doing ? [doing] : [])}
+  </td></tr>` : (s.change.leads !== null ? `
+  <tr><td style="padding:4px 16px 14px;font-size:14px;line-height:1.5;color:${C.text};">A steady week: nothing moved by 10% or more.</td></tr>` : '');
 
-  const list = (title: string, items: string[], color: string) => items.length ? `
-    <p style="margin:18px 0 6px;font-size:14px;font-weight:700;color:${color};">${esc(title)}</p>
-    <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.5;color:${C.text};">${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '';
+  // ── How you can help (clubs with an intro calendar) ──
+  const help = w.bookingsTotal !== null ? section(`
+      <div style="font-size:13px;font-weight:700;color:${C.text};margin:0 0 4px;">How you can help</div>
+      <p style="margin:0;font-size:14px;line-height:1.5;color:${C.text};">Mark each intro call as showed or no-show in GHL. Then we can show you how many people turn up.</p>`,
+  `background:${C.panel};`) : '';
+
+  const button = opts.dashboardUrl ? `
+  <tr><td style="padding:4px 16px 16px;">
+    <a href="${esc(opts.dashboardUrl)}" style="display:block;text-align:center;padding:14px 12px;border-radius:10px;background:${C.brand};color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;">See your dashboard</a>
+    <div style="font-size:12px;line-height:1.5;text-align:center;color:${C.secondary};margin:8px 0 0;">Opens your GMN dashboard.</div>
+  </td></tr>` : '';
+
+  const sources: string[] = [
+    w.googleLeads !== null ? 'Leads are new contacts from your GMN ads on Meta and Google' : 'Leads are new contacts from your GMN ads',
+  ];
+  if (w.bookingsTotal !== null) sources.push('intro calls come from your GHL intro calendar, each person once');
+  if (s.sales) sources.push('sales from your sales tracker, which your team fills in, so the latest days can still change');
+  const footer = `
+  <tr><td style="padding:16px;border-top:1px solid ${C.border};font-size:12px;line-height:1.6;color:${C.muted};">
+    <p style="margin:0 0 8px;">Weeks run Friday to Thursday. ${s.dataThrough ? `Ad numbers are complete through ${esc(dayLabel(s.dataThrough < w.until ? s.dataThrough : w.until))}. ` : ''}${esc(sources.join('; '))}.${s.sales ? ` A sale is a new member marked as coming from our ads; the total counts from ${s.launchDate ? 'your launch on ' : ''}${esc(shortDay(s.sales.totalSince))}.` : ''}${s.sales?.valuePerSale ? ` Revenue added and estimated value use ${money0(s.sales.valuePerSale)} per new member; they are not billing data.` : ''}</p>
+    <p style="margin:0 0 8px;">Questions? Reply to this email to reach ${esc(coachFirst || 'your coach')}.</p>
+    <p style="margin:0;">GMN · GymMembersNow</p>
+  </td></tr>`;
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(scorecardSubject(s))}</title></head>
-<body style="margin:0;padding:0;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:${C.text};">
+<body style="margin:0;padding:0;background:#ffffff;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${C.text};">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:16px 8px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;border:1px solid ${C.border};border-radius:12px;overflow:hidden;">
-  <tr><td style="padding:20px 24px 12px;">
-    <img src="${esc(opts.logoUrl)}" alt="GMN" height="28" style="display:block;height:28px;border:0;">
-    <div style="margin:14px 0 0;font-size:20px;font-weight:700;color:${C.text};">${esc(club)}</div>
-    <div style="font-size:13px;color:${C.secondary};">Weekly scorecard · ${esc(range)}</div>
+  <tr><td style="padding:20px 16px 0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td><img src="${esc(opts.logoUrl)}" alt="GMN GymMembersNow" height="32" style="display:block;height:32px;border:0;"></td>
+      <td align="right" style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${C.secondary};">Weekly scorecard</td>
+    </tr></table>
+    <div style="height:3px;background:${C.orange};border-radius:2px;margin:14px 0 16px;font-size:0;line-height:0;">&nbsp;</div>
+    <div style="font-size:22px;line-height:1.25;font-weight:700;color:${C.text};">${esc(s.name)}</div>
+    <div style="font-size:13px;line-height:1.5;color:${C.secondary};margin:4px 0 16px;">${esc(range)} · compared with ${esc(prevRange)}</div>
   </td></tr>
   ${salesBand}
-  <tr><td style="padding:18px 24px 4px;">
-    <p style="margin:0 0 10px;font-size:14px;color:${C.text};">${hi}</p>
-    ${noteBlock(opts.note, s.coachName)}
-    <p style="margin:0 0 6px;font-size:14px;line-height:1.5;color:${C.text};">Here’s how your ads did from ${esc(range)}, compared with the week before.</p>
-  </td></tr>
-  <tr><td style="padding:4px 18px;">
+  ${greeting}
+  <tr><td style="padding:0 16px 8px;">${statusChips(s)}</td></tr>
+  <tr><td style="padding:0 11px 9px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${tiles[0]}${tiles[1]}</tr><tr>${tiles[2]}${tiles[3]}</tr></table>
   </td></tr>
-  <tr><td style="padding:0 24px 20px;">
-    ${pacing}
-    ${list('What went well', h.good, C.good)}
-    ${list('What we’re watching', h.watch, C.warn)}
-    ${!h.good.length && !h.watch.length && s.change.leads !== null ? `<p style="margin:18px 0 0;font-size:14px;color:${C.text};">A steady week: nothing moved by 10% or more.</p>` : ''}
-    <p style="margin:20px 0 0;font-size:14px;line-height:1.5;color:${C.text};">Reply to this email to reach ${esc(coach)}.</p>
-  </td></tr>
-  <tr><td style="padding:14px 24px;background:${C.panel};border-top:1px solid ${C.border};font-size:11px;line-height:1.5;color:${C.muted};">
-    Numbers for ${esc(range)} (Friday to Thursday)${s.dataThrough ? `, ad data through ${esc(dayLabel(s.dataThrough))}` : ''}.
-    Leads are new contacts from your GMN ads${s.week.googleLeads !== null ? ', Meta and Google' : ''}.${s.week.bookingsPaid !== null ? ' Intro calls are ad leads booked on your intro calendar, counted once per person per month.' : ''}
-    ${s.sales ? `A sale is a new member marked as from our ads in your tracker${s.sales.valuePerSale !== null ? `, valued at ${money0(s.sales.valuePerSale)} each` : ''}.` : ''}
-  </td></tr>
+  ${newMembers}
+  ${budget}
+  ${weekLines}
+  ${help}
+  ${button}
+  ${footer}
 </table></td></tr></table></body></html>`;
 }

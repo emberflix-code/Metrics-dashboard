@@ -5,18 +5,26 @@
 // Opened from the Scorecard button beside a club on the coach board and from
 // a row on /coach/scorecard. Results are cached per week + club for the
 // page's lifetime, so reopening or switching back to a week is instant.
+// With notes on, the coach writes a note, picks which suggested lines go in
+// and adds a "What we're doing" line; all three autosave together.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Scorecard } from '@/lib/scorecard/compute';
 import { recentWeeks, type ScorecardWeek } from '@/lib/scorecard/weeks';
-import { scorecardEmailHtml } from '@/lib/scorecard/email';
+import { scorecardEmailHtml, suggestedLines } from '@/lib/scorecard/email';
 
-export interface ScorecardNote { note: string; updatedBy: string; updatedAt: string }
-export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; canNote: boolean; logoUrl: string; subject: string; html: string };
+export interface ScorecardNote { note: string; skipped: string[]; doing: string; updatedBy: string; updatedAt: string }
+export type ScorecardOk = { scorecard: Scorecard; note: ScorecardNote | null; canNote: boolean; logoUrl: string; dashboardUrl: string; subject: string; html: string };
 export type ScorecardResult = ScorecardOk | { error: string };
 
 const NOTE_MAX = 1000;
+const DOING_MAX = 300;
 type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'error'; message: string };
+interface Draft { note: string; skipped: string[]; doing: string }
+const EMPTY: Draft = { note: '', skipped: [], doing: '' };
+const sameDraft = (a: Draft, b: Draft) =>
+  a.note.trim() === b.note.trim() && a.doing.trim() === b.doing.trim() && [...a.skipped].sort().join() === [...b.skipped].sort().join();
+const fromNote = (n: ScorecardNote | null | undefined): Draft => (n ? { note: n.note, skipped: n.skipped || [], doing: n.doing || '' } : EMPTY);
 
 const cache = new Map<string, Promise<ScorecardResult>>();
 
@@ -43,9 +51,9 @@ export function fetchScorecard(clientId: string, week: string, fresh = false): P
 
 const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-async function putNote(clientId: string, week: string, note: string): Promise<ScorecardNote | null> {
+async function putNote(clientId: string, week: string, d: Draft): Promise<ScorecardNote | null> {
   const res = await fetch(`/api/coach/clients/${encodeURIComponent(clientId)}/scorecard/note`, {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week, note }),
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week, note: d.note, skipped: d.skipped, doing: d.doing }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error || `Could not save (${res.status})`);
@@ -59,18 +67,18 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
   weeks?: ScorecardWeek[];
   initialWeek?: string;
   onClose: () => void;
-  /** After a save: whether this club now has a note for that week. */
+  /** After a save: whether this club now has a written note for that week. */
   onNoteSaved?: (clientId: string, week: string, hasNote: boolean) => void;
 }) {
   const [weeks] = useState(() => weeksProp?.length ? weeksProp : recentWeeks(8));
   const [week, setWeek] = useState(initialWeek && weeks.some(w => w.since === initialWeek) ? initialWeek : weeks[0]?.since || '');
   const [result, setResult] = useState<ScorecardResult | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [draft, setDraft] = useState('');
-  const [preview, setPreview] = useState('');
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [preview, setPreview] = useState<Draft>(EMPTY);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   // What the server holds for the loaded week, and the pending autosave.
-  const stored = useRef<{ week: string; text: string } | null>(null);
+  const stored = useRef<{ week: string; draft: Draft } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef({ week, draft });
   latest.current = { week, draft };
@@ -81,21 +89,22 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const st = stored.current;
-    const { week: wk, draft: text } = latest.current;
-    if (!st || st.week !== wk || text.trim() === st.text.trim()) return;
-    if (text.trim().length > NOTE_MAX) { setSave({ kind: 'error', message: `Keep the note under ${NOTE_MAX} characters` }); return; }
+    const { week: wk, draft: d } = latest.current;
+    if (!st || st.week !== wk || sameDraft(d, st.draft)) return;
+    if (d.note.trim().length > NOTE_MAX) { setSave({ kind: 'error', message: `Keep the note under ${NOTE_MAX} characters` }); return; }
+    if (d.doing.trim().length > DOING_MAX) { setSave({ kind: 'error', message: `Keep “What we’re doing” under ${DOING_MAX} characters` }); return; }
     setSave({ kind: 'saving' });
     try {
-      const saved = await putNote(club.id, wk, text);
-      st.text = saved?.note ?? '';
-      // Keep the cached scorecard in step so reopening shows the saved note.
+      const saved = await putNote(club.id, wk, d);
+      st.draft = fromNote(saved);
+      // Keep the cached scorecard in step so reopening shows what was saved.
       const cached = await fetchScorecard(club.id, wk);
       if ('scorecard' in cached) {
         cached.note = saved;
-        cached.html = scorecardEmailHtml(cached.scorecard, { logoUrl: cached.logoUrl, note: saved?.note });
+        cached.html = scorecardEmailHtml(cached.scorecard, { logoUrl: cached.logoUrl, dashboardUrl: cached.dashboardUrl, note: saved?.note, skipped: saved?.skipped, doing: saved?.doing });
         if (latest.current.week === wk) setResult({ ...cached });
       }
-      onSavedRef.current?.(club.id, wk, !!saved);
+      onSavedRef.current?.(club.id, wk, !!saved?.note);
       if (latest.current.week === wk) setSave({ kind: 'saved' });
     } catch (e) {
       setSave({ kind: 'error', message: e instanceof Error ? e.message : 'Could not save' });
@@ -114,10 +123,10 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     fetchScorecard(club.id, week, fresh).then(r => {
       if (!live) return;
       setResult(r);
-      const text = 'scorecard' in r ? r.note?.note ?? '' : '';
-      if ('scorecard' in r) stored.current = { week, text };
-      setDraft(text);
-      setPreview(text);
+      const d = 'scorecard' in r ? fromNote(r.note) : EMPTY;
+      if ('scorecard' in r) stored.current = { week, draft: d };
+      setDraft(d);
+      setPreview(d);
     });
     return () => { live = false; };
   }, [club.id, week]);
@@ -127,11 +136,16 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     const t = setTimeout(() => setPreview(draft), 300);
     return () => clearTimeout(t);
   }, [draft]);
-  const onType = (text: string) => {
-    setDraft(text);
+  const edit = (patch: Partial<Draft>, delay = 1200) => {
+    setDraft(d => ({ ...d, ...patch }));
+    latest.current = { ...latest.current, draft: { ...latest.current.draft, ...patch } };
     setSave(s => (s.kind === 'saved' || s.kind === 'error' ? { kind: 'idle' } : s));
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => { void flush(); }, 1200);
+    timer.current = setTimeout(() => { void flush(); }, delay);
+  };
+  const toggleLine = (key: string, include: boolean) => {
+    const skipped = latest.current.draft.skipped.filter(k => k !== key);
+    edit({ skipped: include ? skipped : [...skipped, key] }, 300);
   };
   const changeWeek = (wk: string) => { void flush(); setWeek(wk); };
 
@@ -153,8 +167,12 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
 
   const weekInfo = weeks.find(w => w.since === week);
   const s = result && 'scorecard' in result ? result : null;
-  const html = useMemo(() => (s ? scorecardEmailHtml(s.scorecard, { logoUrl: s.logoUrl, note: preview }) : ''), [s, preview]);
-  const over = draft.trim().length > NOTE_MAX;
+  const lines = useMemo(() => (s ? suggestedLines(s.scorecard) : []), [s]);
+  const html = useMemo(() => (s
+    ? scorecardEmailHtml(s.scorecard, { logoUrl: s.logoUrl, dashboardUrl: s.dashboardUrl, note: preview.note, skipped: preview.skipped, doing: preview.doing })
+    : ''), [s, preview]);
+  const over = draft.note.trim().length > NOTE_MAX;
+  const doingOver = draft.doing.trim().length > DOING_MAX;
 
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -196,32 +214,59 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
                 {s.scorecard.warnings.map((w, i) => <p key={i}>{w}</p>)}
               </div>
             )}
-            {s.canNote && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <label htmlFor="sc-note" className="text-sm font-medium text-emerald-200 mr-auto">Note from you</label>
-                <span aria-live="polite" className={`text-[11px] ${save.kind === 'error' ? 'text-red-300' : 'text-slate-500'}`}>
-                  {save.kind === 'saving' ? 'Saving…' : save.kind === 'saved' ? 'Saved' : save.kind === 'error' ? save.message : ''}
-                </span>
+            {s.canNote && <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] p-3 space-y-3">
+              <div>
+                <div className="flex items-center gap-2 mb-2">
+                  <label htmlFor="sc-note" className="text-sm font-medium text-emerald-200 mr-auto">Coach note</label>
+                  <span aria-live="polite" className={`text-[11px] ${save.kind === 'error' ? 'text-red-300' : 'text-slate-500'}`}>
+                    {save.kind === 'saving' ? 'Saving…' : save.kind === 'saved' ? 'Saved' : save.kind === 'error' ? save.message : ''}
+                  </span>
+                </div>
+                <textarea id="sc-note" value={draft.note} onChange={e => edit({ note: e.target.value })} onBlur={() => { void flush(); }} rows={3}
+                  placeholder="Optional. Shown under “Hi …,” in place of the standard opening line. e.g. Leads dipped while Meta reviewed the new ads; they're live again from Monday."
+                  className={`w-full resize-y rounded-md bg-slate-950 border px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-1 ${over ? 'border-red-500/60 focus:ring-red-400/60' : 'border-slate-700 focus:ring-emerald-400/60'}`} />
+                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                  <span className="mr-auto">{s.note ? `Last saved by ${s.note.updatedBy || 'unknown'} · ${when(s.note.updatedAt)}` : 'Just for this week. Saves on its own.'}</span>
+                  <span className={over ? 'text-red-300' : ''}>{draft.note.trim().length} / {NOTE_MAX}</span>
+                </div>
               </div>
-              <textarea id="sc-note" value={draft} onChange={e => onType(e.target.value)} onBlur={() => { void flush(); }} rows={3}
-                placeholder="Optional. Shown at the top of the email, under the greeting. e.g. Leads dipped while Meta reviewed the new ads; they're live again from Monday."
-                className={`w-full resize-y rounded-md bg-slate-950 border px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-1 ${over ? 'border-red-500/60 focus:ring-red-400/60' : 'border-slate-700 focus:ring-emerald-400/60'}`} />
-              <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
-                <span className="mr-auto">{s.note ? `Last saved by ${s.note.updatedBy || 'unknown'} · ${when(s.note.updatedAt)}` : 'Just for this week. Saves on its own.'}</span>
-                <span className={over ? 'text-red-300' : ''}>{draft.trim().length} / {NOTE_MAX}</span>
-              </div>
+
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-emerald-200 mb-2">Lines to include</legend>
+                {lines.length === 0 && <p className="text-xs text-slate-500">No suggested lines this week: nothing moved by 10% or more.</p>}
+                {lines.map(l => {
+                  const on = !draft.skipped.includes(l.key);
+                  return (
+                    <label key={l.key} className="flex items-start gap-2.5 text-sm cursor-pointer">
+                      <input type="checkbox" checked={on} onChange={e => toggleLine(l.key, e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500" />
+                      <span className={on ? 'text-slate-100' : 'text-slate-500 line-through'}>
+                        <span className={l.kind === 'good' ? 'text-emerald-300' : 'text-amber-300'}>{l.kind === 'good' ? 'What went well' : 'What to watch'}:</span> {l.text}
+                      </span>
+                    </label>
+                  );
+                })}
+                <div className="pt-1">
+                  <label htmlFor="sc-doing" className="block text-xs text-slate-400 mb-1">What we’re doing <span className="text-slate-600">(optional, one line)</span></label>
+                  <input id="sc-doing" type="text" value={draft.doing} onChange={e => edit({ doing: e.target.value })} onBlur={() => { void flush(); }}
+                    placeholder="e.g. Keeping the 30-Day Transformation campaign as it is while its cost per lead keeps falling."
+                    className={`w-full rounded-md bg-slate-950 border px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:ring-1 ${doingOver ? 'border-red-500/60 focus:ring-red-400/60' : 'border-slate-700 focus:ring-emerald-400/60'}`} />
+                  {doingOver && <p className="mt-1 text-[11px] text-red-300">{draft.doing.trim().length} / {DOING_MAX}</p>}
+                </div>
+              </fieldset>
             </div>}
             <div className="text-xs text-slate-300 bg-slate-900 border border-slate-800 rounded-lg p-3">
               <span className="text-slate-500">Subject: </span>{s.subject}
             </div>
             <iframe title={`Email preview for ${club.name}`} sandbox="" srcDoc={html}
-              className="w-full h-[1100px] rounded-lg bg-white border border-slate-800" />
+              className="w-full h-[1500px] rounded-lg bg-white border border-slate-800" />
             <div className="text-xs text-slate-400 bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
               <p className="font-semibold text-slate-200">Where these numbers come from</p>
               <p>Leads: {s.scorecard.sources.leads}</p>
               <p>Google: {s.scorecard.sources.google}</p>
               <p>Intro calls: {s.scorecard.sources.bookings}</p>
               {s.scorecard.sales && <p>Sales: the club’s sales tracker, since {s.scorecard.sales.totalSince}{s.scorecard.sales.valuePerSale ? `, at ${money(s.scorecard.sales.valuePerSale)} each (the dashboard’s value)` : ''}</p>}
+              {s.scorecard.sales?.monthCost !== null && s.scorecard.sales?.monthCost !== undefined && <p>Cost per new member: month so far, (Meta spend + GMN fee) ÷ sales, same as the CPA card</p>}
               <p>Ad data through: {s.scorecard.dataThrough || 'unknown'}</p>
             </div>
           </>}
