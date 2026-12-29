@@ -1384,6 +1384,18 @@ pool.query(`CREATE TABLE IF NOT EXISTS scorecard_notes (
   .then(() => pool.query(`ALTER TABLE scorecard_notes ADD COLUMN IF NOT EXISTS doing TEXT NOT NULL DEFAULT ''`))
   .catch(() => {});
 
+// Migration 072: weekly scorecard week + send settings (coach default, club override).
+pool.query(`CREATE TABLE IF NOT EXISTS scorecard_schedule (
+  scope       TEXT NOT NULL CHECK (scope IN ('coach', 'client')),
+  key         TEXT NOT NULL,
+  week_start  SMALLINT CHECK (week_start BETWEEN 0 AND 6),
+  send_day    SMALLINT CHECK (send_day BETWEEN 0 AND 6),
+  send_time   TEXT CHECK (send_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  updated_by  TEXT NOT NULL DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (scope, key)
+)`).catch(() => {});
+
 // Migration 065: coach board feature switches (superadmin-only, Admin → Settings).
 pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (
   key         TEXT PRIMARY KEY,

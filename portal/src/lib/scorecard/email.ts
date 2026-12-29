@@ -6,6 +6,7 @@
 // while a coach types a note or ticks the lines to include.
 import type { Scorecard } from './compute';
 import { formatRangeLabel } from '@/lib/coach/dateRange';
+import { isWeekLong } from './weeks';
 
 const C = {
   text: '#1c1530', secondary: '#5f5a73', muted: '#6b6580', panel: '#f6f4f9', border: '#e6e1ee',
@@ -38,19 +39,28 @@ export function scorecardSubject(s: Scorecard): string {
   if (s.week.leads !== null) parts.push(plural(s.week.leads, 'lead'));
   // All intro calls, as the canvas subject line; the tile splits out ad leads.
   if (s.week.bookingsTotal !== null) parts.push(plural(s.week.bookingsTotal, 'intro call'));
-  return `Your week at ${club}${parts.length ? ': ' + parts.join(', ') : ''}`;
+  const lead = isWeekLong(s.week) ? `Your week at ${club}` : `${club}, ${formatRangeLabel(s.week.since, s.week.until)}`;
+  return `${lead}${parts.length ? ': ' + parts.join(', ') : ''}`;
 }
 
 // ── Lines a coach picks from ("Lines to include") ──────────────────────────
+
+/** Words for the period: a 7-day week, or custom dates of another length. */
+function periodWords(s: Scorecard): { now: string; before: string; prev: string } {
+  return isWeekLong(s.week)
+    ? { now: 'this week', before: 'last week', prev: 'the week before' }
+    : { now: 'in these dates', before: 'the period before', prev: 'the same number of days before' };
+}
 
 export interface ScorecardLine { key: string; kind: 'good' | 'watch'; text: string }
 
 /** Suggested "what went well" / "what to watch" lines (changes of 10% or more). Keys are stable per kind of line. */
 export function suggestedLines(s: Scorecard): ScorecardLine[] {
   const out: ScorecardLine[] = [];
+  const pw = periodWords(s);
   const line = (key: string, pct: number | null, upIsGood: boolean, upText: string, downText: string, from: string, to: string) => {
     if (pct === null || Math.abs(pct) < 10) return;
-    out.push({ key, kind: (pct > 0) === upIsGood ? 'good' : 'watch', text: `${pct > 0 ? upText : downText} ${Math.abs(Math.round(pct))}% from last week (${from} → ${to}).` });
+    out.push({ key, kind: (pct > 0) === upIsGood ? 'good' : 'watch', text: `${pct > 0 ? upText : downText} ${Math.abs(Math.round(pct))}% from ${pw.before} (${from} → ${to}).` });
   };
   const w = s.week, p = s.prev;
   if (w.leads !== null && p.leads !== null) line('leads', s.change.leads, true, 'Leads rose', 'Leads fell', int(p.leads), int(w.leads));
@@ -59,7 +69,7 @@ export function suggestedLines(s: Scorecard): ScorecardLine[] {
   if (w.bookingsPaid !== null && w.bookingsTotal !== null && w.bookingsTotal - w.bookingsPaid > 0 && w.bookingsTotal >= 4 && (w.bookingsTotal - w.bookingsPaid) / w.bookingsTotal >= 0.3) {
     out.push({ key: 'calls_other', kind: 'watch', text: `${int(w.bookingsTotal - w.bookingsPaid)} of the ${int(w.bookingsTotal)} people who booked an intro call were not ad leads.` });
   }
-  if (s.sales && s.sales.week > 0) out.push({ key: 'sales', kind: 'good', text: `${plural(s.sales.week, 'new member')} from your ads this week.` });
+  if (s.sales && s.sales.week > 0) out.push({ key: 'sales', kind: 'good', text: `${plural(s.sales.week, 'new member')} from your ads ${pw.now}.` });
   if (s.pacing?.pct !== null && s.pacing?.pct !== undefined) {
     const m = monthName(s.pacing.monthLabel);
     if (s.pacing.pct > 125) out.push({ key: 'pacing', kind: 'watch', text: `Spend is ahead of plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
@@ -77,9 +87,9 @@ export function highlights(s: Scorecard, skipped: string[] = []): { good: string
 // ── Pieces ─────────────────────────────────────────────────────────────────
 
 /** "↓ 0.8% vs $1,190.97", coloured when up or down is good or bad for this number. */
-function changeLine(pct: number | null, before: string | null, upIsGood: boolean | null): string {
+function changeLine(pct: number | null, before: string | null, upIsGood: boolean | null, sameAs = 'same as last week'): string {
   if (pct === null) return `<div style="font-size:12px;color:${C.muted};">no comparison</div>`;
-  if (pct === 0) return `<div style="font-size:12px;color:${C.secondary};">same as last week</div>`;
+  if (pct === 0) return `<div style="font-size:12px;color:${C.secondary};">${sameAs}</div>`;
   const up = pct > 0;
   const color = upIsGood === null ? C.secondary : up === upIsGood ? C.good : C.bad;
   const weight = upIsGood === null ? 400 : 600;
@@ -161,6 +171,8 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
   const lines = suggestedLines(s).filter(l => !(opts.skipped || []).includes(l.key));
   const good = lines.filter(l => l.kind === 'good'), watch = lines.filter(l => l.kind === 'watch');
   const w = s.week, p = s.prev;
+  const pw = periodWords(s);
+  const nowTitle = isWeekLong(s.week) ? 'This week' : 'These dates';
 
   // ── Sales band ──
   const salesBand = s.sales ? `
@@ -169,9 +181,9 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
       <div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${C.bandText};margin:0 0 10px;">Sales from your GMN ads</div>
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
         <td width="50%" valign="top" style="padding:0 8px 0 0;">
-          <div style="font-size:12px;color:${C.bandText};">This week</div>
+          <div style="font-size:12px;color:${C.bandText};">${nowTitle}</div>
           <div style="font-size:28px;line-height:1.2;font-weight:700;">${int(s.sales.week)}</div>
-          <div style="font-size:12px;font-weight:600;color:${C.bandText};">${s.sales.week === s.sales.prevWeek ? 'same as last week' : `${s.sales.week > s.sales.prevWeek ? '↑' : '↓'} ${int(Math.abs(s.sales.week - s.sales.prevWeek))} vs last week`}</div>
+          <div style="font-size:12px;font-weight:600;color:${C.bandText};">${s.sales.week === s.sales.prevWeek ? `same as ${pw.before}` : `${s.sales.week > s.sales.prevWeek ? '↑' : '↓'} ${int(Math.abs(s.sales.week - s.sales.prevWeek))} vs ${pw.before}`}</div>
         </td>
         <td width="50%" valign="top">
           <div style="font-size:12px;color:${C.bandText};">In total</div>
@@ -193,7 +205,7 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
   <tr><td style="padding:0 16px 14px;">
     <div style="background:${C.panel};border-radius:12px;padding:16px;">
       <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${C.text};">${hi}</p>
-      <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${C.text};">${note ? esc(note).replace(/\n/g, '<br>') : `Here’s how your ads did from ${esc(range)}, compared with the week before.`}</p>
+      <p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${C.text};">${note ? esc(note).replace(/\n/g, '<br>') : `Here’s how your ads did from ${esc(range)}, compared with ${pw.prev}.`}</p>
       <p style="margin:0;font-size:13px;line-height:1.5;color:${C.secondary};">${coach ? `${esc(coach)}, your GMN coach` : 'Your GMN team'}</p>
     </div>
   </td></tr>`;
@@ -201,11 +213,11 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
   // ── Tiles ──
   const tiles = [
     // Spend going up or down isn't good or bad on its own.
-    tile('Ad spend', money(w.spend), changeLine(s.change.spend, money(p.spend), null)),
-    tile('Leads', w.leads === null ? '—' : int(w.leads), changeLine(s.change.leads, p.leads === null ? null : int(p.leads), true)),
-    tile('Cost per lead', w.cpl === null ? '—' : money(w.cpl), changeLine(s.change.cpl, p.cpl === null ? null : money(p.cpl), false)),
+    tile('Ad spend', money(w.spend), changeLine(s.change.spend, money(p.spend), null, `same as ${pw.before}`)),
+    tile('Leads', w.leads === null ? '—' : int(w.leads), changeLine(s.change.leads, p.leads === null ? null : int(p.leads), true, `same as ${pw.before}`)),
+    tile('Cost per lead', w.cpl === null ? '—' : money(w.cpl), changeLine(s.change.cpl, p.cpl === null ? null : money(p.cpl), false, `same as ${pw.before}`)),
     w.bookingsPaid !== null
-      ? tile('Calls from ad leads', int(w.bookingsPaid), changeLine(s.change.bookingsPaid, p.bookingsPaid === null ? null : int(p.bookingsPaid), true),
+      ? tile('Calls from ad leads', int(w.bookingsPaid), changeLine(s.change.bookingsPaid, p.bookingsPaid === null ? null : int(p.bookingsPaid), true, `same as ${pw.before}`),
         w.bookingsTotal !== null ? `<div style="font-size:12px;color:${C.secondary};">${plural(w.bookingsTotal, 'intro call')} in all</div>` : '')
       : tile('Intro calls', '—', `<div style="font-size:12px;color:${C.muted};">not tracked for this club yet</div>`),
   ];
@@ -244,7 +256,7 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
       </div>` : '';
   const weekLines = good.length || watch.length || doing ? `
   <tr><td style="padding:4px 16px 0;">
-    <div style="font-size:16px;font-weight:700;color:${C.text};margin:0 0 12px;">This week</div>
+    <div style="font-size:16px;font-weight:700;color:${C.text};margin:0 0 12px;">${nowTitle}</div>
     ${block('What went well', C.good, '✓', good.map(l => l.text))}
     ${block('What to watch', C.warn, '!', watch.map(l => l.text))}
     ${block('What we’re doing', C.brand, '→', doing ? [doing] : [])}

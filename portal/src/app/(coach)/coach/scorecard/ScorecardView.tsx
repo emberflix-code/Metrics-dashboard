@@ -1,17 +1,19 @@
 'use client';
 
-// Weekly scorecard review for coaches (release 1: preview only, nothing is
-// sent). One row per club for the picked Friday → Thursday week, loaded a few
-// at a time from /api/coach/clients/[id]/scorecard; click a row to see the
-// owner email exactly as it would look.
+// Weekly scorecard review for coaches (preview only, nothing is sent to
+// owners). One row per club for its own week (each club's start day: Friday
+// unless the club or its coach chose another), picked as "last finished week",
+// "1 week earlier"…; loaded a few at a time from
+// /api/coach/clients/[id]/scorecard. Click a row to see the owner email.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ScorecardWeek } from '@/lib/scorecard/weeks';
+import { recentWeeks, weekPatternLabel, type Weekday } from '@/lib/scorecard/weeks';
 import ScorecardModal, { fetchScorecard, type ScorecardResult } from '../_components/ScorecardModal';
 
-export interface ScorecardClub { id: string; name: string; coachName: string; marketingType: string; sortOrder: number }
+export interface ScorecardClub { id: string; name: string; coachName: string; marketingType: string; sortOrder: number; weekStart: Weekday }
 
 type Loaded = ScorecardResult;
-const CONCURRENCY = 3;
+const CONCURRENCY = 8;
+const WEEKS_BACK = 8;
 
 const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const int = (n: number) => n.toLocaleString('en-US');
@@ -32,11 +34,13 @@ function Cell({ value, pct, upIsGood }: { value: string | null; pct?: number | n
   );
 }
 
-export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus = null }: {
-  clubs: ScorecardClub[]; weeks: ScorecardWeek[]; isAdmin: boolean; coachNames: string[];
+export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames, focus = null }: {
+  clubs: ScorecardClub[]; isAdmin: boolean; coachNames: string[];
   focus?: { id: string; name: string } | null;
 }) {
-  const [week, setWeek] = useState(weeks[0]?.since || '');
+  // 0 = each club's last finished week, 1 = the week before, …
+  const [offset, setOffset] = useState(0);
+  const [clubs, setClubs] = useState(initialClubs);
   const [search, setSearch] = useState(focus?.name || '');
   const [coach, setCoach] = useState('');
   const [data, setData] = useState<Record<string, Loaded>>({}); // key `${week}:${clientId}`
@@ -52,26 +56,37 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
       .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   }, [clubs, search, coach]);
 
-  const load = useCallback(async (ids: string[], wk: string) => {
-    const todo = ids.filter(id => !queued.current.has(`${wk}:${id}`));
-    todo.forEach(id => queued.current.add(`${wk}:${id}`));
+  // Each club's week for the picked offset.
+  const weekOf = useCallback((c: ScorecardClub) => recentWeeks(offset + 1, c.weekStart)[offset], [offset]);
+  const keyOf = useCallback((c: ScorecardClub) => `${weekOf(c).since}:${c.id}`, [weekOf]);
+
+  const load = useCallback(async (items: ScorecardClub[]) => {
+    const todo = items.filter(c => !queued.current.has(keyOf(c)));
+    todo.forEach(c => queued.current.add(keyOf(c)));
     let next = 0;
     const worker = async () => {
       while (next < todo.length) {
-        const id = todo[next++];
-        const result = await fetchScorecard(id, wk);
-        setData(d => ({ ...d, [`${wk}:${id}`]: result }));
+        const c = todo[next++];
+        const key = keyOf(c);
+        const result = await fetchScorecard(c.id, weekOf(c).since);
+        setData(d => ({ ...d, [key]: result }));
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
-  }, []);
+  }, [keyOf, weekOf]);
 
-  useEffect(() => { if (week) load(visible.map(v => v.id), week); }, [week, visible, load]);
+  useEffect(() => { load(visible); }, [visible, load]);
 
-  const retry = (id: string) => { queued.current.delete(`${week}:${id}`); setData(d => { const n = { ...d }; delete n[`${week}:${id}`]; return n; }); load([id], week); };
-  const weekInfo = weeks.find(w => w.since === week);
+  const retry = (c: ScorecardClub) => { const k = keyOf(c); queued.current.delete(k); setData(d => { const n = { ...d }; delete n[k]; return n; }); load([c]); };
   const openClub = clubs.find(c => c.id === open);
-  const done = visible.filter(v => data[`${week}:${v.id}`]).length;
+  const done = visible.filter(v => data[keyOf(v)]).length;
+  // One start day for every club shown: label the weeks with dates; otherwise relatively.
+  const starts = Array.from(new Set(visible.map(v => v.weekStart)));
+  const shared = starts.length === 1 ? starts[0] : null;
+  const options = Array.from({ length: WEEKS_BACK }, (_, i) => ({
+    value: i,
+    label: shared !== null ? `${recentWeeks(i + 1, shared)[i].label}${i === 0 ? ' (last week)' : ''}` : i === 0 ? 'Last finished week (each club’s own)' : `${i} ${i === 1 ? 'week' : 'weeks'} before that`,
+  }));
 
   return (
     <div className="space-y-4">
@@ -81,12 +96,12 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
             <span aria-hidden="true">←</span> Back to coach board
           </a>
           <h1 className="text-xl font-semibold text-white mt-3">Weekly scorecard</h1>
-          <p className="text-xs text-slate-400 mt-0.5">Friday to Thursday. Preview only: nothing is sent to owners yet.</p>
+          <p className="text-xs text-slate-400 mt-0.5">{shared !== null ? `${weekPatternLabel(shared)} weeks.` : 'Each club’s own week (set in its scorecard → Week & send settings).'} Preview only: nothing is sent to owners yet.</p>
         </div>
         <label className="text-xs text-slate-400">Week
-          <select value={week} onChange={e => { setWeek(e.target.value); setOpen(null); }}
+          <select value={offset} onChange={e => { setOffset(Number(e.target.value)); setOpen(null); }}
             className="block mt-1 h-9 bg-slate-900 border border-slate-700 rounded-lg px-2 text-sm text-slate-100">
-            {weeks.map((w, i) => <option key={w.since} value={w.since}>{w.label}{i === 0 ? ' (last week)' : ''}</option>)}
+            {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
         {isAdmin && (
@@ -104,7 +119,7 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
         </label>
       </div>
 
-      <p className="text-xs text-slate-500" aria-live="polite">{weekInfo?.label} · {done < visible.length ? `Loading ${done} of ${visible.length} clubs…` : `${visible.length} ${visible.length === 1 ? 'club' : 'clubs'}`} · changes are vs the week before</p>
+      <p className="text-xs text-slate-500" aria-live="polite">{shared !== null && visible[0] ? `${weekOf(visible[0]).label} · ` : ''}{done < visible.length ? `Loading ${done} of ${visible.length} clubs…` : `${visible.length} ${visible.length === 1 ? 'club' : 'clubs'}`} · changes are vs the week before</p>
 
       <div className="coach-scroll overflow-x-auto border border-slate-800 rounded-xl bg-slate-950">
         <table className="w-full min-w-[1100px] text-sm">
@@ -124,7 +139,7 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
           <tbody className="text-xs">
             {visible.length === 0 && <tr><td colSpan={9} className="px-3 py-8 text-center text-slate-500">No clubs match.</td></tr>}
             {visible.map(club => {
-              const d = data[`${week}:${club.id}`];
+              const d = data[keyOf(club)];
               const s = d && 'scorecard' in d ? d.scorecard : null;
               return (
                 <tr key={club.id} onClick={() => setOpen(club.id)}
@@ -132,11 +147,12 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
                   <td className="px-3 py-2 align-top">
                     <button type="button" onClick={e => { e.stopPropagation(); setOpen(club.id); }} className="text-left text-sm text-slate-100 hover:text-emerald-300 hover:underline">{club.name}</button>
                     <span className="block text-[11px] text-slate-500">{club.coachName || 'No coach'}{club.marketingType ? ` · ${club.marketingType}` : ''}</span>
+                    {shared === null && <span className="block text-[11px] text-slate-500">{weekOf(club).label}</span>}
                   </td>
                   {!d && <td colSpan={8} className="px-3 py-2 text-slate-500 align-top">Loading…</td>}
                   {d && 'error' in d && (
                     <td colSpan={8} className="px-3 py-2 align-top text-red-300">
-                      {d.error} <button type="button" onClick={e => { e.stopPropagation(); retry(club.id); }} className="ml-2 underline text-slate-300">Retry</button>
+                      {d.error} <button type="button" onClick={e => { e.stopPropagation(); retry(club); }} className="ml-2 underline text-slate-300">Retry</button>
                     </td>
                   )}
                   {s && <>
@@ -161,8 +177,9 @@ export default function ScorecardView({ clubs, weeks, isAdmin, coachNames, focus
         </table>
       </div>
 
-      {open && openClub && <ScorecardModal club={openClub} weeks={weeks} initialWeek={week} onClose={() => setOpen(null)}
-        onNoteSaved={(id, wk) => setData(d => (d[`${wk}:${id}`] ? { ...d, [`${wk}:${id}`]: { ...d[`${wk}:${id}`] } } : d))} />}
+      {open && openClub && <ScorecardModal club={openClub} weekStart={openClub.weekStart} initialWeek={weekOf(openClub).since} onClose={() => setOpen(null)}
+        onNoteSaved={(id, wk) => setData(d => (d[`${wk}:${id}`] ? { ...d, [`${wk}:${id}`]: { ...d[`${wk}:${id}`] } } : d))}
+        onWeekStartChanged={(id, ws) => setClubs(cs => cs.map(c => (c.id === id ? { ...c, weekStart: ws } : c)))} />}
     </div>
   );
 }

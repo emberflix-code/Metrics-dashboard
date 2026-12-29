@@ -12,7 +12,7 @@ import GlossaryButton from '@/components/GlossaryButton';
 import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
 import ScorecardModal from './ScorecardModal';
-import { lastFullWeek } from '@/lib/scorecard/weeks';
+import type { Weekday } from '@/lib/scorecard/weeks';
 import type { Feature } from '@/lib/featureList';
 import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
@@ -51,8 +51,10 @@ export interface BoardClient {
   hasLeadsSheet: boolean;
   /** Who gets this client's email; null = not allowed to see it, or no login. */
   email: ClientEmail | null;
-  /** A coach note exists on last week's scorecard. */
+  /** A coach note exists on the club's last finished scorecard week. */
   hasScorecardNote: boolean;
+  /** First day of the club's scorecard week (0 = Sunday … 6 = Saturday). */
+  scorecardWeekStart: Weekday;
 }
 
 type Metrics = Record<string, number | null | undefined> & { error?: string };
@@ -150,9 +152,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const [showEmails, setShowEmails] = useState(false);
   const [emailClient, setEmailClient] = useState<BoardClient | null>(null);
   const [scorecardClient, setScorecardClient] = useState<BoardClient | null>(null);
-  // Notes saved in this session (for last week), over what the page loaded with.
+  // Notes saved in this session (for each club's last finished week), over what the page loaded with.
   const [noteEdits, setNoteEdits] = useState<Record<string, boolean>>({});
-  const lastWeek = useMemo(() => lastFullWeek().since, []);
+  // Week start days changed in the scorecard modal since the page loaded.
+  const [weekStartEdits, setWeekStartEdits] = useState<Record<string, Weekday>>({});
   // Changed since the page loaded.
   const [emailEdits, setEmailEdits] = useState<Record<string, ClientEmail>>({});
   const closeEmail = useCallback(() => setEmailClient(null), []);
@@ -209,9 +212,9 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const groups = useMemo(() => {
     const map = new Map<string, BoardClient[]>();
     for (const c of visible) { const k = groupKeyOf(c, groupBy); map.set(k, [...(map.get(k) || []), c]); }
-    // Same group order as Agency Overview: real types A→Z, then "No Dashboard",
-    // then clients with no type, rollups last.
-    const rank = (k: string) => (k.startsWith('Rollups') ? 3 : k.startsWith('(') ? 2 : k === 'No Dashboard' ? 1 : 0);
+    // PT Retainers first (user 2026-12-30), then the other types A→Z, then
+    // "No Dashboard", then clients with no type, rollups last.
+    const rank = (k: string) => (k.startsWith('Rollups') ? 3 : k.startsWith('(') ? 2 : k === 'No Dashboard' ? 1 : /^pt retainers?$/i.test(k.trim()) ? -1 : 0);
     const [sortKey, dir] = sort ? sort.split(':') : ['', 'asc'];
     const mul = dir === 'desc' ? -1 : 1;
     const cmp = (a: BoardClient, b: BoardClient) => {
@@ -855,7 +858,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}
-      {scorecardClient && <ScorecardModal club={scorecardClient} onClose={() => setScorecardClient(null)} onNoteSaved={(id, wk, has) => { if (wk === lastWeek) setNoteEdits(s => ({ ...s, [id]: has })); }} />}
+      {scorecardClient && <ScorecardModal club={scorecardClient} weekStart={weekStartEdits[scorecardClient.id] ?? scorecardClient.scorecardWeekStart}
+        onClose={() => setScorecardClient(null)}
+        onNoteSaved={(id, _wk, has, latest) => { if (latest) setNoteEdits(s => ({ ...s, [id]: has })); }}
+        onWeekStartChanged={(id, ws) => setWeekStartEdits(s => ({ ...s, [id]: ws }))} />}
       {emailClient?.email && <ClientEmailModal client={emailClient} initial={emailEdits[emailClient.id] ?? emailClient.email} onClose={closeEmail} onSaved={v => setEmailEdits(s => ({ ...s, [emailClient.id]: v }))} />}
       {insightsClient && <InsightsModal client={insightsClient} range={range} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsClient.id); }} />}
       <style>{`@keyframes coachload { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }

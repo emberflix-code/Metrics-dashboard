@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient } from '@/lib/coach/scope';
-import { weekFromSince } from '@/lib/scorecard/weeks';
+import { periodFromBody } from '@/lib/scorecard/weeks';
 import { cleanNote, cleanDoing, cleanSkipped, NOTE_MAX, DOING_MAX, saveNote } from '@/lib/scorecard/notes';
 import { coachFeaturesFor } from '@/lib/features';
 
 // Save the coach's note, the suggested lines they left out and their "What
-// we're doing" line for one club and one Friday → Thursday week; all empty
+// we're doing" line for one club and one scorecard period (keyed by its first
+// day; custom dates send { since, until }); all empty
 // deletes the row. Coaches only on their own clubs, admins on any (same gate
 // as the scorecard itself). CSRF: middleware rejects cross-origin writes.
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
@@ -15,8 +16,8 @@ export async function PUT(req: NextRequest, { params }: { params: { id: string }
   if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).scorecard_notes) return NextResponse.json({ error: 'Scorecard notes are turned off' }, { status: 403 });
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => null);
-  const week = body ? weekFromSince(body.week) : null;
-  if (!week) return NextResponse.json({ error: 'Pick a Friday-to-Thursday week that has ended' }, { status: 400 });
+  const week = periodFromBody(body);
+  if (!week) return NextResponse.json({ error: 'Pick dates that have ended: a 7-day week, or up to 31 days' }, { status: 400 });
   if (typeof body.note !== 'string') return NextResponse.json({ error: 'Invalid note' }, { status: 400 });
   const note = cleanNote(body.note);
   if (note.length > NOTE_MAX) return NextResponse.json({ error: `Keep the note under ${NOTE_MAX} characters` }, { status: 400 });

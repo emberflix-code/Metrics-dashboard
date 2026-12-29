@@ -720,52 +720,74 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
   const hit = _submissionsCache.get(cacheKey);
   if (hit && fresh(hit.expires, opts.maxAgeMs)) return hit.result;
 
+  // One download per location at a time: callers that ask while it runs share it.
+  const running = _submissionsInflight.get(cacheKey);
+  if (running) return running;
+  const p = downloadFormSubmissions(token, locationId, opts.startAt)
+    .then(result => { _submissionsCache.set(cacheKey, { expires: Date.now() + TTL_MS, result }); return result; })
+    .finally(() => { _submissionsInflight.delete(cacheKey); });
+  _submissionsInflight.set(cacheKey, p);
+  return p;
+}
+
+const _submissionsInflight = new Map<string, Promise<GhlFormSubmissionsFetchResult>>();
+// Pages fetched at once after the first. GHL allows 100 requests per 10 s per location.
+const SUBMISSION_PAGE_CONCURRENCY = 4;
+
+/** One page of /forms/submissions; throws GhlError on any refusal. */
+async function fetchSubmissionsPage(token: string, locationId: string, page: number, startAt: string, endAt: string): Promise<FormSubmissionsResponse> {
+  const url = new URL('https://services.leadconnectorhq.com/forms/submissions');
+  url.searchParams.set('locationId', locationId);
+  url.searchParams.set('page', String(page));
+  url.searchParams.set('limit', String(SUBMISSIONS_PAGE_LIMIT));
+  url.searchParams.set('startAt', startAt);
+  url.searchParams.set('endAt', endAt);
+
+  const res = await fetch(url.toString(), {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Version: '2021-07-28',
+      Accept: 'application/json',
+    },
+  });
+
+  if (res.status === 401) {
+    let detail = '';
+    try { detail = (await res.json())?.message || ''; } catch { /* ignore */ }
+    if (/scope/i.test(detail)) {
+      throw new GhlError('INSUFFICIENT_SCOPE', 'GHL token is missing required scope. Regenerate the Private Integration token in GHL Settings → Private Integrations with at least the forms.readonly scope.', 403);
+    }
+    throw new GhlError('INVALID_TOKEN', 'GHL token is invalid or expired.', 401);
+  }
+  if (res.status === 422) {
+    let detail = '';
+    try { detail = (await res.json())?.message || ''; } catch { /* ignore */ }
+    throw new GhlError('UPSTREAM_5XX', `GHL rejected the request: ${detail || '422'}`, 502);
+  }
+  if (res.status === 429) throw new GhlError('RATE_LIMIT', 'GHL API rate limit reached. Please wait a minute and reload.', 429);
+  if (res.status >= 500) throw new GhlError('UPSTREAM_5XX', `GHL API returned ${res.status}.`);
+
+  try { return await res.json() as FormSubmissionsResponse; } catch { throw new GhlError('UPSTREAM_5XX', 'GHL returned a malformed response.'); }
+}
+
+// The first page says how many submissions there are, so the rest are fetched
+// a few at a time instead of one after another (a busy club has 30+ pages:
+// 12–30 s in a row, Dec 2026). Pages are read in order, so the rows come out
+// exactly as the one-at-a-time loop gave them. Without a total it falls back
+// to following nextPage.
+async function downloadFormSubmissions(token: string, locationId: string, since: string | undefined): Promise<GhlFormSubmissionsFetchResult> {
   const rows: GhlFormSubmissionRow[] = [];
   let submissionsScanned = 0;
-  let page = 1;
   const [formNames, surveyRows] = await Promise.all([
     fetchGhlFormNames(token, locationId).catch(() => null),
-    fetchGhlAdSurveySubmissions(token, locationId, opts.startAt).catch(() => [] as GhlFormSubmissionRow[]),
+    fetchGhlAdSurveySubmissions(token, locationId, since).catch(() => [] as GhlFormSubmissionRow[]),
   ]);
-  const { startAt, endAt } = submissionsWindow(opts.startAt);
+  const { startAt, endAt } = submissionsWindow(since);
 
-  while (page <= MAX_SUBMISSION_PAGES) {
-    const url = new URL('https://services.leadconnectorhq.com/forms/submissions');
-    url.searchParams.set('locationId', locationId);
-    url.searchParams.set('page', String(page));
-    url.searchParams.set('limit', String(SUBMISSIONS_PAGE_LIMIT));
-    url.searchParams.set('startAt', startAt);
-    url.searchParams.set('endAt', endAt);
-
-    const res = await fetch(url.toString(), {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Version: '2021-07-28',
-        Accept: 'application/json',
-      },
-    });
-
-    if (res.status === 401) {
-      let detail = '';
-      try { detail = (await res.json())?.message || ''; } catch { /* ignore */ }
-      if (/scope/i.test(detail)) {
-        throw new GhlError('INSUFFICIENT_SCOPE', 'GHL token is missing required scope. Regenerate the Private Integration token in GHL Settings → Private Integrations with at least the forms.readonly scope.', 403);
-      }
-      throw new GhlError('INVALID_TOKEN', 'GHL token is invalid or expired.', 401);
-    }
-    if (res.status === 422) {
-      let detail = '';
-      try { detail = (await res.json())?.message || ''; } catch { /* ignore */ }
-      throw new GhlError('UPSTREAM_5XX', `GHL rejected the request: ${detail || '422'}`, 502);
-    }
-    if (res.status === 429) throw new GhlError('RATE_LIMIT', 'GHL API rate limit reached. Please wait a minute and reload.', 429);
-    if (res.status >= 500) throw new GhlError('UPSTREAM_5XX', `GHL API returned ${res.status}.`);
-
-    let json: FormSubmissionsResponse;
-    try { json = await res.json(); } catch { throw new GhlError('UPSTREAM_5XX', 'GHL returned a malformed response.'); }
-
+  /** Adds a page's rows; false when it was the last page. */
+  const take = (json: FormSubmissionsResponse): boolean => {
     const submissions = json.submissions || [];
-    if (submissions.length === 0) break;
+    if (submissions.length === 0) return false;
 
     for (const s of submissions) {
       if (!s.contactId || !s.createdAt) continue;
@@ -788,16 +810,30 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
         googleCampaignId: String(s.others?.eventData?.url_params?.gad_campaignid || '').replace(/\D/g, ''),
       });
     }
+    return !!json.meta?.nextPage && submissions.length >= SUBMISSIONS_PAGE_LIMIT;
+  };
 
-    if (!json.meta?.nextPage || submissions.length < SUBMISSIONS_PAGE_LIMIT) break;
-    page = json.meta.nextPage;
+  const first = await fetchSubmissionsPage(token, locationId, 1, startAt, endAt);
+  let more = take(first);
+  let page = 2;
+  const total = Number(first.meta?.total);
+  if (more && Number.isFinite(total) && total > SUBMISSIONS_PAGE_LIMIT) {
+    const last = Math.min(Math.ceil(total / SUBMISSIONS_PAGE_LIMIT), MAX_SUBMISSION_PAGES);
+    while (more && page <= last) {
+      const pages = Array.from({ length: Math.min(SUBMISSION_PAGE_CONCURRENCY, last - page + 1) }, (_, i) => page + i);
+      const batch = await Promise.all(pages.map(n => fetchSubmissionsPage(token, locationId, n, startAt, endAt)));
+      for (const json of batch) { more = take(json); page++; if (!more) break; }
+    }
+  }
+  // No total, or new submissions arrived while downloading: carry on one at a time.
+  while (more && page <= MAX_SUBMISSION_PAGES) {
+    more = take(await fetchSubmissionsPage(token, locationId, page, startAt, endAt));
+    page++;
   }
 
   rows.push(...surveyRows);
   submissionsScanned += surveyRows.length;
-  const result: GhlFormSubmissionsFetchResult = { rows, submissionsScanned };
-  _submissionsCache.set(cacheKey, { expires: Date.now() + TTL_MS, result });
-  return result;
+  return { rows, submissionsScanned };
 }
 
 // Without startAt/endAt GHL returns only about the last month of submissions

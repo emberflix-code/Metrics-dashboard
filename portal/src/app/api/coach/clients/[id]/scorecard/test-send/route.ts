@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient, loadCoachClients } from '@/lib/coach/scope';
-import { weekFromSince } from '@/lib/scorecard/weeks';
+import { periodFromBody } from '@/lib/scorecard/weeks';
 import { computeScorecard } from '@/lib/scorecard/compute';
 import { highlights, scorecardEmailHtml, scorecardSubject } from '@/lib/scorecard/email';
 import { getNote } from '@/lib/scorecard/notes';
@@ -30,8 +30,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!features.scorecard) return NextResponse.json({ error: 'The weekly scorecard is turned off' }, { status: 403 });
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
-  const week = body?.week ? weekFromSince(String(body.week)) : null;
-  if (!week) return NextResponse.json({ error: 'Pick a Friday-to-Thursday week that has ended' }, { status: 400 });
+  const week = periodFromBody(body);
+  if (!week) return NextResponse.json({ error: 'Pick dates that have ended: a 7-day week, or up to 31 days' }, { status: 400 });
 
   const client = (await loadCoachClients(ctx)).find(c => c.id === params.id);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

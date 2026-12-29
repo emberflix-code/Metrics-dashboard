@@ -5,8 +5,9 @@ import { isGoogleOnlyClient } from '@/lib/meta';
 import { deliveryAddress, getEmailSettings } from '@/lib/mailer';
 import { getStaff, can } from '@/lib/staffAuth';
 import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
-import { clientsWithNote } from '@/lib/scorecard/notes';
-import { lastFullWeek } from '@/lib/scorecard/weeks';
+import { clientsWithNoteOn } from '@/lib/scorecard/notes';
+import { getSchedules } from '@/lib/scorecard/schedule';
+import { FRIDAY, lastFullWeek } from '@/lib/scorecard/weeks';
 import { coachFeaturesFor } from '@/lib/features';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
@@ -31,9 +32,13 @@ export default async function CoachPage() {
 
   const canEmail = !ctx.isAdmin || can(me?.staff, 'clients.secrets');
   const features = await coachFeaturesFor(ctx.session, ctx.isAdmin);
-  // Dot on the Scorecard icon: clubs with a coach note for last week.
+  // Each club's scorecard week (its own setting, else its coach's default, else Friday → Thursday),
+  // and the dot on the Scorecard icon: clubs with a coach note for their last finished week.
+  const clubs = clients.filter(c => !c.isRollup);
+  const schedules = features.scorecard ? await getSchedules(clubs.map(c => ({ id: c.id, coachName: c.coachName }))).catch(() => null) : null;
+  const weekStartOf = (id: string) => schedules?.get(id)?.effective.weekStart ?? FRIDAY;
   const noted = new Set(features.scorecard_notes
-    ? await clientsWithNote(clients.filter(c => !c.isRollup).map(c => c.id), lastFullWeek().since).catch(() => [] as string[])
+    ? await clientsWithNoteOn(clubs.map(c => ({ clientId: c.id, since: lastFullWeek(weekStartOf(c.id)).since }))).catch(() => [] as string[])
     : []);
 
   const rows: BoardClient[] = clients.map(c => ({
@@ -63,6 +68,7 @@ export default async function CoachPage() {
     hasLeadsSheet: c.hasLeadsSheet,
     email: canEmail && c.loginEmail ? emailInfo(c, email?.blockedDomains ?? 'gmn.com') : null,
     hasScorecardNote: noted.has(c.id),
+    scorecardWeekStart: weekStartOf(c.id),
   }));
 
   if (!ctx.isAdmin && !ctx.coachName) {

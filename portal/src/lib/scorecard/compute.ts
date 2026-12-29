@@ -159,7 +159,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
           const untagged = await loadUntaggedLeadContext({ clientId: c.id, token, leads: leads.rows, submissions: subs.rows, leadsTag: cfg.ghl_leads_tag || '', since, until });
           return collectGhlLeads({ leads: leads.rows, submissions: subs.rows, leadsTag: cfg.ghl_leads_tag || '', timezone: ghlTz!, since, until, ...untagged }).length;
         };
-        return [await count(w.since, w.until), await count(p.since, p.until)];
+        return await Promise.all([count(w.since, w.until), count(p.since, p.until)]);
       } catch (err) {
         warnings.push(`GHL leads: ${(err instanceof Error ? err.message : 'failed').slice(0, 160)}`);
         return [null, null];

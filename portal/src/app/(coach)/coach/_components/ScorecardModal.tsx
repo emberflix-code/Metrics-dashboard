@@ -1,7 +1,9 @@
 'use client';
 
 // Weekly scorecard preview as a centred modal: the owner email for one club
-// and one Friday → Thursday week, exactly as it would look (nothing is sent).
+// and one week, exactly as it would look (nothing is sent). The week follows
+// the club's setting (Friday → Thursday unless the club or its coach chose
+// another start day, in "Week & send settings"); "Custom dates" picks 1–31 days.
 // Opened from the Scorecard button beside a club on the coach board and from
 // a row on /coach/scorecard. Results are cached per week + club for the
 // page's lifetime, so reopening or switching back to a week is instant.
@@ -11,7 +13,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Scorecard } from '@/lib/scorecard/compute';
-import { recentWeeks, type ScorecardWeek } from '@/lib/scorecard/weeks';
+import { FRIDAY, MAX_CUSTOM_DAYS, WEEKDAY_NAMES, recentWeeks, weekPatternLabel, type Weekday } from '@/lib/scorecard/weeks';
+import { boardToday, formatRangeLabel } from '@/lib/coach/dateRange';
+import { DEFAULT_SCHEDULE, timeLabel, type ClubSchedule, type ScheduleOverride } from '@/lib/scorecard/scheduleShared';
 import { scorecardEmailHtml, suggestedLines } from '@/lib/scorecard/email';
 
 export interface ScorecardNote { note: string; skipped: string[]; doing: string; updatedBy: string; updatedAt: string }
@@ -30,14 +34,22 @@ const fromNote = (n: ScorecardNote | null | undefined): Draft => (n ? { note: n.
 
 const cache = new Map<string, Promise<ScorecardResult>>();
 
-/** Fetch (once per page) the scorecard for a club and week. */
+// A period is a week's first day ("2026-12-11", 7 days) or custom dates ("2026-12-01..2026-12-14").
+const CUSTOM_SEP = '..';
+const periodBody = (period: string) => {
+  const [since, until] = period.split(CUSTOM_SEP);
+  return until ? { since, until } : { week: since };
+};
+const customLabel = (period: string) => { const [a, b] = period.split(CUSTOM_SEP); return formatRangeLabel(a, b); };
+
+/** Fetch (once per page) the scorecard for a club and period. */
 export function fetchScorecard(clientId: string, week: string, fresh = false): Promise<ScorecardResult> {
   const key = `${week}:${clientId}`;
   if (fresh) cache.delete(key);
   let p = cache.get(key);
   if (!p) {
     p = fetch(`/api/coach/clients/${encodeURIComponent(clientId)}/scorecard`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week }),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(periodBody(week)),
     })
       .then(async res => {
         const j = await res.json().catch(() => ({}));
@@ -55,7 +67,7 @@ const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDi
 
 async function putNote(clientId: string, week: string, d: Draft): Promise<ScorecardNote | null> {
   const res = await fetch(`/api/coach/clients/${encodeURIComponent(clientId)}/scorecard/note`, {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week, note: d.note, skipped: d.skipped, doing: d.doing }),
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...periodBody(week), note: d.note, skipped: d.skipped, doing: d.doing }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error || `Could not save (${res.status})`);
@@ -64,16 +76,26 @@ async function putNote(clientId: string, week: string, d: Draft): Promise<Scorec
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, onClose, onNoteSaved }: {
+export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY, initialWeek, onClose, onNoteSaved, onWeekStartChanged }: {
   club: { id: string; name: string };
-  weeks?: ScorecardWeek[];
+  /** First day of the club's scorecard week (its setting, else its coach's default, else Friday). */
+  weekStart?: Weekday;
   initialWeek?: string;
   onClose: () => void;
-  /** After a save: whether this club now has a written note for that week. */
-  onNoteSaved?: (clientId: string, week: string, hasNote: boolean) => void;
+  /** After a save: whether this club now has a written note for that period, and whether it's the club's last finished week. */
+  onNoteSaved?: (clientId: string, week: string, hasNote: boolean, latest: boolean) => void;
+  /** The club's week start day changed in the settings. */
+  onWeekStartChanged?: (clientId: string, weekStart: Weekday) => void;
 }) {
-  const [weeks] = useState(() => weeksProp?.length ? weeksProp : recentWeeks(8));
-  const [week, setWeek] = useState(initialWeek && weeks.some(w => w.since === initialWeek) ? initialWeek : weeks[0]?.since || '');
+  const [weekStart, setWeekStart] = useState<Weekday>(weekStartProp);
+  const weeks = useMemo(() => recentWeeks(8, weekStart), [weekStart]);
+  const [week, setWeek] = useState(() => {
+    const ws = recentWeeks(8, weekStartProp);
+    return initialWeek && (initialWeek.includes(CUSTOM_SEP) || ws.some(w => w.since === initialWeek)) ? initialWeek : ws[0]?.since || '';
+  });
+  const [customOpen, setCustomOpen] = useState(false);
+  const [custom, setCustom] = useState({ since: '', until: '', error: '' });
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [result, setResult] = useState<ScorecardResult | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -87,6 +109,8 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
   latest.current = { week, draft };
   const onSavedRef = useRef(onNoteSaved);
   onSavedRef.current = onNoteSaved;
+  const weekStartRef = useRef(weekStart);
+  weekStartRef.current = weekStart;
 
   /** Save the draft for its week if it differs from what is stored. */
   const flush = useCallback(async () => {
@@ -107,7 +131,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
         cached.html = scorecardEmailHtml(cached.scorecard, { logoUrl: cached.logoUrl, dashboardUrl: cached.dashboardUrl, note: saved?.note, skipped: saved?.skipped, doing: saved?.doing });
         if (latest.current.week === wk) setResult({ ...cached });
       }
-      onSavedRef.current?.(club.id, wk, !!saved?.note);
+      onSavedRef.current?.(club.id, wk, !!saved?.note, wk === recentWeeks(1, weekStartRef.current)[0]?.since);
       if (latest.current.week === wk) setSave({ kind: 'saved' });
     } catch (e) {
       setSave({ kind: 'error', message: e instanceof Error ? e.message : 'Could not save' });
@@ -152,6 +176,28 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     edit({ skipped: include ? skipped : [...skipped, key] }, 300);
   };
   const changeWeek = (wk: string) => { void flush(); setWeek(wk); };
+  const pickPeriod = (value: string) => {
+    if (value === '__custom') { setCustomOpen(true); setCustom(c => ({ ...c, error: '' })); return; }
+    setCustomOpen(false);
+    changeWeek(value);
+  };
+  const applyCustom = () => {
+    const { since, until } = custom;
+    if (!since || !until) return setCustom(c => ({ ...c, error: 'Pick both dates' }));
+    if (until < since) return setCustom(c => ({ ...c, error: 'The end date is before the start date' }));
+    const days = Math.round((Date.parse(until) - Date.parse(since)) / 86_400_000) + 1;
+    if (days > MAX_CUSTOM_DAYS) return setCustom(c => ({ ...c, error: `Pick up to ${MAX_CUSTOM_DAYS} days` }));
+    if (until >= boardToday()) return setCustom(c => ({ ...c, error: 'Pick dates that have ended (up to yesterday)' }));
+    setCustomOpen(false);
+    changeWeek(`${since}${CUSTOM_SEP}${until}`);
+  };
+  /** The club's week start changed: show its weeks and open the newest. */
+  const weekStartSaved = (ws: Weekday) => {
+    if (ws === weekStartRef.current) return;
+    setWeekStart(ws);
+    onWeekStartChanged?.(club.id, ws);
+    if (!week.includes(CUSTOM_SEP)) changeWeek(recentWeeks(1, ws)[0].since);
+  };
 
   /** Save any pending edits, then email this week's scorecard to the superadmin only. */
   const sendTest = async () => {
@@ -159,7 +205,7 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     try {
       await flush();
       const res = await fetch(`/api/coach/clients/${encodeURIComponent(club.id)}/scorecard/test-send`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ week }),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(periodBody(week)),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `Could not send (${res.status})`);
@@ -185,7 +231,8 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
     };
   }, []);
 
-  const weekInfo = weeks.find(w => w.since === week);
+  const isCustom = week.includes(CUSTOM_SEP);
+  const weekInfo = isCustom ? { since: week, label: customLabel(week) } : weeks.find(w => w.since === week);
   const s = result && 'scorecard' in result ? result : null;
   const lines = useMemo(() => (s ? suggestedLines(s.scorecard) : []), [s]);
   const html = useMemo(() => (s
@@ -202,17 +249,36 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
         <div className="flex flex-wrap items-start gap-3 px-5 pt-4 pb-3 border-b border-slate-800">
           <div className="min-w-0 mr-auto">
             <h2 id="sc-modal-h" className="text-base font-semibold text-white truncate">{club.name} — weekly scorecard</h2>
-            <p className="text-xs text-slate-500">Owner email preview · not sent</p>
+            <p className="text-xs text-slate-500">Owner email preview · not sent · weeks run {weekPatternLabel(weekStart)}</p>
           </div>
           <label className="flex items-center gap-2 text-xs text-slate-400">
-            <span>Week</span>
-            <select value={week} onChange={e => changeWeek(e.target.value)}
+            <span>{isCustom ? 'Dates' : 'Week'}</span>
+            <select value={customOpen ? '__custom' : week} onChange={e => pickPeriod(e.target.value)}
               className="h-8 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs text-slate-100">
               {weeks.map((w, i) => <option key={w.since} value={w.since}>{w.label}{i === 0 ? ' (last week)' : ''}</option>)}
+              {isCustom && <option value={week}>{customLabel(week)}</option>}
+              <option value="__custom">Custom dates…</option>
             </select>
           </label>
+          <button type="button" onClick={() => setSettingsOpen(o => !o)} aria-expanded={settingsOpen}
+            className={`h-8 px-2.5 rounded-lg border text-xs ${settingsOpen ? 'border-emerald-500/60 text-emerald-200 bg-emerald-500/10' : 'border-slate-700 text-slate-300 hover:text-white hover:border-slate-500'}`}>
+            Week &amp; send settings
+          </button>
           <button ref={closeRef} type="button" onClick={close} className="text-slate-400 hover:text-white text-2xl leading-none" aria-label="Close">×</button>
         </div>
+
+        {customOpen && (
+          <div className="flex flex-wrap items-end gap-2 px-5 py-3 border-b border-slate-800 bg-slate-900/60 text-xs text-slate-400">
+            <label>From<input type="date" value={custom.since} max={boardToday()} onChange={e => setCustom(c => ({ ...c, since: e.target.value, error: '' }))}
+              className="block mt-1 h-8 bg-slate-950 border border-slate-700 rounded-md px-2 text-slate-100 [color-scheme:dark]" /></label>
+            <label>To<input type="date" value={custom.until} max={boardToday()} onChange={e => setCustom(c => ({ ...c, until: e.target.value, error: '' }))}
+              className="block mt-1 h-8 bg-slate-950 border border-slate-700 rounded-md px-2 text-slate-100 [color-scheme:dark]" /></label>
+            <button type="button" onClick={applyCustom} className="h-8 px-3 rounded-md bg-emerald-600/80 hover:bg-emerald-600 text-white">Show</button>
+            <button type="button" onClick={() => setCustomOpen(false)} className="h-8 px-2 text-slate-400 hover:text-white">Cancel</button>
+            <span className={custom.error ? 'text-red-300' : 'text-slate-500'}>{custom.error || `Up to ${MAX_CUSTOM_DAYS} days, ending yesterday at the latest. Compared with the same number of days before.`}</span>
+          </div>
+        )}
+        {settingsOpen && <ScheduleSettings clientId={club.id} onWeekStart={weekStartSaved} />}
 
         <div className="overflow-y-auto px-5 py-4 space-y-4 coach-scroll" aria-live="polite">
           {!result && (
@@ -304,5 +370,108 @@ export default function ScorecardModal({ club, weeks: weeksProp, initialWeek, on
       </div>
     </div>,
     document.body,
+  );
+}
+
+// ── Week & send settings ────────────────────────────────────────────────────
+
+type Level = 'club' | 'coach';
+const DAY_OPTIONS = WEEKDAY_NAMES.map((n, i) => ({ value: String(i), label: n }));
+const toForm = (o: ScheduleOverride | null) => ({ weekStart: o?.weekStart ?? null, sendDay: o?.sendDay ?? null, sendTime: o?.sendTime ?? null });
+
+/** The club's own settings and its coach's default for all their clubs. */
+function ScheduleSettings({ clientId, onWeekStart }: { clientId: string; onWeekStart: (ws: Weekday) => void }) {
+  const [data, setData] = useState<{ schedule: ClubSchedule; canEditCoach: boolean } | null>(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState<Record<Level, ScheduleOverride>>({ club: toForm(null), coach: toForm(null) });
+  const [status, setStatus] = useState<Record<Level, string>>({ club: '', coach: '' });
+  const onWeekStartRef = useRef(onWeekStart);
+  onWeekStartRef.current = onWeekStart;
+
+  const take = useCallback((j: { schedule: ClubSchedule; canEditCoach: boolean }) => {
+    setData(j);
+    setForm({ club: toForm(j.schedule.club), coach: toForm(j.schedule.coachDefault) });
+    onWeekStartRef.current(j.schedule.effective.weekStart);
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/coach/clients/${encodeURIComponent(clientId)}/scorecard/schedule`, { cache: 'no-store' })
+      .then(async res => { const j = await res.json().catch(() => ({})); if (!live) return; if (!res.ok) setError(j.error || `Failed (${res.status})`); else take(j); })
+      .catch(() => { if (live) setError('Network error'); });
+    return () => { live = false; };
+  }, [clientId, take]);
+
+  const save = async (level: Level) => {
+    setStatus(st => ({ ...st, [level]: 'Saving…' }));
+    try {
+      const res = await fetch(`/api/coach/clients/${encodeURIComponent(clientId)}/scorecard/schedule`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ level, ...form[level] }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Could not save (${res.status})`);
+      take(j);
+      setStatus(st => ({ ...st, [level]: 'Saved' }));
+    } catch (e) {
+      setStatus(st => ({ ...st, [level]: e instanceof Error ? e.message : 'Could not save' }));
+    }
+  };
+
+  if (error) return <div className="px-5 py-3 border-b border-slate-800 text-xs text-red-300">{error}</div>;
+  if (!data) return <div className="px-5 py-3 border-b border-slate-800 text-xs text-slate-500">Loading settings…</div>;
+  const { schedule, canEditCoach } = data;
+  const coachDefaultDay = (k: 'weekStart' | 'sendDay') => {
+    const v = schedule.coachDefault?.[k];
+    return WEEKDAY_NAMES[v === null || v === undefined ? DEFAULT_SCHEDULE[k] : v];
+  };
+  const coachDefaultTime = timeLabel(schedule.coachDefault?.sendTime || DEFAULT_SCHEDULE.sendTime);
+  const set = (level: Level, patch: Partial<ScheduleOverride>) => { setForm(f => ({ ...f, [level]: { ...f[level], ...patch } })); setStatus(st => ({ ...st, [level]: '' })); };
+  const sel = 'h-8 bg-slate-950 border border-slate-700 rounded-md px-2 text-xs text-slate-100 disabled:opacity-50';
+
+  const row = (level: Level, title: string, hint: string, inherit: string | null, disabled: boolean) => {
+    const f = form[level];
+    const dayValue = (v: Weekday | null) => (v === null ? '' : String(v));
+    const parseDay = (v: string) => (v === '' ? null : (Number(v) as Weekday));
+    return (
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-44">
+          <div className="text-sm text-slate-100">{title}</div>
+          <div className="text-[11px] text-slate-500">{hint}</div>
+        </div>
+        <label className="text-[11px] text-slate-400">Week starts on
+          <select value={dayValue(f.weekStart)} disabled={disabled} onChange={e => set(level, { weekStart: parseDay(e.target.value) })} className={`block mt-1 ${sel}`}>
+            <option value="">{inherit ? `${inherit} (${coachDefaultDay('weekStart')})` : 'Friday (standard)'}</option>
+            {DAY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label} ({weekPatternLabel(Number(o.value) as Weekday)})</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] text-slate-400">Send on
+          <select value={dayValue(f.sendDay)} disabled={disabled} onChange={e => set(level, { sendDay: parseDay(e.target.value) })} className={`block mt-1 ${sel}`}>
+            <option value="">{inherit ? `${inherit} (${coachDefaultDay('sendDay')})` : 'Friday (standard)'}</option>
+            {DAY_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] text-slate-400">at
+          <span className="flex items-center gap-1 mt-1">
+            <input type="time" value={f.sendTime ?? ''} disabled={disabled} onChange={e => set(level, { sendTime: e.target.value || null })} className={`${sel} [color-scheme:dark]`} />
+            {f.sendTime === null && <span className="text-slate-500">{inherit ? `${inherit} (${coachDefaultTime})` : '8:00 AM (standard)'}</span>}
+          </span>
+        </label>
+        {!disabled && <button type="button" onClick={() => { void save(level); }} className="h-8 px-3 rounded-md border border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/10">Save</button>}
+        <span aria-live="polite" className={`text-[11px] ${/Saving|Saved/.test(status[level]) || !status[level] ? 'text-slate-400' : 'text-red-300'}`}>{status[level]}</span>
+      </div>
+    );
+  };
+
+  return (
+    <div className="px-5 py-3 border-b border-slate-800 bg-slate-900/60 space-y-3">
+      {row('club', 'This club', 'Leave a box on “coach default” to follow the coach.', 'Coach default', false)}
+      {schedule.coach
+        ? row('coach', `${schedule.coach}’s default`, canEditCoach ? 'For all their clubs that don’t set their own.' : 'Only this coach or an admin can change it.', null, !canEditCoach)
+        : <p className="text-[11px] text-slate-500">This club has no coach, so only its own settings apply.</p>}
+      <p className="text-[11px] text-slate-500">
+        Now: weeks run {weekPatternLabel(schedule.effective.weekStart)}, sent {WEEKDAY_NAMES[schedule.effective.sendDay]} at {timeLabel(schedule.effective.sendTime)} club time.
+        Emails aren’t sent automatically yet: the send day and time are kept for when they are.
+      </p>
+    </div>
   );
 }

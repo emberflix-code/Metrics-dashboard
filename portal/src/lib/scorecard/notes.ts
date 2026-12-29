@@ -1,5 +1,5 @@
 // Coach input on the weekly scorecard (scorecard_notes, migrations 062 + 069):
-// one row per club per Friday → Thursday week, keyed by the week's Friday.
+// one row per club per scorecard period, keyed by its first day.
 //   note           — shown under the greeting ('' = none)
 //   skipped_lines  — keys of suggested lines the coach left out of the email
 //   doing          — the coach's "What we're doing" line ('' = none)
@@ -43,6 +43,16 @@ export async function clientsWithNote(clientIds: string[], weekSince: string): P
   if (!clientIds.length) return [];
   const rows = await query<{ client_id: string }>(
     `SELECT client_id FROM scorecard_notes WHERE week_since = $1 AND client_id = ANY($2::uuid[]) AND note <> ''`, [weekSince, clientIds]);
+  return rows.map(r => r.client_id);
+}
+
+/** Of the given (club, week) pairs, the club ids that have a written note for their week. */
+export async function clientsWithNoteOn(pairs: { clientId: string; since: string }[]): Promise<string[]> {
+  if (!pairs.length) return [];
+  const rows = await query<{ client_id: string }>(
+    `SELECT n.client_id FROM scorecard_notes n
+       JOIN unnest($1::uuid[], $2::date[]) AS p(client_id, week_since) ON p.client_id = n.client_id AND p.week_since = n.week_since
+      WHERE n.note <> ''`, [pairs.map(p => p.clientId), pairs.map(p => p.since)]);
   return rows.map(r => r.client_id);
 }
 
