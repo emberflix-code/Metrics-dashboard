@@ -1,16 +1,16 @@
-// Today's leads of one club, read live from GHL. Same rule as the dashboards'
+// How many leads one club has today, read live from GHL. Same rule as the dashboards'
 // GHL Leads card (lib/ghl.ts collectGhlLeads); only the reads are narrowed to
 // the last days, so it takes seconds. Server only.
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { addDays, BOARD_TZ } from '@/lib/coach/dateRange';
-import { BOOKING_TAG, collectGhlLeads, dayInTimezone, fetchGhlFormSubmissions, fetchGhlLeads, resolveGhlTimezone } from '@/lib/ghl';
+import { collectGhlLeads, dayInTimezone, fetchGhlFormSubmissions, fetchGhlLeads, resolveGhlTimezone } from '@/lib/ghl';
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
 
 /** Opening it again within a minute reuses the last read. */
 const MAX_AGE_MS = 60_000;
 
-export interface LeadsToday { day: string; timezone: string; leads: { name: string; booked: boolean; google: boolean }[] }
+export interface LeadsToday { day: string; timezone: string; count: number }
 
 /** null = the club has no GHL connection. `googleOnly` = only leads that came from Google Ads. */
 export async function loadLeadsToday(clientId: string, googleOnly: boolean): Promise<LeadsToday | null> {
@@ -25,8 +25,7 @@ export async function loadLeadsToday(clientId: string, googleOnly: boolean): Pro
     fetchGhlFormSubmissions({ token, locationId: c.loc, startAt: addDays(day, -2), maxAgeMs: MAX_AGE_MS }),
   ]);
   const untagged = await loadUntaggedLeadContext({ clientId, token, leads: contacts.rows, submissions: subs.rows, leadsTag, since: day, until: day });
-  const leads = collectGhlLeads({ leads: contacts.rows, submissions: subs.rows, leadsTag, timezone, since: day, until: day, ...untagged })
-    .filter(e => !googleOnly || !!e.contact?.fromGoogle)
-    .map(e => ({ name: e.name || 'No name', booked: (e.contact?.tags || []).some(t => t.toLowerCase() === BOOKING_TAG.toLowerCase()), google: !!e.contact?.fromGoogle }));
-  return { day, timezone, leads };
+  const count = collectGhlLeads({ leads: contacts.rows, submissions: subs.rows, leadsTag, timezone, since: day, until: day, ...untagged })
+    .filter(e => !googleOnly || !!e.contact?.fromGoogle).length;
+  return { day, timezone, count };
 }

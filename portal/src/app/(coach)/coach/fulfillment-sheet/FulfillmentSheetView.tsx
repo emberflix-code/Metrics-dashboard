@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, CallRow, LaunchRow, FulfillmentSheet } from '@/lib/fulfillmentSheet/board';
 import type { ClubBookings, Count } from '@/lib/fulfillmentSheet/bookings';
 import type { DayRange, Tier } from '@/lib/fulfillmentSheet/rules';
@@ -8,7 +8,6 @@ import { cplLimits } from '@/lib/coach/cplBands';
 import { formatRangeLabel, parseDay } from '@/lib/coach/dateRange';
 import InsightsModal from '../_components/InsightsModal';
 import { openClientDashboard } from '../_components/openDashboard';
-import LeadsTodayModal from './LeadsTodayModal';
 
 type Tab = Block | 'launches';
 type Basis = keyof Count;
@@ -53,13 +52,21 @@ function BookingCell({ row, club, basis, field, loading, shared }: { row: CallRo
   );
 }
 
-/** Opens the club's leads so far today; shows the count once read. */
-function TodayCell({ row, count, onOpen }: { row: CallRow; count?: number; onOpen: () => void }) {
+/** One club's leads so far today: a number once read, or what went wrong. */
+type TodayRead = { count?: number; error?: string };
+
+/** Reads the club's leads so far today and shows the number in the row. */
+function TodayCell({ row, read, shared, onRead }: { row: CallRow; read?: TodayRead; shared: boolean; onRead: () => void }) {
   if (!row.hasGhl) return <span className="text-slate-600" title="No GHL connection">—</span>;
+  const busy = !!read && read.count === undefined && !read.error;
   return (
-    <button type="button" onClick={onOpen} aria-label={`See today’s leads for ${row.name}`} title="See today’s leads, live from GHL" className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-1 text-slate-300 hover:border-slate-500 hover:text-white">
+    <button type="button" onClick={onRead} disabled={busy} aria-busy={busy} aria-label={`See today’s leads for ${row.name}`} title={read?.error || `Today’s leads, live from GHL${shared ? ' (club total)' : ''}`} className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-1 text-slate-300 hover:border-slate-500 hover:text-white">
       <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
-      {count !== undefined && <span className="font-semibold text-white tabular-nums">{count}</span>}
+      <span role="status" className="empty:hidden">
+        {busy && <span className="block h-3.5 w-3.5 rounded-full border-2 border-slate-600 border-t-slate-200 animate-spin motion-reduce:animate-none"><span className="sr-only">Reading GHL</span></span>}
+        {read?.count !== undefined && <span className="font-semibold text-white tabular-nums">{read.count}</span>}
+        {read?.error && <span className="text-xs text-red-300">Try again<span className="sr-only">: {read.error}</span></span>}
+      </span>
     </button>
   );
 }
@@ -68,7 +75,7 @@ const todayKey = (r: CallRow) => `${r.block === 'google' ? 'google' : 'all'}:${r
 
 function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today, onToday, onInsights }: {
   tier: typeof TIERS[number]; rows: CallRow[]; block: Block; books: Record<string, ClubBookings> | null; loading: boolean; basis: Basis; sharedIds: Set<string>;
-  today: Record<string, number>; onToday: (r: CallRow) => void; onInsights: (r: CallRow) => void;
+  today: Record<string, TodayRead>; onToday: (r: CallRow) => void; onInsights: (r: CallRow) => void;
 }) {
   if (!rows.length) return null;
   const { yellowFrom, redFrom } = cplLimits(block === 'alloy' ? 'Alloy' : '');
@@ -114,7 +121,7 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today,
                     <td className={`${td} text-right tabular-nums`}><BookingCell {...cell} field="sps" /></td>
                   </>}
                   {tier.key !== 'none' && <>
-                    <td className={`${td} text-right`}><TodayCell row={r} count={today[todayKey(r)]} onOpen={() => onToday(r)} /></td>
+                    <td className={`${td} text-right`}><TodayCell row={r} read={today[todayKey(r)]} shared={block !== 'google' && shared} onRead={() => onToday(r)} /></td>
                     {block !== 'google' && <td className={`${td} text-right`}>{r.clientId && <button type="button" onClick={() => onInsights(r)} className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white">Insights</button>}</td>}
                   </>}
                 </tr>
@@ -250,19 +257,27 @@ export default function FulfillmentSheetView() {
   const [coach, setCoach] = useState('');
   const [basis, setBasis] = useState<Basis>('week');
   // Today's leads per club, filled in as the eye buttons are used.
-  const [today, setToday] = useState<Record<string, number>>({});
-  const [leadsOf, setLeadsOf] = useState<{ key: string; clientId: string; name: string; google: boolean; shared: boolean } | null>(null);
+  const [today, setToday] = useState<Record<string, TodayRead>>({});
+  const loadNo = useRef(0); // a read started before Refresh must not fill the new sheet
   const [insightsOf, setInsightsOf] = useState<{ id: string; name: string; leadsSource: string } | null>(null);
-  const closeLeads = useCallback(() => setLeadsOf(null), []);
   const closeInsights = useCallback(() => setInsightsOf(null), []);
-  const leadsKey = leadsOf?.key;
-  const onCount = useCallback((n: number) => { if (leadsKey) setToday(t => ({ ...t, [leadsKey]: n })); }, [leadsKey]);
+  const readToday = async (r: CallRow) => {
+    if (!r.clientId) return;
+    const key = todayKey(r), no = loadNo.current;
+    const put = (v: TodayRead) => { if (loadNo.current === no) setToday(t => ({ ...t, [key]: v })); };
+    put({});
+    try {
+      const res = await fetch('/api/coach/fulfillment-sheet/leads-today', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId: r.clientId, google: r.block === 'google' }) });
+      const j = await res.json();
+      put(res.ok ? { count: j.count } : { error: j.error || 'GHL couldn’t be read.' });
+    } catch { put({ error: 'Could not reach the server.' }); }
+  };
 
   useEffect(() => { try { if (localStorage.getItem(BASIS_KEY) === 'made') setBasis('made'); } catch { /* storage blocked */ } }, []);
   const pickBasis = (b: Basis) => { setBasis(b); try { localStorage.setItem(BASIS_KEY, b); } catch { /* storage blocked */ } };
 
   const load = useCallback(async () => {
-    setLoading(true); setError(''); setBooksError(''); setBooks(null); setToday({});
+    setLoading(true); setError(''); setBooksError(''); setBooks(null); setToday({}); loadNo.current++;
     try {
       const r = await fetch('/api/coach/fulfillment-sheet');
       const j = await r.json();
@@ -350,7 +365,7 @@ export default function FulfillmentSheetView() {
             <TierSummary rows={rows.filter(r => r.block === tab)} />
             <CoachHealth rows={rows.filter(r => r.block === tab)} only={coach} onPick={setCoach} />
             {TIERS.map(t => <TierTable key={t.key} tier={t} block={tab} rows={rows.filter(r => r.block === tab && r.tier === t.key)} books={books} loading={loading} basis={basis} sharedIds={sharedIds} today={today}
-              onToday={r => r.clientId && setLeadsOf({ key: todayKey(r), clientId: r.clientId, name: r.name, google: r.block === 'google', shared: r.block !== 'google' && sharedIds.has(r.clientId) })}
+              onToday={r => { void readToday(r); }}
               onInsights={r => r.clientId && setInsightsOf({ id: r.clientId, name: r.name, leadsSource: r.leadsSource })} />)}
             {!count(tab) && <p className="text-sm text-slate-400">No active clubs here.</p>}
             {tab !== 'google' && <p className="text-xs text-slate-500">Bookings and SPS count only people with our ad lead tag, each person once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out.</p>}
@@ -363,7 +378,6 @@ export default function FulfillmentSheetView() {
             <ul className="list-disc pl-5 text-slate-400 space-y-0.5">{data.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>
           </section>
         )}
-        {leadsOf && <LeadsTodayModal club={leadsOf} onCount={onCount} onClose={closeLeads} />}
         {insightsOf && <InsightsModal client={insightsOf} range={`custom:${data.spendDays.since}:${data.spendDays.until}`} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsOf.id); }} />}
       </>}
     </div>
