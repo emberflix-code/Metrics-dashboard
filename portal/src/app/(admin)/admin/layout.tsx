@@ -2,6 +2,7 @@ import { query } from '@/lib/db';
 import { requireStaffPage } from '@/lib/staffAuth';
 import { featuresFor } from '@/lib/features';
 import { ADMIN_PAGES, hasAny, type Permission } from '@/lib/permissions';
+import { openTechAlertCount } from '@/lib/techLogs/read';
 import AdminNav from './AdminNav';
 import MarketerNav from '@/app/(marketer)/marketer/_components/MarketerNav';
 import { getServerSession } from 'next-auth';
@@ -22,6 +23,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const features = await featuresFor({ email: staff.email, isAdmin: true });
   const marketerOnly = !ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
 
+  const techAlerts = features.tech_logs && !marketerOnly ? await openTechAlertCount() : 0;
   const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
   const version = process.env.NEXT_PUBLIC_VERSION;
   const sha = process.env.NEXT_PUBLIC_BUILD_SHA || 'dev';
@@ -38,7 +40,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="min-h-screen bg-slate-950 lg:flex">
       {marketerOnly
         ? <MarketerNav email={staff.email} showCoach={hasAny(staff.perms, 'coach.view')} />
-        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showClientCheck={features.client_check} showBuild={features.build_dashboard} />}
+        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showClientCheck={features.client_check} showBuild={features.build_dashboard} showTechLogs={features.tech_logs} techAlerts={techAlerts} />}
       <div className="flex-1 min-w-0">{children}</div>
     </div>
     </>

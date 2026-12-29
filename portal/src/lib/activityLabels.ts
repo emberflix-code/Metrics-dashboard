@@ -7,6 +7,7 @@ const ADMIN_PAGES: Record<string, string> = {
   '/admin': 'Admin · Clients list',
   '/admin/overview': 'Admin · Agency Overview',
   '/admin/monitoring': 'Admin · Monitoring',
+  '/admin/tech-logs': 'Admin · Tech logs',
   '/admin/client-check': 'Admin · Client check',
   '/admin/build-dashboard': 'Admin · Build dashboard',
   '/admin/booking-calendars': 'Admin · Booking calendars',

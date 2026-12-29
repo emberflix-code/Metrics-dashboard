@@ -19,5 +19,7 @@ export async function register() {
     startDailySyncScheduler();
     const { startQaReminderScheduler } = await import('./lib/qaReminder');
     startQaReminderScheduler();
+    const { startTechLogsScheduler } = await import('./lib/techLogs/scheduler');
+    startTechLogsScheduler();
   }
 }
