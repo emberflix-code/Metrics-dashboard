@@ -6,6 +6,9 @@ import type { ClubBookings, Count } from '@/lib/fulfillmentSheet/bookings';
 import type { DayRange, Tier } from '@/lib/fulfillmentSheet/rules';
 import { cplLimits } from '@/lib/coach/cplBands';
 import { formatRangeLabel, parseDay } from '@/lib/coach/dateRange';
+import InsightsModal from '../_components/InsightsModal';
+import { openClientDashboard } from '../_components/openDashboard';
+import LeadsTodayModal from './LeadsTodayModal';
 
 type Tab = Block | 'launches';
 type Basis = keyof Count;
@@ -50,8 +53,22 @@ function BookingCell({ row, club, basis, field, loading, shared }: { row: CallRo
   );
 }
 
-function TierTable({ tier, rows, block, books, loading, basis, sharedIds }: {
+/** Opens the club's leads so far today; shows the count once read. */
+function TodayCell({ row, count, onOpen }: { row: CallRow; count?: number; onOpen: () => void }) {
+  if (!row.hasGhl) return <span className="text-slate-600" title="No GHL connection">—</span>;
+  return (
+    <button type="button" onClick={onOpen} aria-label={`See today’s leads for ${row.name}`} title="See today’s leads, live from GHL" className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 px-2 py-1 text-slate-300 hover:border-slate-500 hover:text-white">
+      <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+      {count !== undefined && <span className="font-semibold text-white tabular-nums">{count}</span>}
+    </button>
+  );
+}
+
+const todayKey = (r: CallRow) => `${r.block === 'google' ? 'google' : 'all'}:${r.clientId}`;
+
+function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today, onToday, onInsights }: {
   tier: typeof TIERS[number]; rows: CallRow[]; block: Block; books: Record<string, ClubBookings> | null; loading: boolean; basis: Basis; sharedIds: Set<string>;
+  today: Record<string, number>; onToday: (r: CallRow) => void; onInsights: (r: CallRow) => void;
 }) {
   if (!rows.length) return null;
   const { yellowFrom, redFrom } = cplLimits(block === 'alloy' ? 'Alloy' : '');
@@ -64,12 +81,13 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds }: {
         <span className="text-sm text-slate-400">{rows.length} · {rule}</span>
       </h2>
       <div className={`overflow-x-auto rounded-lg border border-slate-800 border-l-4 ${tier.border} bg-slate-900/60`}>
-        <table className="w-full text-sm min-w-[860px]">
+        <table className="w-full text-sm min-w-[1000px]">
           <thead><tr className="border-b border-slate-800 text-left">
             <th className={th}>Club</th><th className={th}>Coach</th>
             <th className={`${th} text-right`}>CPL</th><th className={`${th} text-right`}>Last week</th><th className={`${th} text-right`}>Spend</th><th className={`${th} text-right`}>Leads</th>
             {block === 'clubs' && <><th className={`${th} text-right`} title="Open appointment hours Monday–Friday, from the club's GHL booking calendar">Hours</th><th className={`${th} text-right`}>Bookings</th></>}
             {block === 'alloy' && <><th className={`${th} text-right`}>Calls</th><th className={`${th} text-right`} title="Starting Point Sessions">SPS</th></>}
+            {tier.key !== 'none' && <><th className={`${th} text-right`} title="Leads so far today, live from GHL">Leads today</th>{block !== 'google' && <th className={th}><span className="sr-only">Insights</span></th>}</>}
           </tr></thead>
           <tbody>
             {rows.map(r => {
@@ -94,6 +112,10 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds }: {
                   {block === 'alloy' && <>
                     <td className={`${td} text-right tabular-nums`}><BookingCell {...cell} field="bookings" /></td>
                     <td className={`${td} text-right tabular-nums`}><BookingCell {...cell} field="sps" /></td>
+                  </>}
+                  {tier.key !== 'none' && <>
+                    <td className={`${td} text-right`}><TodayCell row={r} count={today[todayKey(r)]} onOpen={() => onToday(r)} /></td>
+                    {block !== 'google' && <td className={`${td} text-right`}>{r.clientId && <button type="button" onClick={() => onInsights(r)} className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white">Insights</button>}</td>}
                   </>}
                 </tr>
               );
@@ -123,6 +145,46 @@ function TierSummary({ rows }: { rows: CallRow[] }) {
         <div className="text-sm text-slate-400 tabular-nums"><dt className="inline">With spend</dt> <dd className="inline text-slate-200">{spending}{n('none') > 0 && <span className="text-slate-400"> · {n('none')} with no spend, not in the %</span>}</dd></div>
       </dl>
       {spending > 0 && <div aria-hidden className="mt-3 flex h-2 gap-0.5 overflow-hidden rounded-full">{shown.filter(t => n(t.key)).map(t => <span key={t.key} className={t.dot} style={{ flexGrow: n(t.key), flexBasis: 0 }} />)}</div>}
+    </section>
+  );
+}
+
+/** CPL health: each coach's clubs per tier, most red first. A club with two coaches counts for both. */
+function CoachHealth({ rows, only, onPick }: { rows: CallRow[]; only: string; onPick: (coach: string) => void }) {
+  const by = new Map<string, CallRow[]>();
+  for (const r of rows) {
+    const names = r.coach.split(',').map(n => n.trim()).filter(Boolean);
+    for (const n of names.length ? names : ['']) if (!only || n === only) by.set(n, [...(by.get(n) || []), r]);
+  }
+  const tiers = TIERS.filter(t => t.key !== 'none');
+  const list = Array.from(by.entries()).map(([name, all]) => {
+    const n = (t: Tier) => all.filter(r => r.tier === t).length;
+    const spending = all.length - n('none');
+    return { name, n, spending, none: n('none'), share: (t: Tier) => (spending ? (n(t) / spending) * 100 : 0) };
+  }).sort((a, b) => b.share('red') - a.share('red') || b.share('yellow') - a.share('yellow') || a.name.localeCompare(b.name));
+  if (!list.length) return null;
+  return (
+    <section aria-labelledby="cpl-health">
+      <h2 id="cpl-health" className="mb-2 text-base font-semibold text-white">CPL health <span className="text-sm font-normal text-slate-400">by coach, % of their clubs with spend</span></h2>
+      <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/60">
+        <table className="w-full min-w-[760px] text-sm">
+          <thead><tr className="border-b border-slate-800 text-left">
+            <th className={th}>Coach</th>{tiers.map(t => <th key={t.key} className={`${th} text-right`}><span className={t.text}>{t.label}</span></th>)}
+            <th className={`${th} text-right`}>With spend</th><th className={`${th} text-right`}>No spend</th><th className={`${th} w-[26%]`}><span className="sr-only">Share</span></th>
+          </tr></thead>
+          <tbody>
+            {list.map(c => (
+              <tr key={c.name} className="border-b border-slate-800/60 last:border-0">
+                <td className={`${td} whitespace-nowrap`}>{c.name && !only ? <button type="button" onClick={() => onPick(c.name)} title={`Show only ${c.name}’s clubs`} className="font-medium text-slate-100 hover:text-blue-300 hover:underline">{c.name}</button> : <span className="font-medium text-slate-100">{c.name || 'No coach set'}</span>}</td>
+                {tiers.map(t => <td key={t.key} className={`${td} text-right tabular-nums whitespace-nowrap`}><span className="font-semibold text-white">{c.n(t.key)}</span> <span className="text-slate-400">{c.share(t.key).toFixed(2)}%</span></td>)}
+                <td className={`${td} text-right tabular-nums text-slate-300`}>{c.spending}</td>
+                <td className={`${td} text-right tabular-nums text-slate-400`}>{c.none || '—'}</td>
+                <td className={`${td} align-middle`}>{c.spending > 0 && <div aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full">{tiers.filter(t => c.n(t.key)).map(t => <span key={t.key} className={t.dot} style={{ flexGrow: c.n(t.key), flexBasis: 0 }} />)}</div>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }
@@ -187,12 +249,20 @@ export default function FulfillmentSheetView() {
   const [tab, setTab] = useState<Tab>('clubs');
   const [coach, setCoach] = useState('');
   const [basis, setBasis] = useState<Basis>('week');
+  // Today's leads per club, filled in as the eye buttons are used.
+  const [today, setToday] = useState<Record<string, number>>({});
+  const [leadsOf, setLeadsOf] = useState<{ key: string; clientId: string; name: string; google: boolean; shared: boolean } | null>(null);
+  const [insightsOf, setInsightsOf] = useState<{ id: string; name: string; leadsSource: string } | null>(null);
+  const closeLeads = useCallback(() => setLeadsOf(null), []);
+  const closeInsights = useCallback(() => setInsightsOf(null), []);
+  const leadsKey = leadsOf?.key;
+  const onCount = useCallback((n: number) => { if (leadsKey) setToday(t => ({ ...t, [leadsKey]: n })); }, [leadsKey]);
 
   useEffect(() => { try { if (localStorage.getItem(BASIS_KEY) === 'made') setBasis('made'); } catch { /* storage blocked */ } }, []);
   const pickBasis = (b: Basis) => { setBasis(b); try { localStorage.setItem(BASIS_KEY, b); } catch { /* storage blocked */ } };
 
   const load = useCallback(async () => {
-    setLoading(true); setError(''); setBooksError(''); setBooks(null);
+    setLoading(true); setError(''); setBooksError(''); setBooks(null); setToday({});
     try {
       const r = await fetch('/api/coach/fulfillment-sheet');
       const j = await r.json();
@@ -278,7 +348,10 @@ export default function FulfillmentSheetView() {
         ) : (
           <div className="space-y-6">
             <TierSummary rows={rows.filter(r => r.block === tab)} />
-            {TIERS.map(t => <TierTable key={t.key} tier={t} block={tab} rows={rows.filter(r => r.block === tab && r.tier === t.key)} books={books} loading={loading} basis={basis} sharedIds={sharedIds} />)}
+            <CoachHealth rows={rows.filter(r => r.block === tab)} only={coach} onPick={setCoach} />
+            {TIERS.map(t => <TierTable key={t.key} tier={t} block={tab} rows={rows.filter(r => r.block === tab && r.tier === t.key)} books={books} loading={loading} basis={basis} sharedIds={sharedIds} today={today}
+              onToday={r => r.clientId && setLeadsOf({ key: todayKey(r), clientId: r.clientId, name: r.name, google: r.block === 'google', shared: r.block !== 'google' && sharedIds.has(r.clientId) })}
+              onInsights={r => r.clientId && setInsightsOf({ id: r.clientId, name: r.name, leadsSource: r.leadsSource })} />)}
             {!count(tab) && <p className="text-sm text-slate-400">No active clubs here.</p>}
             {tab !== 'google' && <p className="text-xs text-slate-500">Bookings and SPS count only people with our ad lead tag, each person once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out.</p>}
           </div>
@@ -290,6 +363,8 @@ export default function FulfillmentSheetView() {
             <ul className="list-disc pl-5 text-slate-400 space-y-0.5">{data.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>
           </section>
         )}
+        {leadsOf && <LeadsTodayModal club={leadsOf} onCount={onCount} onClose={closeLeads} />}
+        {insightsOf && <InsightsModal client={insightsOf} range={`custom:${data.spendDays.since}:${data.spendDays.until}`} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsOf.id); }} />}
       </>}
     </div>
   );

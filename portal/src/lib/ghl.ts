@@ -79,6 +79,8 @@ export class GhlError extends Error {
 
 // 5-minute cache keyed by token-hash only. Bookings don't change minute-to-minute.
 const TTL_MS = 5 * 60 * 1000;
+/** Is a cached read still usable, optionally with a shorter age limit than TTL_MS? */
+const fresh = (expires: number, maxAgeMs = TTL_MS) => expires - TTL_MS + Math.min(maxAgeMs, TTL_MS) > Date.now();
 const _cache = new Map<string, { expires: number; result: GhlFetchResult }>();
 
 // GHL contact shape (only the fields we read). All optional because the API
@@ -441,7 +443,7 @@ export interface GhlLeadsFetchResult {
 
 const _leadsCache = new Map<string, { expires: number; result: GhlLeadsFetchResult }>();
 
-export async function fetchGhlLeads(opts: { token: string; locationId?: string; leadsTag?: string }): Promise<GhlLeadsFetchResult> {
+export async function fetchGhlLeads(opts: { token: string; locationId?: string; leadsTag?: string; maxAgeMs?: number }): Promise<GhlLeadsFetchResult> {
   const { token } = opts;
   if (!token) throw new GhlError('NO_TOKEN', 'GHL token is not configured for this client.', 400);
 
@@ -453,7 +455,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
   const tagFilter = parseLeadsTags(opts.leadsTag || '');
   const cacheKey = `${hashToken(token)}|${locationId}|${tagFilter.join('|')}`;
   const hit = _leadsCache.get(cacheKey);
-  if (hit && hit.expires > Date.now()) return hit.result;
+  if (hit && fresh(hit.expires, opts.maxAgeMs)) return hit.result;
 
   const rows: GhlLeadRow[] = [];
   let contactsScanned = 0;
@@ -690,7 +692,8 @@ const MAX_SUBMISSION_PAGES = 50; // 50 × 100 = 5000 submissions — safety cap,
 
 const _submissionsCache = new Map<string, { expires: number; result: GhlFormSubmissionsFetchResult }>();
 
-export async function fetchGhlFormSubmissions(opts: { token: string; locationId?: string }): Promise<GhlFormSubmissionsFetchResult> {
+/** `startAt` (YYYY-MM-DD) reads only submissions since that day; the full history takes a long time at busy clubs. */
+export async function fetchGhlFormSubmissions(opts: { token: string; locationId?: string; startAt?: string; maxAgeMs?: number }): Promise<GhlFormSubmissionsFetchResult> {
   const { token } = opts;
   if (!token) throw new GhlError('NO_TOKEN', 'GHL token is not configured for this client.', 400);
 
@@ -699,18 +702,18 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
     throw new GhlError('NO_TOKEN', 'GHL location ID is required. Paste it in the admin form next to the PIT.', 400);
   }
 
-  const cacheKey = `${hashToken(token)}|${locationId}`;
+  const cacheKey = `${hashToken(token)}|${locationId}|${opts.startAt || ''}`;
   const hit = _submissionsCache.get(cacheKey);
-  if (hit && hit.expires > Date.now()) return hit.result;
+  if (hit && fresh(hit.expires, opts.maxAgeMs)) return hit.result;
 
   const rows: GhlFormSubmissionRow[] = [];
   let submissionsScanned = 0;
   let page = 1;
   const [formNames, surveyRows] = await Promise.all([
     fetchGhlFormNames(token, locationId).catch(() => null),
-    fetchGhlAdSurveySubmissions(token, locationId).catch(() => [] as GhlFormSubmissionRow[]),
+    fetchGhlAdSurveySubmissions(token, locationId, opts.startAt).catch(() => [] as GhlFormSubmissionRow[]),
   ]);
-  const { startAt, endAt } = submissionsWindow();
+  const { startAt, endAt } = submissionsWindow(opts.startAt);
 
   while (page <= MAX_SUBMISSION_PAGES) {
     const url = new URL('https://services.leadconnectorhq.com/forms/submissions');
@@ -786,8 +789,8 @@ export async function fetchGhlFormSubmissions(opts: { token: string; locationId?
 // Without startAt/endAt GHL returns only about the last month of submissions
 // (Kelowna Downtown 2026-12-09: 131 vs 841 since 2025), so a returning lead
 // in an older range never counted. Newest first, capped at MAX_SUBMISSION_PAGES.
-function submissionsWindow(): { startAt: string; endAt: string } {
-  return { startAt: '2024-01-01', endAt: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) };
+function submissionsWindow(startAt = '2024-01-01'): { startAt: string; endAt: string } {
+  return { startAt, endAt: new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10) };
 }
 
 // Some locations' ad funnels use a GHL SURVEY, not a form (BeMore Boot Camp:
@@ -797,7 +800,7 @@ function submissionsWindow(): { startAt: string; endAt: string } {
 // surveys scope just contributes nothing. "Google Review form" surveys etc.
 // don't match.
 const AD_SURVEY_NAME_RE = /\bad\s*(survey\s*)?form\b|\bad\s*survey\b/i;
-async function fetchGhlAdSurveySubmissions(token: string, locationId: string): Promise<GhlFormSubmissionRow[]> {
+async function fetchGhlAdSurveySubmissions(token: string, locationId: string, since?: string): Promise<GhlFormSubmissionRow[]> {
   const headers = { Authorization: `Bearer ${token}`, Version: '2021-07-28', Accept: 'application/json' };
   const listRes = await fetch(`https://services.leadconnectorhq.com/surveys/?locationId=${encodeURIComponent(locationId)}`, { headers });
   if (!listRes.ok) return [];
@@ -805,7 +808,7 @@ async function fetchGhlAdSurveySubmissions(token: string, locationId: string): P
   const adSurveys = new Map((list.surveys || []).filter(s => s.id && AD_SURVEY_NAME_RE.test(String(s.name || ''))).map(s => [s.id as string, String(s.name).trim()] as const));
   if (!adSurveys.size) return [];
 
-  const { startAt, endAt } = submissionsWindow();
+  const { startAt, endAt } = submissionsWindow(since);
   const rows: GhlFormSubmissionRow[] = [];
   for (let page = 1; page <= MAX_SUBMISSION_PAGES;) {
     const url = new URL('https://services.leadconnectorhq.com/surveys/submissions');

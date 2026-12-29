@@ -22,6 +22,8 @@ export type Block = 'clubs' | 'alloy' | 'google';
 export interface CallRow {
   id: string; name: string; clientId: string | null; block: Block; tier: Tier; coach: string; offer: string; budget: number | null;
   cpl: number | null; trend: string; lastCpl: number | null; lastTrend: string; spend: number; leads: number; adsPaused: boolean;
+  /** The club's dashboard has a GHL connection (today's leads can be read). */
+  hasGhl: boolean; leadsSource: string;
 }
 export interface LaunchRow {
   id: string; name: string; date: string; kind: 'Campaign' | 'Google Ads' | 'Reactivation'; build: string; clientStatus: string; offer: string; budget: number | null; coach: string;
@@ -69,7 +71,7 @@ export async function loadFulfillmentSheet(ctx: CoachContext, token: string, tod
   const checks: string[] = [];
   for (const i of items) {
     const google = i.groupId === GROUP.google;
-    const clientId = matchClub(i.name, dashboards)?.id ?? null;
+    const club = matchClub(i.name, dashboards), clientId = club?.id ?? null;
     if (!mine(i, clientId)) continue;
     const spend = spendOf(i);
     const label = google ? `${i.name} (Google Ads)` : i.name;
@@ -84,7 +86,7 @@ export async function loadFulfillmentSheet(ctx: CoachContext, token: string, tod
     rows.push({
       id: i.id, name: i.name, clientId, block: google ? 'google' : /^\s*alloy\b/i.test(i.name) ? 'alloy' : 'clubs', tier: tierOf(i.name, cpl, spend),
       coach: i.v[COL.coach] || '', offer: offerOf(i.v), budget: num(i.v[COL.budget]), cpl, trend: i.v[COL.trend] || '', lastCpl: num(i.v[COL.lastCpl]),
-      lastTrend: i.v[COL.lastTrend] || '', spend, leads: num(i.v[COL.leads]) || 0, adsPaused,
+      lastTrend: i.v[COL.lastTrend] || '', spend, leads: num(i.v[COL.leads]) || 0, adsPaused, hasGhl: !!club?.hasGhlToken, leadsSource: club?.leadsSource || 'meta',
     });
   }
   // Worst first, as on the sheet.
