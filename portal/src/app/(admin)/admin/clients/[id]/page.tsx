@@ -1,4 +1,5 @@
 import { requireStaffPage, can } from '@/lib/staffAuth';
+import { canSee } from '@/lib/features';
 import { redirect } from 'next/navigation';
 import { query } from '@/lib/db';
 import CampaignFilterForm from './CampaignFilterForm';
@@ -145,6 +146,7 @@ interface BmConnectionRow {
 export default async function ClientDetailPage({ params }: { params: { id: string } }) {
   const staff = await requireStaffPage('clients.view');
   const canEdit = can(staff, 'clients.edit');
+  const showBuild = await canSee('build_dashboard', { email: staff.email, isAdmin: true });
   const canAccounts = can(staff, 'clients.accounts');
   const canSecrets = can(staff, 'clients.secrets');
   const canImpersonate = can(staff, 'clients.impersonate');
@@ -496,6 +498,7 @@ export default async function ClientDetailPage({ params }: { params: { id: strin
               />
               <Divider />
               <SubHead title="GoHighLevel" desc={<>GHL Private Integration token for leads and bookings. Bookings count contacts tagged <span className="font-mono text-slate-300">booked appointment</span> within 30 days of opt-in.</>} />
+              {showBuild && canEdit && !client.has_ghl_token && <p className="mb-4"><a href={`/admin/clients/${client.id}/connect-ghl`} className="inline-block px-4 py-2 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg">Connect GHL step by step</a></p>}
               <GhlConfigForm
                 clientId={client.id}
                 hasToken={!!client.has_ghl_token}

@@ -18,7 +18,7 @@ function Section({ title, help, count, tone, empty, children }: { title: string;
   );
 }
 
-function MissingRow({ c, canCreate }: { c: MissingClub; canCreate: boolean }) {
+function MissingRow({ c, canCreate, canBuild }: { c: MissingClub; canCreate: boolean; canBuild: boolean }) {
   return (
     <li className="py-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
@@ -28,14 +28,14 @@ function MissingRow({ c, canCreate }: { c: MissingClub; canCreate: boolean }) {
           <p className="text-xs text-slate-400 mt-1">Similar name here: {c.similar.map((s, i) => <span key={s.id}>{i > 0 && ', '}<a className={linkCls} href={`/admin/clients/${s.id}`}>{s.name}</a></span>)}. If it’s the same club, make the names match.</p>
         )}
       </div>
-      {c.inactive
+      {canBuild ? <a className="px-3 py-1.5 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg" href={`/admin/build-dashboard?club=${c.itemId}`}>{c.inactive ? 'Turn it on' : 'Build dashboard'}</a> : c.inactive
         ? <a className={`text-sm ${linkCls}`} href={`/admin/clients/${c.inactive.id}`}>Open its inactive dashboard</a>
         : canCreate && <a className={`text-sm ${linkCls}`} href={`/admin/clients/new?name=${encodeURIComponent(c.name)}`}>Create dashboard</a>}
     </li>
   );
 }
 
-export default function ClientCheckView({ canCreate }: { canCreate: boolean }) {
+export default function ClientCheckView({ canCreate, canBuild, canConnect }: { canCreate: boolean; canBuild: boolean; canConnect: boolean }) {
   const [data, setData] = useState<ClientCheck | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,7 +79,7 @@ export default function ClientCheckView({ canCreate }: { canCreate: boolean }) {
             </dl>
 
             <Section title="No dashboard yet" count={data.missing.length} tone="red" help="Active on monday, with no active dashboard here." empty="Every active client on monday has a dashboard.">
-              {data.missing.map((c, i) => <MissingRow key={i} c={c} canCreate={canCreate} />)}
+              {data.missing.map((c, i) => <MissingRow key={i} c={c} canCreate={canCreate} canBuild={canBuild} />)}
             </Section>
 
             <Section title="Dashboard not fully set up" count={data.gaps.length} tone="amber" help="Red items stop the dashboard from showing its numbers. The rest still need filling in." empty="Every active client’s dashboard is fully set up.">
@@ -90,7 +90,7 @@ export default function ClientCheckView({ canCreate }: { canCreate: boolean }) {
                     {c.gaps.map(g => (
                       <li key={g.text} className="text-xs flex items-start gap-2">
                         <span aria-hidden="true" className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${g.level === 'must' ? 'bg-red-400' : 'bg-slate-500'}`} />
-                        <span className={g.level === 'must' ? 'text-red-300' : 'text-slate-400'}>{g.text}. <a className={linkCls} href={`/admin/clients/${c.id}#${g.section}`}>Fix</a></span>
+                        <span className={g.level === 'must' ? 'text-red-300' : 'text-slate-400'}>{g.text}. <a className={linkCls} href={canConnect && g.text === 'GHL isn’t connected' ? `/admin/clients/${c.id}/connect-ghl` : `/admin/clients/${c.id}#${g.section}`}>{canConnect && g.text === 'GHL isn’t connected' ? 'Connect GHL' : 'Fix'}</a></span>
                       </li>
                     ))}
                   </ul>
@@ -108,7 +108,7 @@ export default function ClientCheckView({ canCreate }: { canCreate: boolean }) {
             </Section>
 
             <Section title="Launching soon, no dashboard yet" count={data.upcoming.length} tone="slate" help="“Not Ready To Go Live” on monday. Build these before their launch date." empty="Every club getting ready to launch has a dashboard.">
-              {data.upcoming.map((c, i) => <MissingRow key={i} c={c} canCreate={canCreate} />)}
+              {data.upcoming.map((c, i) => <MissingRow key={i} c={c} canCreate={canCreate} canBuild={canBuild} />)}
             </Section>
             {data.skipped.length > 0 && <p className="text-xs text-slate-400">Left out, because Omega clubs don’t get their own dashboard: {data.skipped.join(', ')}.</p>}
           </div>

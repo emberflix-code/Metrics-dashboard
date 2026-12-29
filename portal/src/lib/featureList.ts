@@ -24,6 +24,11 @@ export const FEATURES = {
     description: 'Admin page comparing the active clients on monday.com with the dashboards here, and listing dashboards that aren’t fully set up. Uses the monday.com token.',
     requires: null,
   },
+  build_dashboard: {
+    label: 'Build dashboard',
+    description: 'Build dashboard button and page: makes a client dashboard from its monday.com details, updates existing clients from monday.com, and leads into Connect GHL. Each part still needs its own permission (create clients, edit settings). Uses the monday.com token.',
+    requires: null,
+  },
   scorecard: {
     label: 'Weekly scorecard',
     description: 'Chart icon beside each club on the coach board, the scorecard modal, the Weekly scorecard page and its header button.',

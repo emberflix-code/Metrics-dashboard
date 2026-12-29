@@ -13,7 +13,7 @@ import { matchClub, similarClubs } from '@/lib/fulfillmentSheet/rules';
 
 export const SPEND_DAYS = 14;
 export interface ClubRef { id: string; name: string }
-export interface MissingClub { name: string; status: string; group: string; spend: number; launch: string; inactive: ClubRef | null; similar: ClubRef[] }
+export interface MissingClub { itemId: string; name: string; status: string; group: string; spend: number; launch: string; inactive: ClubRef | null; similar: ClubRef[] }
 export interface UnlistedClub extends ClubRef { status: string; spend: number }
 /** must = the dashboard can't show its numbers; setup = it works, something is still to be filled in. */
 export interface Gap { level: 'must' | 'setup'; text: string; section: string }
@@ -30,6 +30,21 @@ export interface ClientCheck {
 const num = (s: string | undefined) => Number((s || '').replace(/,/g, '')) || 0;
 const money = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+const spendOf = (i: MondayItem) => num(i.v[COL.spend]);
+
+/** What counts as active / launching / an Omega club among the client-group rows. */
+export function mondayRules(items: MondayItem[]) {
+  const isGoogle = (i: MondayItem) => i.groupId === GROUP.google;
+  // Google rows keep their status after the ads stop, so those need spend to count (as on the Fulfillment sheet).
+  const isOn = (i: MondayItem) => isActiveBuild(i.v[COL.build]) && (!isGoogle(i) || spendOf(i) > 0);
+  const isUpcoming = (i: MondayItem) => /^not ready to go live$/i.test(i.v[COL.build] || '');
+  // Omega clubs don't get their own dashboard (user, 2026-12-29). monday doesn't always say Omega
+  // (Belmont Ave.), so an Anytime Fitness club that is only in the Google group counts as one too.
+  const inClientGroup = items.filter(i => !isGoogle(i));
+  const isOmega = (i: MondayItem) => /\bomega\b/i.test(i.name) || (isGoogle(i) && /^\s*anytime fitness\b/i.test(i.name) && !matchClub(i.name, inClientGroup));
+  return { isGoogle, isOn, isUpcoming, isOmega };
+}
+
 export async function runClientCheck(token: string): Promise<ClientCheck> {
   const until = addDays(boardToday(), -1), since = addDays(until, -(SPEND_DAYS - 1));
   const [items, clients, extra] = await Promise.all([
@@ -43,16 +58,7 @@ export async function runClientCheck(token: string): Promise<ClientCheck> {
   const metrics = await computeBoardMetrics(active, ['spend', 'g_spend', 'total_spend'], since, until);
   const more = new Map(extra.map(e => [e.id, e]));
 
-  const isGoogle = (i: MondayItem) => i.groupId === GROUP.google;
-  const spendOf = (i: MondayItem) => num(i.v[COL.spend]);
-  // Google rows keep their status after the ads stop, so those need spend to count (as on the Fulfillment sheet).
-  const isOn = (i: MondayItem) => isActiveBuild(i.v[COL.build]) && (!isGoogle(i) || spendOf(i) > 0);
-  const isUpcoming = (i: MondayItem) => /^not ready to go live$/i.test(i.v[COL.build] || '');
-
-  // Omega clubs don't get their own dashboard (user, 2026-12-29). monday doesn't always say Omega
-  // (Belmont Ave.), so an Anytime Fitness club that is only in the Google group counts as one too.
-  const inClientGroup = items.filter(i => !isGoogle(i));
-  const isOmega = (i: MondayItem) => /\bomega\b/i.test(i.name) || (isGoogle(i) && /^\s*anytime fitness\b/i.test(i.name) && !matchClub(i.name, inClientGroup));
+  const { isGoogle, isOn, isUpcoming, isOmega } = mondayRules(items);
   const skipped: string[] = [];
 
   const byClient = new Map<string, MondayItem[]>();
@@ -61,7 +67,7 @@ export async function runClientCheck(token: string): Promise<ClientCheck> {
   const describe = (i: MondayItem): MissingClub => {
     const off = matchClub(i.name, inactive);
     return {
-      name: i.name, status: i.v[COL.build] || '', group: i.groupTitle, spend: spendOf(i), launch: (i.v[COL.launch] || '').slice(0, 10),
+      itemId: i.id, name: i.name, status: i.v[COL.build] || '', group: i.groupTitle, spend: spendOf(i), launch: (i.v[COL.launch] || '').slice(0, 10),
       inactive: off && { id: off.id, name: off.name }, similar: similarClubs(i.name, active).map(c => ({ id: c.id, name: c.name })),
     };
   };
