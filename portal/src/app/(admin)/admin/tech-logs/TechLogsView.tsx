@@ -2,8 +2,9 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ClientCombobox from '@/components/ClientCombobox';
-import { KINDS, KIND_LABEL, type Change, type Kind, type TechAlert, type TechEvent, type TechLogsPage } from '@/lib/techLogs/shared';
+import { KINDS, KIND_LABEL, type Change, type Kind, type TechEvent, type TechLogsPage } from '@/lib/techLogs/shared';
 // Same look as Marketing logs: its clock, day labels and avatars.
+import { ImpactPanel, Problems, SetupCheck, useQa, WeeklyReview, type ProblemFilter } from './QaViews';
 import { Avatar, dayLabel, ET, fmtClock, fmtEt } from '../marketing-logs/logUi';
 
 type Area = Kind | 'other';
@@ -112,41 +113,18 @@ function ImportBox({ clubs, onDone }: { clubs: { id: string; name: string }[]; o
   );
 }
 
-function Problems({ alerts, canOpenClient }: { alerts: TechAlert[]; canOpenClient: boolean }) {
-  const open = alerts.filter(a => !a.closedAt), fixed = alerts.filter(a => a.closedAt);
-  const table = (rows: TechAlert[]) => (
-    <div className="rounded-xl border border-slate-800 overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-400"><tr>
-          <th className="w-40 px-3 py-2 text-left whitespace-nowrap">First seen (ET)</th><th className="px-3 py-2 text-left">Problem</th></tr></thead>
-        <tbody>{rows.map(a => (
-          <tr key={a.id} className={`border-t border-slate-800 align-top ${a.closedAt ? '' : 'shadow-[inset_3px_0_0_0_rgb(248_113_113)]'}`}>
-            <td className="px-3 py-2.5 text-xs text-slate-400 whitespace-nowrap">{fmtEt(a.openedAt)}{a.closedAt && <span className="block text-emerald-300">fixed by {fmtEt(a.closedAt)}</span>}</td>
-            <td className="px-3 py-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {canOpenClient && a.clientId ? <a href={`/admin/clients/${a.clientId}`} className="font-semibold text-slate-100 hover:text-blue-300 hover:underline">{a.club}</a> : <span className="font-semibold text-slate-100">{a.club}</span>}
-                <span className={`rounded-full border px-1.5 text-[10px] ${a.kind === 'leads' ? 'border-red-500/40 bg-red-500/10 text-red-200' : 'border-amber-500/40 bg-amber-500/10 text-amber-200'}`}>{a.kind === 'leads' ? 'Leads not arriving' : 'Connection'}</span>
-              </div>
-              <p className="mt-1 text-xs text-slate-300">{a.message}</p>
-            </td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-  );
-  return (
-    <div className="space-y-4">
-      {open.length ? table(open) : <p className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-10 text-center text-sm text-slate-400">No problems. Facebook and Instagram connections look fine, and leads are reaching GHL.</p>}
-      {fixed.length > 0 && <section className="space-y-2"><h2 className="text-sm font-semibold text-slate-300">Fixed in the last 14 days</h2>{table(fixed)}</section>}
-    </div>
-  );
-}
-
 interface Group { key: string; id: string; clientId: string | null; name: string; events: TechEvent[]; people: string[] }
 interface DayGroup { day: string; label: string; events: TechEvent[]; groups: Group[] }
 
-export default function TechLogsView({ canRun, canOpenClient }: { canRun: boolean; canOpenClient: boolean }) {
-  const [tab, setTab] = useState<'changes' | 'problems'>('changes');
+type Tab = 'changes' | 'problems' | 'setup' | 'week';
+const TABS: [Tab, string][] = [['changes', 'Changes'], ['problems', 'Problems'], ['setup', 'Setup check'], ['week', 'Weekly review']];
+
+export default function TechLogsView({ canRun, canOpenClient, initialTab }: { canRun: boolean; canOpenClient: boolean; initialTab: string }) {
+  const [tab, setTabState] = useState<Tab>(TABS.find(([k]) => k === initialTab)?.[0] ?? 'changes');
+  // Kept in the address, so a tab can be linked to (the emails do) and survives a reload.
+  const setTab = (t: Tab) => { setTabState(t); window.history.replaceState(null, '', t === 'changes' ? '/admin/tech-logs' : `/admin/tech-logs?tab=${t}`); };
+  const qa = useQa(), [pf, setPf] = useState<ProblemFilter>({ club: '', check: '' }), [effect, setEffect] = useState<string | null>(null);
+  const openProblems = (f: ProblemFilter) => { setPf(f); setTab('problems'); window.scrollTo({ top: 0 }); };
   const [preset, setPreset] = useState('7'), [since, setSince] = useState(''), [until, setUntil] = useState('');
   const [club, setClub] = useState(''), [areas, setAreas] = useState<Set<Area>>(new Set()), [who, setWho] = useState('');
   const [text, setText] = useState(''), [q, setQ] = useState(''), [item, setItem] = useState<TechEvent | null>(null);
@@ -173,7 +151,8 @@ export default function TechLogsView({ canRun, canOpenClient }: { canRun: boolea
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 300); return () => clearTimeout(t); }, [text]);
   const running = !!data?.status.running;
-  useEffect(() => { if (!running) return; const t = setInterval(() => void load(), 10_000); return () => clearInterval(t); }, [running, load]);
+  const reloadQa = qa.reload;
+  useEffect(() => { if (!running) return; const t = setInterval(() => void load(), 10_000); return () => { clearInterval(t); void reloadQa(); }; }, [running, load, reloadQa]);
 
   const checkNow = async () => {
     setError('');
@@ -215,7 +194,7 @@ export default function TechLogsView({ canRun, canOpenClient }: { canRun: boolea
   const filtersOn = !!club || areas.size > 0 || !!who || !!text;
   const reset = () => { setClub(''); setAreas(new Set()); setWho(''); setText(''); };
   const grouped = byClub && !item;
-  const st = data?.status, problems = data?.alerts.filter(a => !a.closedAt).length ?? 0;
+  const st = data?.status, problems = qa.page?.alerts.filter(a => !a.closedAt && a.status === 'open' && a.severity === 'high').length ?? data?.problems ?? 0;
 
   function exportCsv() {
     const lines = [['Time (UTC)', 'Exact time', 'Club', 'Area', 'Item', 'What happened', 'Changes', 'Who', 'Notes', 'Source'], ...shown.map(e => [e.at, e.exact ? 'yes' : 'no', e.club, KIND_LABEL[e.kind], e.item, verb(e).text, e.changes.map(changeText).join(' | '), e.by, notes(e), e.source === 'csv' ? 'GHL audit log' : 'Our check'])];
@@ -244,6 +223,8 @@ export default function TechLogsView({ canRun, canOpenClient }: { canRun: boolea
           {!grouped && !item && <p className="mt-1 text-[11px] text-slate-300">{e.club}</p>}
           {e.changes.length > 0 && <ul className="mt-1 text-xs space-y-0.5 break-words">{e.changes.map((c, i) => <Diff key={i} c={c} />)}</ul>}
           {note && <p className="mt-1 text-[11px] text-slate-400">{note}</p>}
+          {e.action !== 'last_edit' && e.action !== 'imported' && e.kind !== 'tag' && <button type="button" aria-expanded={effect === e.id} onClick={() => setEffect(x => (x === e.id ? null : e.id))} className="mt-1 text-[11px] text-blue-300 underline underline-offset-2 hover:text-blue-200">{effect === e.id ? 'Hide the numbers' : 'Leads and messages before and after'}</button>}
+          {effect === e.id && <div className="mt-2"><ImpactPanel locationId={e.locationId} at={e.at} /></div>}
         </td>
         <td className="px-3 py-2.5">{people2(e.by ? [e.by] : [])}</td>
       </tr>
@@ -281,15 +262,21 @@ export default function TechLogsView({ canRun, canOpenClient }: { canRun: boolea
   return (
     <div className="mt-5 space-y-4">
       <div className="flex gap-1 border-b border-slate-800" role="tablist">
-        {([['changes', 'Changes'], ['problems', 'Problems now']] as const).map(([t, l]) => (
+        {TABS.map(([t, l]) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
-            {l}{t === 'problems' && data && <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${problems ? 'bg-red-500/15 text-red-300' : 'bg-emerald-500/15 text-emerald-300'}`}>{problems}</span>}
+            {l}{t === 'problems' && data && <span title="Serious and still open" className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${problems ? 'bg-red-500/15 text-red-300' : 'bg-emerald-500/15 text-emerald-300'}`}>{problems}</span>}
           </button>
         ))}
       </div>
       {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
 
-      {tab === 'problems' ? (data ? <Problems alerts={data.alerts} canOpenClient={canOpenClient} /> : <p className="text-sm text-slate-400">Loading…</p>) : <>
+      {tab !== 'changes' ? <>
+        {qa.error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{qa.error}</p>}
+        {!qa.page ? !qa.error && <p className="text-sm text-slate-400">Loading…</p>
+          : tab === 'problems' ? <Problems page={qa.page} reload={qa.reload} filter={pf} setFilter={setPf} canOpenClient={canOpenClient} canRun={canRun} />
+            : tab === 'setup' ? <SetupCheck page={qa.page} onOpen={openProblems} /> : <WeeklyReview page={qa.page} onOpen={openProblems} />}
+        {st?.lastFinishedAt && <p className="text-[11px] text-slate-400">Last checked {fmtEt(st.lastFinishedAt)} ET, every 3 hours</p>}
+      </> : <>
         {item ? (
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
             <AreaTag a={item.kind} />

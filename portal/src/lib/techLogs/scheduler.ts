@@ -2,6 +2,7 @@
 // so a deploy (which restarts the process) neither skips a check nor repeats one.
 import { query } from '@/lib/db';
 import { runTechLogs } from './sync';
+import { qaEmailTick } from './qaEmail';
 
 const EVERY_HOURS = 3;
 const TICK_MS = 10 * 60 * 1000;
@@ -22,4 +23,5 @@ export function startTechLogsScheduler() {
   const run = () => void tick().catch(err => console.error('[TECH-LOGS]', JSON.stringify({ step: 'failed', error: err instanceof Error ? err.message : String(err) })));
   setTimeout(run, 2 * 60 * 1000); // let boot-time schema statements finish first
   setInterval(run, TICK_MS);
+  setInterval(() => void qaEmailTick().catch(err => console.error('[TECH-LOGS]', JSON.stringify({ step: 'email:failed', error: err instanceof Error ? err.message : String(err) }))), TICK_MS);
 }
