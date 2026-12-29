@@ -23,6 +23,7 @@ const ICONS = {
   activity: 'M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.46 12C3.73 7.94 7.52 5 12 5c4.48 0 8.27 2.94 9.54 7-1.27 4.06-5.06 7-9.54 7-4.48 0-8.27-2.94-9.54-7z',
   logs: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
   qa: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
+  messages: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z',
   tech: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4',
   users: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',
 } as const;
@@ -37,6 +38,7 @@ const MAIN: NavItem[] = [
   { href: '/admin/marketing-logs?tab=qa', label: 'QA checks', icon: 'qa', match: (p, tab) => p.startsWith('/admin/marketing-logs') && tab === 'qa', perm: 'marketer.view' },
   { href: '/admin/monitoring', label: 'Monitoring', icon: 'monitoring', match: p => p.startsWith('/admin/monitoring'), perm: 'monitoring.view' },
   { href: '/admin/tech-logs', label: 'Tech logs', icon: 'tech', match: p => p.startsWith('/admin/tech-logs'), perm: 'monitoring.view' },
+  { href: '/admin/message-logs', label: 'Messaging logs', icon: 'messages', match: p => p.startsWith('/admin/message-logs'), perm: 'messages.view' },
   { href: '/admin/previews', label: 'Blurry previews', icon: 'previews', match: p => p.startsWith('/admin/previews'), perm: 'sync.run' },
   { href: '/admin/settings', label: 'Settings', icon: 'settings', match: p => p.startsWith('/admin/settings'), perm: ['settings.tokens', 'users.manage'] },
   { href: '/admin/users', label: 'Users & Access', icon: 'users', match: p => p.startsWith('/admin/users'), perm: 'users.manage' },
@@ -56,8 +58,8 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showClientCheck, showBuild, showTechLogs, techAlerts }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; techAlerts: number }) {
-  const main = MAIN.filter(i => hasAny(perms, i.perm) && (showClientCheck || i.href !== '/admin/client-check') && (showTechLogs || i.href !== '/admin/tech-logs'));
+export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showClientCheck, showBuild, showTechLogs, showMessageLogs, techAlerts }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; showMessageLogs: boolean; techAlerts: number }) {
+  const main = MAIN.filter(i => hasAny(perms, i.perm) && (showClientCheck || i.href !== '/admin/client-check') && (showTechLogs || i.href !== '/admin/tech-logs') && (showMessageLogs || i.href !== '/admin/message-logs'));
   const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet'));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';

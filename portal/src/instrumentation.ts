@@ -21,5 +21,7 @@ export async function register() {
     startQaReminderScheduler();
     const { startTechLogsScheduler } = await import('./lib/techLogs/scheduler');
     startTechLogsScheduler();
+    const { startMessageLogsScheduler } = await import('./lib/messageLogs/scheduler');
+    startMessageLogsScheduler();
   }
 }

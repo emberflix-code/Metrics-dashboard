@@ -40,7 +40,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="min-h-screen bg-slate-950 lg:flex">
       {marketerOnly
         ? <MarketerNav email={staff.email} showCoach={hasAny(staff.perms, 'coach.view')} />
-        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showClientCheck={features.client_check} showBuild={features.build_dashboard} showTechLogs={features.tech_logs} techAlerts={techAlerts} />}
+        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showClientCheck={features.client_check} showBuild={features.build_dashboard} showTechLogs={features.tech_logs} showMessageLogs={features.message_logs} techAlerts={techAlerts} />}
       <div className="flex-1 min-w-0">{children}</div>
     </div>
     </>

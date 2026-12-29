@@ -24,7 +24,7 @@ export interface TechResult { club: string; locationId: string; events: number; 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 type Json = Record<string, unknown>;
 
-async function read(path: string, token: string, version = '2021-07-28'): Promise<Json> {
+export async function read(path: string, token: string, version = '2021-07-28'): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
     let res: Response;
     try {
@@ -35,6 +35,10 @@ async function read(path: string, token: string, version = '2021-07-28'): Promis
     }
     if ((res.status === 429 || res.status >= 500) && attempt < 4) { await sleep(4000 * attempt); continue; }
     const json = (await res.json().catch(() => null)) as Json | null;
+    if (res.ok && !json) { // the reply was cut short
+      if (attempt < 4) { await sleep(2000 * attempt); continue; }
+      throw new Error('GHL’s reply was cut short');
+    }
     if (!res.ok || !json) throw new Error(res.status === 401 || res.status === 403 ? `the token isn’t allowed to read this (${res.status})` : `GHL answered ${res.status}`);
     return json;
   }
