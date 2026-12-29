@@ -7,6 +7,7 @@ import { highlights, scorecardEmailHtml, scorecardSubject } from '@/lib/scorecar
 import { getNote } from '@/lib/scorecard/notes';
 import { coachFeaturesFor } from '@/lib/features';
 import { scorecardTestSender } from '@/lib/scorecard/testSend';
+import { scorecardLinks } from '@/lib/scorecard/links';
 import { query } from '@/lib/db';
 import { deliveryAddress, getEmailSettings, MailError, sendMail } from '@/lib/mailer';
 
@@ -48,9 +49,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   let subject: string, html: string, text: string;
   try {
     const [scorecard, note] = await Promise.all([computeScorecard(client, week), features.scorecard_notes ? getNote(client.id, week.since) : null]);
-    const origin = req.nextUrl.origin;
     const full = scorecardEmailHtml(scorecard, {
-      logoUrl: `${origin}/gmn-logo-full.png`, dashboardUrl: `${origin}/login`,
+      ...scorecardLinks(req.nextUrl.origin),
       note: note?.note, skipped: note?.skipped, doing: note?.doing,
     });
     const banner = `<div style="background:#fef3c7;border-bottom:1px solid #f59e0b;color:#78350f;font:13px/1.4 Arial,Helvetica,sans-serif;padding:10px 16px;text-align:center;">`

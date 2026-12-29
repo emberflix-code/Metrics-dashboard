@@ -7,6 +7,7 @@ import { scorecardEmailHtml, scorecardSubject } from '@/lib/scorecard/email';
 import { getNote } from '@/lib/scorecard/notes';
 import { coachFeaturesFor } from '@/lib/features';
 import { scorecardTestSender } from '@/lib/scorecard/testSend';
+import { scorecardLinks } from '@/lib/scorecard/links';
 
 // Weekly scorecard (Friday → Thursday) for one of the coach's clubs, plus the
 // owner email as it would look. Nothing is sent from here (superadmins can
@@ -26,8 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (client.isRollup) return NextResponse.json({ error: 'Rollups have no weekly scorecard' }, { status: 400 });
   try {
     const [scorecard, note] = await Promise.all([computeScorecard(client, week), features.scorecard_notes ? getNote(client.id, week.since) : null]);
-    const logoUrl = `${req.nextUrl.origin}/gmn-logo-full.png`;
-    const dashboardUrl = `${req.nextUrl.origin}/login`;
+    const { logoUrl, dashboardUrl } = scorecardLinks(req.nextUrl.origin);
     return NextResponse.json(
       {
         scorecard, note, canNote: features.scorecard_notes, canTestSend: !!scorecardTestSender(ctx.session), logoUrl, dashboardUrl, subject: scorecardSubject(scorecard),
