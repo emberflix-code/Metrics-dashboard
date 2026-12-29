@@ -31,7 +31,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
   const week = periodFromBody(body);
-  if (!week) return NextResponse.json({ error: 'Pick dates that have ended: a 7-day week, or up to 31 days' }, { status: 400 });
+  if (!week) return NextResponse.json({ error: 'Pick a finished week, this week so far, or up to 31 days that have ended' }, { status: 400 });
 
   const client = (await loadCoachClients(ctx)).find(c => c.id === params.id);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });

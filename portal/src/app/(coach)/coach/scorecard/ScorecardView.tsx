@@ -6,7 +6,7 @@
 // "1 week earlier"…; loaded a few at a time from
 // /api/coach/clients/[id]/scorecard. Click a row to see the owner email.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { recentWeeks, weekPatternLabel, type Weekday } from '@/lib/scorecard/weeks';
+import { currentWeekSoFar, recentWeeks, weekPatternLabel, type ScorecardWeek, type Weekday } from '@/lib/scorecard/weeks';
 import ScorecardModal, { fetchScorecard, type ScorecardResult } from '../_components/ScorecardModal';
 
 export interface ScorecardClub { id: string; name: string; coachName: string; marketingType: string; sortOrder: number; weekStart: Weekday }
@@ -38,7 +38,7 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
   clubs: ScorecardClub[]; isAdmin: boolean; coachNames: string[];
   focus?: { id: string; name: string } | null;
 }) {
-  // 0 = each club's last finished week, 1 = the week before, …
+  // -1 = this week so far (through yesterday, ET), 0 = each club's last finished week, 1 = the week before, …
   const [offset, setOffset] = useState(0);
   const [clubs, setClubs] = useState(initialClubs);
   const [search, setSearch] = useState(focus?.name || '');
@@ -57,10 +57,15 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
   }, [clubs, search, coach]);
 
   // Each club's week for the picked offset.
-  const weekOf = useCallback((c: ScorecardClub) => recentWeeks(offset + 1, c.weekStart)[offset], [offset]);
-  const keyOf = useCallback((c: ScorecardClub) => `${weekOf(c).since}:${c.id}`, [weekOf]);
+  // Null for "this week so far" on a club's first day of the week (nothing finished yet).
+  const weekOf = useCallback((c: ScorecardClub): ScorecardWeek | null =>
+    (offset < 0 ? currentWeekSoFar(c.weekStart) : recentWeeks(offset + 1, c.weekStart)[offset]), [offset]);
+  /** The period as the modal and fetchScorecard spell it ("~" = this week so far). */
+  const periodOf = useCallback((c: ScorecardClub) => { const w = weekOf(c); return w ? `${offset < 0 ? '~' : ''}${w.since}` : ''; }, [weekOf, offset]);
+  const keyOf = useCallback((c: ScorecardClub) => `${periodOf(c)}:${c.id}`, [periodOf]);
 
-  const load = useCallback(async (items: ScorecardClub[]) => {
+  const load = useCallback(async (all: ScorecardClub[]) => {
+    const items = all.filter(c => periodOf(c));
     const todo = items.filter(c => !queued.current.has(keyOf(c)));
     todo.forEach(c => queued.current.add(keyOf(c)));
     let next = 0;
@@ -68,25 +73,30 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
       while (next < todo.length) {
         const c = todo[next++];
         const key = keyOf(c);
-        const result = await fetchScorecard(c.id, weekOf(c).since);
+        const result = await fetchScorecard(c.id, periodOf(c));
         setData(d => ({ ...d, [key]: result }));
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, todo.length) }, worker));
-  }, [keyOf, weekOf]);
+  }, [keyOf, periodOf]);
 
   useEffect(() => { load(visible); }, [visible, load]);
 
   const retry = (c: ScorecardClub) => { const k = keyOf(c); queued.current.delete(k); setData(d => { const n = { ...d }; delete n[k]; return n; }); load([c]); };
   const openClub = clubs.find(c => c.id === open);
-  const done = visible.filter(v => data[keyOf(v)]).length;
+  const done = visible.filter(v => data[keyOf(v)] || !periodOf(v)).length;
   // One start day for every club shown: label the weeks with dates; otherwise relatively.
   const starts = Array.from(new Set(visible.map(v => v.weekStart)));
   const shared = starts.length === 1 ? starts[0] : null;
-  const options = Array.from({ length: WEEKS_BACK }, (_, i) => ({
-    value: i,
-    label: shared !== null ? `${recentWeeks(i + 1, shared)[i].label}${i === 0 ? ' (last week)' : ''}` : i === 0 ? 'Last finished week (each club’s own)' : `${i} ${i === 1 ? 'week' : 'weeks'} before that`,
-  }));
+  const soFarShared = shared !== null ? currentWeekSoFar(shared) : null;
+  const options = [
+    { value: -1, label: shared !== null ? (soFarShared ? `This week so far (${soFarShared.label})` : 'This week so far (starts today: nothing yet)') : 'This week so far (each club’s own, through yesterday)' },
+    ...Array.from({ length: WEEKS_BACK }, (_, i) => ({
+      value: i,
+      label: shared !== null ? `${recentWeeks(i + 1, shared)[i].label}${i === 0 ? ' (last week)' : ''}` : i === 0 ? 'Last finished week (each club’s own)' : `${i} ${i === 1 ? 'week' : 'weeks'} before that`,
+    })),
+  ];
+  const firstWeek = visible[0] ? weekOf(visible[0]) : null;
 
   return (
     <div className="space-y-4">
@@ -119,7 +129,7 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
         </label>
       </div>
 
-      <p className="text-xs text-slate-500" aria-live="polite">{shared !== null && visible[0] ? `${weekOf(visible[0]).label} · ` : ''}{done < visible.length ? `Loading ${done} of ${visible.length} clubs…` : `${visible.length} ${visible.length === 1 ? 'club' : 'clubs'}`} · changes are vs the week before</p>
+      <p className="text-xs text-slate-500" aria-live="polite">{shared !== null && firstWeek ? `${firstWeek.label} · ` : ''}{done < visible.length ? `Loading ${done} of ${visible.length} clubs…` : `${visible.length} ${visible.length === 1 ? 'club' : 'clubs'}`} · changes are vs {offset < 0 ? 'the same days last week' : 'the week before'}</p>
 
       <div className="coach-scroll overflow-x-auto border border-slate-800 rounded-xl bg-slate-950">
         <table className="w-full min-w-[1100px] text-sm">
@@ -147,9 +157,10 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
                   <td className="px-3 py-2 align-top">
                     <button type="button" onClick={e => { e.stopPropagation(); setOpen(club.id); }} className="text-left text-sm text-slate-100 hover:text-emerald-300 hover:underline">{club.name}</button>
                     <span className="block text-[11px] text-slate-500">{club.coachName || 'No coach'}{club.marketingType ? ` · ${club.marketingType}` : ''}</span>
-                    {shared === null && <span className="block text-[11px] text-slate-500">{weekOf(club).label}</span>}
+                    {shared === null && <span className="block text-[11px] text-slate-500">{weekOf(club)?.label ?? 'Week starts today'}</span>}
                   </td>
-                  {!d && <td colSpan={8} className="px-3 py-2 text-slate-500 align-top">Loading…</td>}
+                  {!periodOf(club) && <td colSpan={8} className="px-3 py-2 text-slate-500 align-top">This club’s week starts today, so nothing has finished yet.</td>}
+                  {periodOf(club) && !d && <td colSpan={8} className="px-3 py-2 text-slate-500 align-top">Loading…</td>}
                   {d && 'error' in d && (
                     <td colSpan={8} className="px-3 py-2 align-top text-red-300">
                       {d.error} <button type="button" onClick={e => { e.stopPropagation(); retry(club); }} className="ml-2 underline text-slate-300">Retry</button>
@@ -177,7 +188,7 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
         </table>
       </div>
 
-      {open && openClub && <ScorecardModal club={openClub} weekStart={openClub.weekStart} initialWeek={weekOf(openClub).since} onClose={() => setOpen(null)}
+      {open && openClub && <ScorecardModal club={openClub} weekStart={openClub.weekStart} initialWeek={periodOf(openClub) || undefined} onClose={() => setOpen(null)}
         onNoteSaved={(id, wk) => setData(d => (d[`${wk}:${id}`] ? { ...d, [`${wk}:${id}`]: { ...d[`${wk}:${id}`] } } : d))}
         onWeekStartChanged={(id, ws) => setClubs(cs => cs.map(c => (c.id === id ? { ...c, weekStart: ws } : c)))} />}
     </div>

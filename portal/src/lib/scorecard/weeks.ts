@@ -2,12 +2,17 @@
 // A week runs 7 days from a start weekday: Friday → Thursday by default (user
 // decision 2026-12-23, matches the Fulfillment sheet), or any other start day a
 // coach sets for themselves or a club (12-30, e.g. Sunday → Saturday). A coach
-// can also pick custom dates (1–31 days) in the scorecard. Every period is
-// compared with the same number of days just before it.
+// can also pick custom dates (1–31 days) in the scorecard, compared with the
+// same number of days just before, or "this week so far" (the current week's
+// first day through yesterday), compared with the same days a week earlier.
 // Plain module (no db) so the browser can use it too.
 import { addDays, boardToday, formatRangeLabel, parseDay } from '@/lib/coach/dateRange';
 
-export interface ScorecardWeek { since: string; until: string; label: string }
+export interface ScorecardWeek {
+  since: string; until: string; label: string;
+  /** The current week so far (its first day → yesterday), compared with the same days a week earlier. */
+  partial?: true;
+}
 
 /** 0 = Sunday … 6 = Saturday. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -59,6 +64,20 @@ export function weekFromSince(since: unknown, today: string = boardToday()): Sco
   return until < today ? range(since, until) : null;
 }
 
+/** The current week from its first day through yesterday; null on the week's first day (nothing finished yet). */
+export function currentWeekSoFar(start: Weekday = FRIDAY, today: string = boardToday()): ScorecardWeek | null {
+  const since = addDays(lastFullWeek(start, today).until, 1);
+  const until = addDays(today, -1);
+  return since > until ? null : { ...range(since, until), partial: true };
+}
+
+/** "This week so far" starting on `since`, when that is still the current week; else null. */
+export function weekSoFarFromSince(since: unknown, today: string = boardToday()): ScorecardWeek | null {
+  if (typeof since !== 'string' || !DAY_RE.test(since)) return null;
+  const w = currentWeekSoFar(dow(since) as Weekday, today);
+  return w && w.since === since ? w : null;
+}
+
 /** Custom dates: 1–31 days, ended by yesterday, else null. */
 export function customRange(since: unknown, until: unknown, today: string = boardToday()): ScorecardWeek | null {
   if (typeof since !== 'string' || typeof until !== 'string' || !DAY_RE.test(since) || !DAY_RE.test(until)) return null;
@@ -66,15 +85,17 @@ export function customRange(since: unknown, until: unknown, today: string = boar
   return daysBetween(since, until) + 1 > MAX_CUSTOM_DAYS ? null : range(since, until);
 }
 
-/** A request's period: `{ since, until }` (custom dates) or `{ week }` (a 7-day week). */
-export function periodFromBody(body: { week?: unknown; since?: unknown; until?: unknown } | null | undefined): ScorecardWeek | null {
+/** A request's period: `{ since, until }` (custom dates), `{ thisWeek }` (the current week so far) or `{ week }` (a 7-day week). */
+export function periodFromBody(body: { week?: unknown; since?: unknown; until?: unknown; thisWeek?: unknown } | null | undefined): ScorecardWeek | null {
   if (!body) return null;
+  if (body.thisWeek !== undefined) return weekSoFarFromSince(body.thisWeek);
   if (body.since !== undefined || body.until !== undefined) return customRange(body.since, body.until);
   return weekFromSince(body.week);
 }
 
-/** The same number of days just before. */
+/** The same number of days just before; for "this week so far", the same days a week earlier. */
 export function previousWeek(w: ScorecardWeek): ScorecardWeek {
+  if (w.partial) return range(addDays(w.since, -7), addDays(w.until, -7));
   const days = daysBetween(w.since, w.until) + 1;
   return range(addDays(w.since, -days), addDays(w.since, -1));
 }

@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Scorecard } from '@/lib/scorecard/compute';
-import { FRIDAY, MAX_CUSTOM_DAYS, WEEKDAY_NAMES, recentWeeks, weekPatternLabel, type Weekday } from '@/lib/scorecard/weeks';
+import { FRIDAY, MAX_CUSTOM_DAYS, WEEKDAY_NAMES, currentWeekSoFar, recentWeeks, weekPatternLabel, type Weekday } from '@/lib/scorecard/weeks';
 import { boardToday, formatRangeLabel } from '@/lib/coach/dateRange';
 import { DEFAULT_SCHEDULE, timeLabel, type ClubSchedule, type ScheduleOverride } from '@/lib/scorecard/scheduleShared';
 import { scorecardEmailHtml, suggestedLines } from '@/lib/scorecard/email';
@@ -34,9 +34,12 @@ const fromNote = (n: ScorecardNote | null | undefined): Draft => (n ? { note: n.
 
 const cache = new Map<string, Promise<ScorecardResult>>();
 
-// A period is a week's first day ("2026-12-11", 7 days) or custom dates ("2026-12-01..2026-12-14").
+// A period is a week's first day ("2026-12-11", 7 days), custom dates
+// ("2026-12-01..2026-12-14") or this week so far ("~2026-12-25": its first day → yesterday, ET).
 const CUSTOM_SEP = '..';
+const SO_FAR = '~';
 const periodBody = (period: string) => {
+  if (period.startsWith(SO_FAR)) return { thisWeek: period.slice(1) };
   const [since, until] = period.split(CUSTOM_SEP);
   return until ? { since, until } : { week: since };
 };
@@ -89,9 +92,13 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
 }) {
   const [weekStart, setWeekStart] = useState<Weekday>(weekStartProp);
   const weeks = useMemo(() => recentWeeks(8, weekStart), [weekStart]);
+  // Null on the week's first day: nothing has finished yet.
+  const soFar = useMemo(() => currentWeekSoFar(weekStart), [weekStart]);
   const [week, setWeek] = useState(() => {
     const ws = recentWeeks(8, weekStartProp);
-    return initialWeek && (initialWeek.includes(CUSTOM_SEP) || ws.some(w => w.since === initialWeek)) ? initialWeek : ws[0]?.since || '';
+    const sf = currentWeekSoFar(weekStartProp);
+    const ok = initialWeek && (initialWeek.includes(CUSTOM_SEP) || ws.some(w => w.since === initialWeek) || (sf && initialWeek === `${SO_FAR}${sf.since}`));
+    return ok ? initialWeek : ws[0]?.since || '';
   });
   const [customOpen, setCustomOpen] = useState(false);
   const [custom, setCustom] = useState({ since: '', until: '', error: '' });
@@ -196,7 +203,10 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
     if (ws === weekStartRef.current) return;
     setWeekStart(ws);
     onWeekStartChanged?.(club.id, ws);
-    if (!week.includes(CUSTOM_SEP)) changeWeek(recentWeeks(1, ws)[0].since);
+    if (!week.includes(CUSTOM_SEP)) {
+      const sf = currentWeekSoFar(ws);
+      changeWeek(week.startsWith(SO_FAR) && sf ? `${SO_FAR}${sf.since}` : recentWeeks(1, ws)[0].since);
+    }
   };
 
   /** Save any pending edits, then email this week's scorecard to the superadmin only. */
@@ -232,7 +242,8 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
   }, []);
 
   const isCustom = week.includes(CUSTOM_SEP);
-  const weekInfo = isCustom ? { since: week, label: customLabel(week) } : weeks.find(w => w.since === week);
+  const isSoFar = week.startsWith(SO_FAR);
+  const weekInfo = isCustom ? { since: week, label: customLabel(week) } : isSoFar && soFar ? soFar : weeks.find(w => w.since === week);
   const s = result && 'scorecard' in result ? result : null;
   const lines = useMemo(() => (s ? suggestedLines(s.scorecard) : []), [s]);
   const html = useMemo(() => (s
@@ -255,6 +266,7 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
             <span>{isCustom ? 'Dates' : 'Week'}</span>
             <select value={customOpen ? '__custom' : week} onChange={e => pickPeriod(e.target.value)}
               className="h-8 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs text-slate-100">
+              {soFar && <option value={`${SO_FAR}${soFar.since}`}>This week so far ({soFar.label})</option>}
               {weeks.map((w, i) => <option key={w.since} value={w.since}>{w.label}{i === 0 ? ' (last week)' : ''}</option>)}
               {isCustom && <option value={week}>{customLabel(week)}</option>}
               <option value="__custom">Custom dates…</option>
@@ -294,6 +306,11 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
             </div>
           )}
           {s && <>
+            {isSoFar && (
+              <p role="status" className="text-xs text-sky-200 bg-sky-500/10 border border-sky-500/30 rounded-lg p-3">
+                This week isn’t over: numbers run through yesterday (US Eastern time) and are compared with the same days last week.
+              </p>
+            )}
             {(s.scorecard.incomplete || s.scorecard.warnings.length > 0) && (
               <div role="status" className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 space-y-1">
                 {s.scorecard.incomplete && <p>Ad data only reaches {s.scorecard.dataThrough}, so this week isn’t complete yet. Don’t send this one.</p>}
@@ -354,7 +371,8 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
                 </button>
               </>}
             </div>
-            <iframe title={`Email preview for ${club.name}`} sandbox="" srcDoc={html}
+            {/* No scripts or same-origin access; links (the dashboard button) open in a new tab. */}
+            <iframe title={`Email preview for ${club.name}`} sandbox="allow-popups allow-popups-to-escape-sandbox" srcDoc={html}
               className="w-full h-[1500px] rounded-lg bg-white border border-slate-800" />
             <div className="text-xs text-slate-400 bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-1">
               <p className="font-semibold text-slate-200">Where these numbers come from</p>

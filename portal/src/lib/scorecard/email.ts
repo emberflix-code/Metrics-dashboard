@@ -39,7 +39,7 @@ export function scorecardSubject(s: Scorecard): string {
   if (s.week.leads !== null) parts.push(plural(s.week.leads, 'lead'));
   // All intro calls, as the canvas subject line; the tile splits out ad leads.
   if (s.week.bookingsTotal !== null) parts.push(plural(s.week.bookingsTotal, 'intro call'));
-  const lead = isWeekLong(s.week) ? `Your week at ${club}` : `${club}, ${formatRangeLabel(s.week.since, s.week.until)}`;
+  const lead = s.partial ? `Your week so far at ${club}` : isWeekLong(s.week) ? `Your week at ${club}` : `${club}, ${formatRangeLabel(s.week.since, s.week.until)}`;
   return `${lead}${parts.length ? ': ' + parts.join(', ') : ''}`;
 }
 
@@ -47,6 +47,7 @@ export function scorecardSubject(s: Scorecard): string {
 
 /** Words for the period: a 7-day week, or custom dates of another length. */
 function periodWords(s: Scorecard): { now: string; before: string; prev: string } {
+  if (s.partial) return { now: 'so far this week', before: 'the same days last week', prev: 'the same days last week' };
   return isWeekLong(s.week)
     ? { now: 'this week', before: 'last week', prev: 'the week before' }
     : { now: 'in these dates', before: 'the period before', prev: 'the same number of days before' };
@@ -172,7 +173,7 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
   const good = lines.filter(l => l.kind === 'good'), watch = lines.filter(l => l.kind === 'watch');
   const w = s.week, p = s.prev;
   const pw = periodWords(s);
-  const nowTitle = isWeekLong(s.week) ? 'This week' : 'These dates';
+  const nowTitle = s.partial ? 'This week so far' : isWeekLong(s.week) ? 'This week' : 'These dates';
 
   // ── Sales band ──
   const salesBand = s.sales ? `
@@ -271,7 +272,7 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
 
   const button = opts.dashboardUrl ? `
   <tr><td style="padding:4px 16px 16px;">
-    <a href="${esc(opts.dashboardUrl)}" style="display:block;text-align:center;padding:14px 12px;border-radius:10px;background:${C.brand};color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;">See your dashboard</a>
+    <a href="${esc(opts.dashboardUrl)}" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px 12px;border-radius:10px;background:${C.brand};color:#ffffff;font-size:16px;font-weight:600;text-decoration:none;">See your dashboard</a>
     <div style="font-size:12px;line-height:1.5;text-align:center;color:${C.secondary};margin:8px 0 0;">Opens your GMN dashboard.</div>
   </td></tr>` : '';
 

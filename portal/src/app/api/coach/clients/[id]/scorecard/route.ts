@@ -23,10 +23,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const client = (await loadCoachClients(ctx)).find(c => c.id === params.id);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   if (client.isRollup) return NextResponse.json({ error: 'Rollups have no weekly scorecard' }, { status: 400 });
-  // { week } = a 7-day week from that day, { since, until } = custom dates; neither = the club's last finished week.
-  const picked = body?.week || body?.since || body?.until;
+  // { week } = a 7-day week from that day, { since, until } = custom dates, { thisWeek } = the current week
+  // so far (through yesterday, ET); none = the club's last finished week.
+  const picked = body?.week || body?.since || body?.until || body?.thisWeek;
   const week = picked ? periodFromBody(body) : lastFullWeek((await getSchedule({ id: client.id, coachName: client.coachName })).effective.weekStart);
-  if (!week) return NextResponse.json({ error: 'Pick dates that have ended: a 7-day week, or up to 31 days' }, { status: 400 });
+  if (!week) return NextResponse.json({ error: 'Pick a finished week, this week so far, or up to 31 days that have ended' }, { status: 400 });
   try {
     const [scorecard, note] = await Promise.all([computeScorecard(client, week), features.scorecard_notes ? getNote(client.id, week.since) : null]);
     const { logoUrl, dashboardUrl } = scorecardLinks(req.nextUrl.origin);

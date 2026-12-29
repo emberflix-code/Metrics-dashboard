@@ -70,6 +70,8 @@ export interface Scorecard {
   launchDate: string | null;
   week: ScorecardPeriod;
   prev: ScorecardPeriod;
+  /** "This week so far": the current week through yesterday (ET), vs the same days a week earlier. */
+  partial: boolean;
   /** % change vs the week before, 1 decimal; null when last week was 0 or missing. */
   change: { spend: number | null; leads: number | null; cpl: number | null; bookingsPaid: number | null; bookingsTotal: number | null };
   pacing: { budget: number; spent: number; pct: number | null; monthLabel: string; /** Spend due by the week's last day. */ target: number | null } | null;
@@ -265,7 +267,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
     clientId: c.id, name: c.name, coachName: c.coachName,
     ownerFirstName: (c.contactName || '').trim().split(/\s+/)[0] || '',
     launchDate: c.launchDate || null,
-    week, prev,
+    week, prev, partial: !!w.partial,
     change: {
       spend: pctChange(week.spend, prev.spend), leads: pctChange(week.leads, prev.leads), cpl: pctChange(week.cpl, prev.cpl),
       bookingsPaid: pctChange(week.bookingsPaid, prev.bookingsPaid), bookingsTotal: pctChange(week.bookingsTotal, prev.bookingsTotal),
