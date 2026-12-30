@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { requireStaffApi, can } from '@/lib/staffAuth';
+import { requireStaffApi, can, refuseSuperadminEmail } from '@/lib/staffAuth';
 import { canSee } from '@/lib/features';
 import { query } from '@/lib/db';
 import { getMondayToken, MondayError } from '@/lib/monday';
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
   const name = text('name').replace(/\s+/g, ' '), login = text('login').toLowerCase();
   if (!name || name.length > 200) return bad('Client name is required (max 200 characters).');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(login) || login.length > 200) return bad('Enter a login email.');
+  { const r = refuseSuperadminEmail(staff, login); if (r) return r; }
 
   const accounts = Array.isArray(body.accounts) ? Array.from(new Set(body.accounts.map(a => String(a).trim()).filter(Boolean))) : [];
   if (accounts.length > 20 || accounts.some(a => !/^\d{5,25}$/.test(a))) return bad('An ad account ID must be numbers only.');
@@ -52,6 +53,7 @@ export async function POST(req: NextRequest) {
   if (accounts.length && filter.split('|').some(s => s.length < 3)) return bad('Each campaign filter needs at least 3 characters, or it would match other clients’ campaigns.');
   const googleId = text('googleId').replace(/\D/g, ''), googleFilter = text('googleFilter');
   if (googleId && googleId.length !== 10) return bad('A Google Ads customer ID has 10 digits.');
+  if (googleId && !can(staff, 'clients.accounts')) return bad('You don’t have permission to assign ad accounts.', 403);
   if (googleId && googleFilter.length < 3) return bad('Add a Google campaign filter (at least 3 characters). The Google account is shared between clients.');
 
   const d: Record<string, string | number | null> = {};

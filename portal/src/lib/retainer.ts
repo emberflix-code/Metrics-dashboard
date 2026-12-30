@@ -34,6 +34,9 @@ export function proratedRetainerForRange(since: string, until: string, lookup: R
   const [ey, em, ed] = until.split('-').map(Number);
   if (!sy || !sm || !sd || !ey || !em || !ed) return 0;
 
+  // Never walk more than ~20 years of months, whatever the caller passed.
+  if (ey * 12 + em - (sy * 12 + sm) > 240) return 0;
+
   let total = 0;
   let year = sy;
   let month0 = sm - 1; // 0-indexed

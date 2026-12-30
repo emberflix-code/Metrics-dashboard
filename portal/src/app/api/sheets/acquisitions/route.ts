@@ -6,6 +6,7 @@ import { fetchAcquisitionRows } from '@/lib/acquisitionSheet';
 import { SheetError } from '@/lib/sheets';
 import { proratedRetainerForRange } from '@/lib/retainer';
 import { matchesCampaignFilter } from '@/lib/meta';
+import { isSaneDateRange } from '@/lib/dateGuard';
 
 // Powers the CPA KPI card. Returns won-lead counts by day (from the client's
 // configured cpa_sheet_id/cpa_sheet_tab) plus the prorated retainer for the
@@ -42,6 +43,11 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const since = url.searchParams.get('since') ?? '';
   const until = url.searchParams.get('until') ?? '';
+  // The retainer is worked out month by month over this range: an unchecked
+  // range (year 1 to year 5,000,000) would freeze the server for everyone.
+  if ((since || until) && !isSaneDateRange(since, until, 10)) {
+    return NextResponse.json({ error: 'Invalid date range.' }, { status: 400 });
+  }
 
   const [client] = await query<ClientConfig>(
     `SELECT c.id, c.cpa_sheet_id, c.cpa_sheet_tab, c.show_cpa, c.retainer_mode, c.retainer_flat_amount, c.ad_account_ids, c.campaign_filter

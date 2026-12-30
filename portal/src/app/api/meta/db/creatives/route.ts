@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientDbScope, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
+import { isSaneDateRange } from '@/lib/dateGuard';
 import { clusterByPerceptualHashCached, hasFreshClusterCache, resolveClusteredThemeAndUgc, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
 interface CreativeRow {
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
       since = range.since || '';
       until = range.until || '';
     } catch { /* empty range below returns nothing */ }
-    if (!since || !until) return NextResponse.json({ data: [] });
+    if (!since || !until || !isSaneDateRange(since, until)) return NextResponse.json({ data: [] });
 
     // Per-ad metrics for the range, restricted to campaigns matching this
     // client's filter (mirrors the live route filtering insights by

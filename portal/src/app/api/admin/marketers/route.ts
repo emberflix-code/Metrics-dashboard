@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, refuseSuperadminEmail } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import bcrypt from 'bcryptjs';
 
@@ -22,6 +22,7 @@ export async function POST(req: NextRequest) {
   if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
+  { const r = refuseSuperadminEmail(staff, email); if (r) return r; }
   const password = String(body?.password || '');
   if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });
   if (password.length < 12) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });

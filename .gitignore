@@ -17,3 +17,6 @@ portal/tsconfig.tsbuildinfo
 Copy of *.xlsx
 ~$*.xlsx
 *.dump
+
+# Audit reports, exports and token backups (exploit details / encrypted tokens): never commit
+/reports/

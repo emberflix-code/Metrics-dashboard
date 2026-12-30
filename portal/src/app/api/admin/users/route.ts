@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { query } from '@/lib/db';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, refuseSuperadminEmail } from '@/lib/staffAuth';
 import { inviteNewLogin, inviteProblem, randomPassword } from '@/lib/passwordEmail';
 import { listStaff, recentAccessAudit } from '@/lib/staffAdmin';
 import { ROLE_ALLOWED, ROLE_DEFAULTS, sanitizePermissions, STAFF_ROLES, type StaffRole } from '@/lib/permissions';
@@ -23,6 +23,7 @@ export async function POST(req: NextRequest) {
   if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
+  { const r = refuseSuperadminEmail(staff, email); if (r) return r; }
   const sendInvite = body?.sendInvite === true;
   const contactEmail = sendInvite ? String(body?.contactEmail || '').toLowerCase().trim() : '';
   // Invite: a password nobody knows; they choose their own from the emailed link.

@@ -45,8 +45,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: 'google_ads_customer_ids must be an array' }, { status: 400 });
   }
 
-  const [client] = await query<{ id: string; campaign_filter: string | null; google_campaign_filter: string | null; is_rollup: boolean | null; google_ads_customer_ids: string[] | null }>(
-    'SELECT id, campaign_filter, google_campaign_filter, is_rollup, google_ads_customer_ids FROM clients WHERE id = $1', [params.id]);
+  const [client] = await query<{ id: string; campaign_filter: string | null; google_campaign_filter: string | null; is_rollup: boolean | null; google_ads_customer_ids: string[] | null; ad_account_ids: string[] | null }>(
+    'SELECT id, campaign_filter, google_campaign_filter, is_rollup, google_ads_customer_ids, ad_account_ids FROM clients WHERE id = $1', [params.id]);
   if (!client) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
 
   // Only an actual change to a scope field needs "Assign ad accounts"
@@ -66,6 +66,25 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     return NextResponse.json({ error: scopeEdit && !can(staff, 'clients.accounts')
       ? 'Changing which campaigns a client sees (campaign filters, Google Ads accounts, rollup) needs the “Assign ad accounts” permission.'
       : 'You don’t have permission to do that.' }, { status: 403 });
+  }
+
+  // A blank filter (or only "|" / unfiltered:<id> parts) shows the whole ad
+  // account. On an account another active client also uses, that is every
+  // club's campaigns, so refuse it (rollup clients see all on purpose).
+  if (body.campaign_filter !== undefined || body.ad_account_ids !== undefined || body.is_rollup !== undefined) {
+    const filter = body.campaign_filter !== undefined ? String(body.campaign_filter ?? '').trim() : (client.campaign_filter ?? '').trim();
+    const accounts: string[] = body.ad_account_ids !== undefined ? body.ad_account_ids : (client.ad_account_ids ?? []);
+    const rollup = body.is_rollup !== undefined ? !!body.is_rollup : !!client.is_rollup;
+    const segments = filter.split('|').map(x => x.trim()).filter(Boolean);
+    const unfiltered = segments.filter(x => x.startsWith('unfiltered:')).map(x => x.slice('unfiltered:'.length));
+    const open = segments.some(x => !x.startsWith('unfiltered:')) ? [] : accounts.filter(a => !unfiltered.includes(a));
+    if (!rollup && open.length) {
+      const shared = await query<{ name: string }>(
+        'SELECT name FROM clients WHERE id <> $1 AND active AND ad_account_ids && $2::text[] ORDER BY name LIMIT 3', [params.id, open]);
+      if (shared.length) {
+        return NextResponse.json({ error: `Add a campaign filter. This ad account is shared with ${shared.map(r => r.name).join(', ')}, so without one this client would see their campaigns too.` }, { status: 400 });
+      }
+    }
   }
 
   // Marketer module: anything that changes which campaigns this client

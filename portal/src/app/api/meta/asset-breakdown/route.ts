@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions, metaErrorResponse } from '@/lib/meta';
+import { getClientConnection, isMultiKeywordFilter, matchesCampaignFilter, resolveResultsFromActions, metaErrorResponse, safeAttributionWindows } from '@/lib/meta';
 import { isIsoDate, clampToMetaLookback } from '@/lib/dateGuard';
 import { getOrComputePhashes, clusterByPerceptualHashCached, hasFreshClusterCache, computeDownsampledGray, computePixelMADFromDownsampled, PIXEL_MAD_MATCH_THRESHOLD, PHASH_MATCH_THRESHOLD, PHASH_CANDIDATE_THRESHOLD } from '@/lib/phash';
 
@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
     }
 
     const timeRange = sp.get('time_range') || '{}';
-    const attribution = sp.get('action_attribution_windows') || '["7d_click","1d_view","1d_ev"]';
+    const attribution = safeAttributionWindows(sp.get('action_attribution_windows')) || '["7d_click","1d_view","1d_ev"]';
 
     // v6: added campaigns[]/campaignsTruncated to AssetSummary — bump so any
     // v5 cache entries (missing those fields) aren't served after deploy.

@@ -223,6 +223,8 @@ export function metaErrorResponse(err: unknown): NextResponse {
     }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   const msg = err instanceof Error ? err.message : 'Internal error';
+  // Not signed in: a plain 401, not a server error.
+  if (msg === 'Unauthorized') return NextResponse.json({ error: { message: msg } }, { status: 401 });
   return NextResponse.json({ error: { message: msg } }, { status: 500 });
 }
 

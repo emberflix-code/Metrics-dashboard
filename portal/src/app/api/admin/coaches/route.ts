@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, refuseSuperadminEmail } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { listCoachNames } from '@/lib/coach/scope';
 import bcrypt from 'bcryptjs';
@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
   if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const email = String(body?.email || '').toLowerCase().trim();
+  { const r = refuseSuperadminEmail(staff, email); if (r) return r; }
   const password = String(body?.password || '');
   const coachName = String(body?.coachName || '').trim();
   if (!EMAIL_RE.test(email)) return NextResponse.json({ error: 'A valid email is required' }, { status: 400 });

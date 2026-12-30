@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientDbScope, matchesCampaignFilter, metaErrorResponse } from '@/lib/meta';
 import { query } from '@/lib/db';
+import { isSaneDateRange } from '@/lib/dateGuard';
 import { usesAdsManagerBasis, qualifyingCampaignIds } from '@/lib/resultsBasis';
 
 // Every response below carries the dashboard's live campaign/spend/leads
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
       since = range.since || '';
       until = range.until || '';
     } catch { /* leave empty — query below returns nothing */ }
-    if (!since || !until) return NextResponse.json({ data: [], paging: null }, NO_STORE);
+    if (!since || !until || !isSaneDateRange(since, until)) return NextResponse.json({ data: [], paging: null }, NO_STORE);
 
     // The impression floor (lib/resultsBasis.ts) must be judged per campaign
     // over the user's WHOLE selected range. The dashboard fetches long ranges

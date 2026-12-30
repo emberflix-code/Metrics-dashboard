@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi, logAccess } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, refuseSuperadminEmail } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { inviteNewLogin, inviteProblem, randomPassword } from '@/lib/passwordEmail';
 import bcrypt from 'bcryptjs';
@@ -12,6 +12,7 @@ export async function POST(req: NextRequest) {
   const { name } = body;
   // Sign-in looks logins up in lowercase.
   const email = String(body.email || '').toLowerCase().trim();
+  { const r = refuseSuperadminEmail(staff, email); if (r) return r; }
   const sendInvite = body.sendInvite === true;
   const contactEmail = sendInvite ? String(body.contactEmail || '').toLowerCase().trim() : '';
   // Invite: a password nobody knows; they choose their own from the emailed link.

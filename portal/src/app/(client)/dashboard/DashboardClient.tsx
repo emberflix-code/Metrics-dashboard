@@ -1810,7 +1810,7 @@ function renderDcoAssets() {
     // intent. window._onDcoThumbError removes the whole card (same visual
     // outcome as never having a thumbnail) instead of leaving a blank one.
     const thumb = r.thumbnail
-      ? `<img src="${r.thumbnail}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="window._onDcoThumbError(this)" class="w-full h-full object-cover" />`
+      ? `<img src="${esc(r.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="window._onDcoThumbError(this)" class="w-full h-full object-cover" />`
       : '';
     const noThumbClass = r.thumbnail ? '' : ' no-thumb';
     const cpl = r.results > 0 ? `$${r.cpl.toFixed(2)}` : '—';
@@ -2500,7 +2500,7 @@ function renderCreativesV2() {
     // to the wrapper so the client can still see it if they want to. Real
     // signal (measured after load, not guessed from the URL shape).
     const thumb = r.thumbnail
-      ? `<img src="${r.thumbnail}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.add('no-thumb')" onload="if(this.naturalWidth&&this.naturalWidth<200){this.classList.add('low-res-thumb');this.closest('.thumb-wrap')?.classList.add('low-res-detected')}" class="w-full h-full object-cover" />`
+      ? `<img src="${esc(r.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.add('no-thumb')" onload="if(this.naturalWidth&&this.naturalWidth<200){this.classList.add('low-res-thumb');this.closest('.thumb-wrap')?.classList.add('low-res-detected')}" class="w-full h-full object-cover" />`
       : '';
     const noThumbClass = r.thumbnail ? '' : ' no-thumb';
     const cpl = r.results > 0 ? `$${r.cpl.toFixed(2)}` : '—';
@@ -2509,7 +2509,7 @@ function renderCreativesV2() {
     const campaignRows = [...r.campaigns].sort((a, b) => b.spend - a.spend).map(cm => {
       const ccpl = cm.results > 0 ? '$'+(cm.spend/cm.results).toFixed(2) : '—';
       return `<tr class="border-t border-slate-800/50">
-        <td class="px-2.5 py-1.5 text-slate-200 whitespace-normal break-words">${cm.name.replace(/"/g,'&quot;')}</td>
+        <td class="px-2.5 py-1.5 text-slate-200 whitespace-normal break-words">${esc(cm.name)}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-slate-400">${cm.adCount}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-emerald-300">$${cm.spend.toFixed(2)}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-slate-400">${cm.impressions.toLocaleString('en-US')}</td>
@@ -2849,7 +2849,7 @@ function renderCreativesV3() {
     // keep working. Removes the whole card on failure instead of leaving a
     // blank placeholder in an otherwise-visible card.
     const thumb = r.thumbnail
-      ? `<img src="${r.thumbnail}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="window._onDcoThumbError(this)" onload="if(this.naturalWidth&&this.naturalWidth<200){this.classList.add('low-res-thumb');this.closest('.thumb-wrap')?.classList.add('low-res-detected')}" class="w-full h-full object-cover" />`
+      ? `<img src="${esc(r.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="window._onDcoThumbError(this)" onload="if(this.naturalWidth&&this.naturalWidth<200){this.classList.add('low-res-thumb');this.closest('.thumb-wrap')?.classList.add('low-res-detected')}" class="w-full h-full object-cover" />`
       : '';
     const noThumbClass = r.thumbnail ? '' : ' no-thumb';
     const cpl = r.results > 0 ? `$${r.cpl.toFixed(2)}` : '—';
@@ -2858,7 +2858,7 @@ function renderCreativesV3() {
     const campaignRows = [...r.campaigns].sort((a, b) => b.spend - a.spend).map(cm => {
       const ccpl = cm.results > 0 ? '$'+(cm.spend/cm.results).toFixed(2) : '—';
       return `<tr class="border-t border-slate-800/50">
-        <td class="px-2.5 py-1.5 text-slate-200 whitespace-normal break-words">${cm.name.replace(/"/g,'&quot;')}</td>
+        <td class="px-2.5 py-1.5 text-slate-200 whitespace-normal break-words">${esc(cm.name)}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-slate-400">${cm.adCount}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-emerald-300">$${cm.spend.toFixed(2)}</td>
         <td class="px-2.5 py-1.5 text-right font-mono text-slate-400">${cm.impressions.toLocaleString('en-US')}</td>
@@ -3574,7 +3574,7 @@ function renderThemeBreakdown() {
       const pctOfSpend = grand > 0 ? Math.round((r.spend / grand) * 1000) / 10 : 0;
       return `
         <tr class="${isTotal ? 'font-bold bg-slate-800/60' : ''} border-b border-slate-800/60">
-          <td class="px-3 py-2 text-sm text-white">${r.label}</td>
+          <td class="px-3 py-2 text-sm text-white">${esc(r.label)}</td>
           ${cols.map(c => {
             const val = r[c.key] as number | null;
             return `<td class="px-3 py-2 text-sm text-slate-300 text-right whitespace-nowrap">${_fmtDash(val, c.prefix)}${val !== null && c.suffix ? c.suffix : ''}</td>`;
@@ -4946,7 +4946,7 @@ if (typeof window !== 'undefined') {
     // authenticates the viewer directly.
     const unavailableVideo = (): string => {
       const poster = c.thumbnail
-        ? `<img src="${c.thumbnail}" alt="" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-contain bg-slate-950 opacity-60" />`
+        ? `<img src="${esc(c.thumbnail)}" alt="" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-contain bg-slate-950 opacity-60" />`
         : '';
       const link = adsManagerUrl
         ? `<a href="${adsManagerUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300 text-xs font-medium mt-2">View in Ads Manager <i data-lucide="external-link" class="w-3 h-3"></i></a>`
@@ -4973,7 +4973,7 @@ if (typeof window !== 'undefined') {
         : (c.videoSource as string);
       media = `
         <div class="w-full h-full">
-          <video poster="${c.thumbnail || ''}" controls preload="metadata" playsinline class="w-full h-full object-contain bg-slate-950">
+          <video poster="${esc(c.thumbnail)}" controls preload="metadata" playsinline class="w-full h-full object-contain bg-slate-950">
             <source src="${src}" onerror="const w=this.closest('video').parentElement;w.innerHTML=w.querySelector('template').innerHTML;if(window.lucide)window.lucide.createIcons()">
           </video>
           <template>${unavailableVideo()}</template>
@@ -4981,7 +4981,7 @@ if (typeof window !== 'undefined') {
     } else if (c.type === 'video') {
       media = unavailableVideo();
     } else if (c.thumbnail) {
-      media = `<img src="${c.thumbnail}" alt="" referrerpolicy="no-referrer" class="w-full h-full object-contain bg-slate-950" />`;
+      media = `<img src="${esc(c.thumbnail)}" alt="" referrerpolicy="no-referrer" class="w-full h-full object-contain bg-slate-950" />`;
     } else {
       media = `<div class="w-full h-full flex items-center justify-center text-slate-500 text-sm">No preview available</div>`;
     }
@@ -5004,7 +5004,7 @@ if (typeof window !== 'undefined') {
               ${campaignsSorted.map(cm => {
                 const ccpl = cm.results > 0 ? '$'+(cm.spend/cm.results).toFixed(2) : '—';
                 return `<tr class="border-t border-slate-800/50 hover:bg-slate-800/30">
-                  <td class="px-3 py-2 text-slate-200 whitespace-normal break-words">${cm.name.replace(/"/g,'&quot;')}</td>
+                  <td class="px-3 py-2 text-slate-200 whitespace-normal break-words">${esc(cm.name)}</td>
                   <td class="px-3 py-2 text-right font-mono text-slate-400">${cm.adCount}</td>
                   <td class="px-3 py-2 text-right font-mono text-emerald-300">$${cm.spend.toFixed(2)}</td>
                   <td class="px-3 py-2 text-right font-mono text-slate-400">${cm.impressions.toLocaleString('en-US')}</td>

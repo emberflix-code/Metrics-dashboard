@@ -60,6 +60,17 @@ export function isSuperadmin(email: string | null | undefined): boolean {
   return (process.env.SUPERADMIN_EMAILS || '').toLowerCase().split(/[\s,]+/).filter(Boolean).includes(email.trim().toLowerCase());
 }
 
+/**
+ * New logins can't take an email listed in SUPERADMIN_EMAILS unless a
+ * superadmin creates them: otherwise "Manage users" could create the login for
+ * an unclaimed superadmin address with a password of its choosing.
+ */
+export function refuseSuperadminEmail(actor: Staff, email: string): NextResponse | null {
+  if (!isSuperadmin(email) || isSuperadmin(actor.email)) return null;
+  console.warn('[SECURITY] login create refused (superadmin email)', JSON.stringify({ actor: actor.email }));
+  return NextResponse.json({ error: 'This email is reserved. Ask a superadmin to create this login.' }, { status: 403 });
+}
+
 export function can(staff: Staff | null | undefined, need: Permission | Permission[]): boolean {
   return !!staff && hasAny(staff.perms, need);
 }
