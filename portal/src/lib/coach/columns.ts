@@ -96,7 +96,32 @@ export const FORECAST_METRIC_KEYS = ['fc_leads', 'fc_cpl'];
 export const MONTH_METRIC_KEYS = ['monthly_budget', 'mtd_spend', 'pacing'];
 
 export function defaultColumns(isAdmin: boolean): string[] {
-  return ['offer', ...(isAdmin ? ['coach'] : []), 'channels', 'launch_date', 'spend', 'leads', 'cpl', 'g_spend', 'g_leads'];
+  return ['offer', ...(isAdmin ? ['coach'] : []), 'channels', 'launch_date', 'spend', 'leads', 'cpl', 'cal_bookings', 'sps', 'g_spend', 'g_leads'];
+}
+
+/**
+ * Columns added to the defaults after people had already saved their own
+ * column list. Each set is put into a saved list once (after `after`, side by
+ * side), then remembered in prefs.colsAdded so removing them sticks.
+ */
+export const ADDED_COLUMN_SETS: { id: string; keys: string[]; after: string }[] = [
+  { id: 'sps1', keys: ['cal_bookings', 'sps'], after: 'cpl' },
+];
+export const ADDED_COLUMN_SET_IDS = ADDED_COLUMN_SETS.map(s => s.id);
+
+/** Put any not-yet-added default column sets into a saved column list. */
+export function withAddedColumnSets(columns: string[], done: string[]): { columns: string[]; changed: boolean } {
+  let out = columns.slice();
+  let changed = false;
+  for (const set of ADDED_COLUMN_SETS) {
+    if (done.includes(set.id)) continue;
+    changed = true;
+    const missing = set.keys.filter(k => !out.includes(k));
+    if (!missing.length) continue;
+    const at = out.indexOf(set.after);
+    out = at >= 0 ? [...out.slice(0, at + 1), ...missing, ...out.slice(at + 1)] : [...out, ...missing];
+  }
+  return { columns: out, changed };
 }
 
 /** Keep known keys only, in the given order, without duplicates. */
