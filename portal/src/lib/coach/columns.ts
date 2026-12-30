@@ -58,6 +58,8 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'monthly_budget', label: 'Monthly Budget', kind: 'metric', cost: 'cheap', align: 'right', help: 'Planned monthly ad spend (Meta + Google) from the marketing sheet’s “Total Ad Spend (Monthly)”. Not tied to the date range.' },
   { key: 'mtd_spend', label: 'Spend This Month', kind: 'metric', cost: 'cheap', align: 'right', help: 'Meta + Google spend from the 1st of this month through yesterday (or the last synced day). Not tied to the date range.' },
   { key: 'pacing', label: 'Pacing', kind: 'metric', cost: 'cheap', align: 'right', help: 'Spend this month ÷ the budget share due by yesterday, counting only the days the ads normally run: every day for Alloy and Omega, Sunday to Thursday for everyone else. 100% = on track; green 90–110%, amber 75–125%, red outside that.' },
+  { key: 'fc_leads', label: 'Forecast Leads', kind: 'metric', cost: 'cheap', align: 'right', help: 'Leads we expect next month, as a range: the monthly budget ÷ the cost per lead we expect. Click the i for the next 8 weeks and how it is worked out. Not tied to the date range.' },
+  { key: 'fc_cpl', label: 'Forecast CPL', kind: 'metric', cost: 'cheap', align: 'right', help: 'Cost per lead we expect next month: last month’s × the usual rise for a club that age × a mild gym-industry season. Not tied to the date range.' },
   { key: 'sheet_leads', label: 'Sheet Leads', kind: 'metric', cost: 'slow', auto: true, align: 'right', help: "Leads column of the client's leads sheet tab, summed over the dates — the same count the dashboard's Leads card shows for sheet clients (clients with a sheet tab)" },
   { key: 'ghl_leads', label: 'GHL Leads', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'ghl_bookings', label: 'GHL Bookings', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
@@ -70,7 +72,7 @@ export const BOARD_COLUMNS: BoardColumn[] = [
 const DEFAULT_WIDTHS: Record<string, number> = {
   name: 320, actions: 340, offer: 260, marketing_type: 150, coach: 170, channels: 140, leads_source: 110,
   contact: 160, owner_email: 220, owner_phone: 140, gym_email: 220, gym_phone: 140, retainer: 110, next_invoice_amount: 120, next_invoice_date: 150, location: 220, launch_date: 150, data_source: 110, creatives_v3: 110, ghl: 100,
-  bookings_on: 120, cpa_on: 90, ltv_on: 90, monthly_budget: 130, mtd_spend: 140,
+  bookings_on: 120, cpa_on: 90, ltv_on: 90, monthly_budget: 130, mtd_spend: 140, fc_leads: 140, fc_cpl: 120,
 };
 export const MIN_COL_WIDTH = 60;
 export const MAX_COL_WIDTH = 1000;
@@ -84,6 +86,8 @@ export const SLOW_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' &&
 export const GHL_METRIC_KEYS = ['ghl_leads', 'ghl_bookings'];
 export const CPA_METRIC_KEYS = ['won', 'cpa', 'ltv'];
 export const SHEET_METRIC_KEYS = ['sheet_leads'];
+/** Next-month forecast (Seasonality): same for every picked date range; 'forecast' feature only. */
+export const FORECAST_METRIC_KEYS = ['fc_leads', 'fc_cpl'];
 /** Month-to-date numbers: same for every picked date range. */
 export const MONTH_METRIC_KEYS = ['monthly_budget', 'mtd_spend', 'pacing'];
 

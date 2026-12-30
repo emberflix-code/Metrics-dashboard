@@ -15,6 +15,8 @@ import { adDaysFor, budgetShareThrough, pacingHidden } from './adDays';
 export type MetricRow = Partial<Record<
   'spend' | 'leads' | 'cpl' | 'impressions' | 'reach' | 'link_clicks' | 'ctr' | 'g_spend' | 'g_leads' | 'g_cpl' | 'total_spend' | 'spend_delta'
   | 'monthly_budget' | 'mtd_spend' | 'pacing'
+  // Next-month forecast (lib/seasonality/forecast.ts), filled by the board-metrics route.
+  | 'fc_leads' | 'fc_leads_low' | 'fc_leads_high' | 'fc_cpl'
   // Not a column: the budget share due by yesterday (for the pacing tooltip and group totals).
   | 'pacing_target',
   number | null

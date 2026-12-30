@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
+import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, FORECAST_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
 import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
 import { adDaysFor, AD_DAYS_LABEL, pacingHidden } from '@/lib/coach/adDays';
@@ -12,6 +12,7 @@ import GlossaryButton from '@/components/GlossaryButton';
 import AdsDrawer from './AdsDrawer';
 import InsightsModal from './InsightsModal';
 import ScorecardModal from './ScorecardModal';
+import ForecastPanel from './ForecastPanel';
 import type { Weekday } from '@/lib/scorecard/weeks';
 import type { Feature } from '@/lib/featureList';
 import ClientEmailModal from './ClientEmailModal';
@@ -134,7 +135,8 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   /** Feature access (Admin → Settings), already resolved for this login. */
   features: Record<Feature, boolean>;
 }) {
-  const [columns, setColumns] = useState<string[]>(prefs.columns);
+  // Forecast columns only with the 'forecast' feature (a saved choice is kept for when it's on).
+  const [columns, setColumns] = useState<string[]>(() => features.forecast ? prefs.columns : prefs.columns.filter(k => !FORECAST_METRIC_KEYS.includes(k)));
   const [groupBy, setGroupBy] = useState(prefs.groupBy);
   const [range, setRange] = useState(prefs.range);
   const [collapsed, setCollapsed] = useState<string[]>(prefs.collapsed);
@@ -152,6 +154,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const [showEmails, setShowEmails] = useState(false);
   const [emailClient, setEmailClient] = useState<BoardClient | null>(null);
   const [scorecardClient, setScorecardClient] = useState<BoardClient | null>(null);
+  const [forecastClient, setForecastClient] = useState<BoardClient | null>(null);
   // Notes saved in this session (for each club's last finished week), over what the page loaded with.
   const [noteEdits, setNoteEdits] = useState<Record<string, boolean>>({});
   // Week start days changed in the scorecard modal since the page loaded.
@@ -506,6 +509,17 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       return <span title={`This client's dashboard counts leads from ${c.leadsSource === 'ghl' ? 'GHL' : 'the sheet'}; this is Meta's own number`}>{formatMetric(key, v)}<span className="text-slate-500">*</span></span>;
     }
     if (key === 'spend_delta' && typeof v === 'number') return <span className={v >= 0 ? 'text-emerald-300' : 'text-rose-300'}>{formatMetric(key, v)}</span>;
+    if (key === 'fc_leads' || key === 'fc_cpl') {
+      if (c.isRollup) return dash;
+      const info = (
+        <button type="button" onClick={() => setForecastClient(c)} aria-label={`Forecast for ${c.name}: next 8 weeks and how it is worked out`}
+          className="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full border border-slate-600 text-[10px] leading-none text-slate-400 hover:text-white hover:border-slate-400 align-middle">i</button>
+      );
+      if (v === null) return key === 'fc_leads' ? <span className="text-slate-600">—{info}</span> : dash;
+      if (key === 'fc_cpl') return <span title="Expected cost per lead next month">~{money(v)}</span>;
+      const lo = m?.fc_leads_low, hi = m?.fc_leads_high;
+      return <span title={`About ${v} leads expected next month; 8 in 10 months land inside the range`}>{typeof lo === 'number' && typeof hi === 'number' ? `${lo}–${hi}` : num(v)}{info}</span>;
+    }
     if (key === 'monthly_budget' && v === null) return <span className="text-slate-600" title="No monthly budget on the marketing sheet">—</span>;
     if (key === 'pacing' && pacingHidden(c.name)) return <span className="text-slate-600" title="Pacing hidden for this client">—</span>;
     if (key === 'pacing') {
@@ -692,7 +706,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
             <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path strokeWidth={2} strokeLinecap="round" d="M4 6h16M4 12h16M4 18h16M9 4v16M15 4v16" /></svg>
             Columns <span className="text-slate-500">{shown.length}</span>
           </button>
-          {pickerOpen && <ColumnPicker columns={columns} setColumns={setColumns} onResetWidths={() => setWidths({})} isAdmin={isAdmin} onClose={() => setPickerOpen(false)} />}
+          {pickerOpen && <ColumnPicker columns={columns} setColumns={setColumns} onResetWidths={() => setWidths({})} isAdmin={isAdmin} hide={features.forecast ? [] : FORECAST_METRIC_KEYS} onClose={() => setPickerOpen(false)} />}
         </div>
         <button type="button" onClick={() => setCollapsed(allCollapsed ? [] : groups.map(([k]) => k))}
           className="h-9 text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-500 rounded-lg px-3">
@@ -855,6 +869,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         {columns.includes('leads') && <p>* Meta&apos;s own lead count. This client&apos;s dashboard counts leads from the sheet or GHL, so it can show a different number.</p>}
         {shown.some(c => c.cost === 'slow' && !c.auto) && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
         {columns.some(k => GHL_METRIC_KEYS.includes(k)) && <p>GHL Leads / Bookings are dated in each club&apos;s own time zone (as in its GHL); Meta and Google numbers use the ad account&apos;s time zone, so day-edge CPL can differ slightly.</p>}
+        {columns.some(k => FORECAST_METRIC_KEYS.includes(k)) && <p>Forecast: next month&apos;s leads as a range (8 in 10 months land inside) and the cost per lead we expect. Click the i on a row for the next 8 weeks and how it&apos;s worked out.</p>}
         <p>Summary excludes rollups (their clubs are already counted).</p>
       </div>
       {adsClient && <AdsDrawer client={adsClient} range={range} onClose={closeAds} />}
@@ -862,6 +877,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         onClose={() => setScorecardClient(null)}
         onNoteSaved={(id, _wk, has, latest) => { if (latest) setNoteEdits(s => ({ ...s, [id]: has })); }}
         onWeekStartChanged={(id, ws) => setWeekStartEdits(s => ({ ...s, [id]: ws }))} />}
+      {forecastClient && <ForecastPanel club={forecastClient} onClose={() => setForecastClient(null)} />}
       {emailClient?.email && <ClientEmailModal client={emailClient} initial={emailEdits[emailClient.id] ?? emailClient.email} onClose={closeEmail} onSaved={v => setEmailEdits(s => ({ ...s, [emailClient.id]: v }))} />}
       {insightsClient && <InsightsModal client={insightsClient} range={range} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsClient.id); }} />}
       <style>{`@keyframes coachload { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
@@ -996,7 +1012,7 @@ function ChannelBadges({ c, m, staleMeta, staleGoogle, info }: {
   );
 }
 
-function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, onClose }: { columns: string[]; setColumns: (c: string[]) => void; onResetWidths: () => void; isAdmin: boolean; onClose: () => void }) {
+function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, hide, onClose }: { columns: string[]; setColumns: (c: string[]) => void; onResetWidths: () => void; isAdmin: boolean; hide: string[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.parentElement?.contains(e.target as Node)) onClose(); };
@@ -1010,7 +1026,7 @@ function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, onClose }: 
   const section = (title: string, kind: 'config' | 'metric') => (
     <div>
       <p className="text-[10px] uppercase tracking-wider text-slate-500 mb-1.5">{title}</p>
-      {BOARD_COLUMNS.filter(c => c.kind === kind && (isAdmin || c.key !== 'coach')).map(c => (
+      {BOARD_COLUMNS.filter(c => c.kind === kind && (isAdmin || c.key !== 'coach') && !hide.includes(c.key)).map(c => (
         <label key={c.key} className="flex items-start gap-2 py-1 px-1 -mx-1 rounded text-sm text-slate-200 cursor-pointer hover:bg-slate-800/60" title={c.help}>
           <input type="checkbox" checked={columns.includes(c.key)} onChange={() => toggle(c.key)} className="mt-0.5 accent-blue-500" />
           <span>{c.label}{c.cost === 'slow' && !c.auto && <span className="ml-1 text-[10px] text-amber-300" title="Not loaded for every row — click the eye on a row to see it">per row</span>}</span>

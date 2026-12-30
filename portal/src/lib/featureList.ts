@@ -49,6 +49,11 @@ export const FEATURES = {
     description: 'Coaches write a note per club per week; it shows at the top of the owner email. Needs Weekly scorecard.',
     requires: 'scorecard',
   },
+  forecast: {
+    label: 'Lead forecast (coach board)',
+    description: 'Forecast Leads and Forecast CPL columns on the coach board (next month, as a range) and the panel with each club’s next 8 weeks and how the forecast is worked out. Built from the Seasonality numbers. Never shown to clients.',
+    requires: null,
+  },
   seasonality: {
     label: 'Seasonality',
     description: 'Admin page with each club’s numbers per month (spend, leads, bookings, sales) that the season pattern and forecasts are built from, and the button that recounts them. Internal only: never shown to clients.',
