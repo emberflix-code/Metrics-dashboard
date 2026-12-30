@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { SeasonalityModel } from '@/lib/seasonality/forecast';
+import { ForecastAll, ForecastClub, Accuracy, SeasonPattern } from './ModelViews';
 
 type Group = 'Alloy PT' | 'Anytime Fitness' | 'Other';
 interface Row {
@@ -11,8 +13,12 @@ interface Row {
 }
 interface Status { running: boolean; scope: string; startedAt: string | null; finishedAt: string | null; startedBy: string; total: number; done: number; failed: { club: string; error: string }[] }
 interface Run { scope: string; startedAt: string | null; finishedAt: string | null; clubs: number; failed: number; startedBy: string }
-interface Club { id: string; name: string; leadsSource: string; launchDate: string | null }
-interface Data { rows: Row[]; run: Run | null; status: Status; canRun: boolean; clubs: Club[] }
+interface Club { id: string; name: string; leadsSource: string; launchDate: string | null; group: Group }
+interface Data { rows: Row[]; run: Run | null; status: Status; canRun: boolean; clubs: Club[]; model: SeasonalityModel }
+type Tab = 'forecast' | 'months' | 'accuracy' | 'season';
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'forecast', label: 'Forecast' }, { key: 'months', label: 'Months' }, { key: 'accuracy', label: 'How accurate' }, { key: 'season', label: 'Season pattern' },
+];
 
 const GROUPS: Group[] = ['Alloy PT', 'Anytime Fitness', 'Other'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -29,6 +35,7 @@ export default function SeasonalityView() {
   const [error, setError] = useState('');
   const [club, setClub] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>('forecast');
 
   const load = useCallback(async () => {
     try {
@@ -116,7 +123,17 @@ export default function SeasonalityView() {
         </details>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="flex gap-1 border-b border-slate-700">
+        {TABS.map(t => (
+          <button key={t.key} onClick={() => setTab(t.key)}
+            className={`px-3 py-2 text-sm -mb-px border-b-2 ${tab === t.key ? 'border-sky-400 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>{t.label}</button>
+        ))}
+      </div>
+
+      {tab === 'accuracy' && <Accuracy model={data.model} />}
+      {tab === 'season' && <SeasonPattern model={data.model} />}
+
+      {(tab === 'forecast' || tab === 'months') && <div className="flex items-center gap-2">
         <label className="text-sm text-slate-400" htmlFor="club">Club</label>
         <select id="club" value={club} onChange={e => setClub(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white max-w-md">
           <option value="">All clubs (summary)</option>
@@ -125,9 +142,13 @@ export default function SeasonalityView() {
         {selected && data.canRun && (
           <button disabled={busy || s.running} onClick={() => recount('all', selected.id)} className="px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-sm text-white">Recount this club</button>
         )}
-      </div>
+      </div>}
 
-      {selected ? (
+      {tab === 'forecast' && (selected
+        ? <ForecastClub f={data.model.forecasts.find(f => f.clientId === selected.id)} />
+        : <ForecastAll model={data.model} clubs={data.clubs} onPick={setClub} />)}
+
+      {tab !== 'months' ? null : selected ? (
         <div className="rounded-lg border border-slate-700 overflow-x-auto">
           <div className="px-3 py-2 text-xs text-slate-400 border-b border-slate-700">
             Leads from {SOURCE[selected.leadsSource] || selected.leadsSource}{selected.launchDate ? ` · launched ${selected.launchDate} (GHL counts start that month)` : ''}

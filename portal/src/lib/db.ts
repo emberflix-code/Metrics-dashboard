@@ -1424,7 +1424,7 @@ pool.query(`CREATE TABLE IF NOT EXISTS club_monthly_stats (
   clubs        INTEGER NOT NULL DEFAULT 0,
   failed       INTEGER NOT NULL DEFAULT 0,
   started_by   TEXT NOT NULL DEFAULT ''
-)`)).catch(() => {});
+)`)).then(() => pool.query(`ALTER TABLE club_monthly_stats ADD COLUMN IF NOT EXISTS meta_results INTEGER`)).catch(() => {});
 
 // Migration 065: coach board feature switches (superadmin-only, Admin → Settings).
 pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (

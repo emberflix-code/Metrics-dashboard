@@ -38,6 +38,8 @@ export interface ClubMonth {
   bookingsTotal: number | null;
   bookingsPaid: number | null;
   sales: number | null;
+  /** Meta's own results for the month (Meta accounts only), whatever the Leads source: a secondary season signal. */
+  metaResults: number | null;
   complete: boolean;
 }
 
@@ -205,9 +207,10 @@ export async function computeClubMonths(c: CoachClient, months: string[], now: D
     const b = bookings[r.month] ?? null;
     const s = r.month in sales ? sales[r.month] : null;
     if (!spend && !leads && !(b && b.total) && !s) continue;
+    const metaResults = c.adAccountIds.length ? Math.round(Number(m.leads) || 0) : null;
     out.push({
       month: r.month, until: r.until, spend, metaSpend, googleSpend, leads, metaLeads: ml, googleLeads: gl,
-      bookingsTotal: b ? b.total : null, bookingsPaid: b ? b.paid : null, sales: s,
+      bookingsTotal: b ? b.total : null, bookingsPaid: b ? b.paid : null, sales: s, metaResults,
       complete: r.until === monthEnd(r.month) && !!through && through >= r.until,
     });
   }

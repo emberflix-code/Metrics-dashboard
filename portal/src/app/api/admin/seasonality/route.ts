@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, can } from '@/lib/staffAuth';
 import { canSee } from '@/lib/features';
-import { readStats, refreshStatus, runRefresh, lastRun, seasonalityClubs, type RefreshScope } from '@/lib/seasonality/store';
+import { buildModel } from '@/lib/seasonality/forecast';
+import { readStats, refreshStatus, runRefresh, lastRun, seasonalityClubs, clubGroup, type RefreshScope } from '@/lib/seasonality/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,10 +19,13 @@ export async function GET(req: NextRequest) {
   const clientId = new URL(req.url).searchParams.get('client') || '';
   if (clientId && !/^[0-9a-f-]{36}$/i.test(clientId)) return NextResponse.json({ error: 'Bad club' }, { status: 400 });
   try {
-    const [rows, clubs, run] = await Promise.all([readStats({ clientId: clientId || undefined }), seasonalityClubs(), lastRun()]);
+    const [all, clubs, run] = await Promise.all([readStats(), seasonalityClubs(), lastRun()]);
+    // The pattern and backtest need every club; the page gets one club's rows when asked.
+    const model = await buildModel(all, clubs);
+    const rows = clientId ? all.filter(r => r.clientId === clientId) : all;
     return NextResponse.json({
-      rows, run, status: refreshStatus(), canRun: can(staff, 'sync.run'),
-      clubs: clubs.map(c => ({ id: c.id, name: c.name, leadsSource: c.leadsSource, launchDate: c.launchDate || null })),
+      rows, run, status: refreshStatus(), canRun: can(staff, 'sync.run'), model,
+      clubs: clubs.map(c => ({ id: c.id, name: c.name, leadsSource: c.leadsSource, launchDate: c.launchDate || null, group: clubGroup(c.name) })),
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[SEASONALITY] load failed', err instanceof Error ? err.message : err);

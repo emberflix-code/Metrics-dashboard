@@ -39,10 +39,10 @@ export async function saveClubMonths(clientId: string, months: string[], r: Club
     for (const m of r.months) {
       await db.query(
         `INSERT INTO club_monthly_stats (client_id, month, until_day, spend, meta_spend, google_spend, leads, meta_leads, google_leads,
-                                         bookings_total, bookings_paid, sales, leads_source, complete, warnings, computed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW())`,
+                                         bookings_total, bookings_paid, sales, leads_source, complete, warnings, meta_results, computed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())`,
         [clientId, m.month, m.until, m.spend, m.metaSpend, m.googleSpend, m.leads, m.metaLeads, m.googleLeads,
-          m.bookingsTotal, m.bookingsPaid, m.sales, r.leadsSource, m.complete, r.warnings]);
+          m.bookingsTotal, m.bookingsPaid, m.sales, r.leadsSource, m.complete, r.warnings, m.metaResults]);
     }
     await db.query('COMMIT');
   } catch (err) {
@@ -113,14 +113,14 @@ export interface StatsRow {
   clientId: string; name: string; group: ClubGroup; month: string; until: string;
   spend: number; metaSpend: number | null; googleSpend: number | null;
   leads: number | null; metaLeads: number | null; googleLeads: number | null;
-  bookingsTotal: number | null; bookingsPaid: number | null; sales: number | null;
+  bookingsTotal: number | null; bookingsPaid: number | null; sales: number | null; metaResults: number | null;
   leadsSource: string; complete: boolean; warnings: string[]; computedAt: string;
 }
 
 type Row = {
   client_id: string; name: string; month: string; until_day: string; spend: string; meta_spend: string | null; google_spend: string | null;
   leads: number | null; meta_leads: number | null; google_leads: number | null; bookings_total: number | null; bookings_paid: number | null;
-  sales: number | null; leads_source: string; complete: boolean; warnings: string[]; computed_at: Date;
+  sales: number | null; meta_results: number | null; leads_source: string; complete: boolean; warnings: string[]; computed_at: Date;
 };
 const num = (v: string | null) => (v === null ? null : Number(v));
 
@@ -128,7 +128,7 @@ export async function readStats(opts: { clientId?: string } = {}): Promise<Stats
   const rows = await query<Row>(
     `SELECT s.client_id, c.name, to_char(s.month, 'YYYY-MM-DD') AS month, to_char(s.until_day, 'YYYY-MM-DD') AS until_day,
             s.spend::text AS spend, s.meta_spend::text AS meta_spend, s.google_spend::text AS google_spend,
-            s.leads, s.meta_leads, s.google_leads, s.bookings_total, s.bookings_paid, s.sales,
+            s.leads, s.meta_leads, s.google_leads, s.bookings_total, s.bookings_paid, s.sales, s.meta_results,
             s.leads_source, s.complete, s.warnings, s.computed_at
        FROM club_monthly_stats s JOIN clients c ON c.id = s.client_id
       WHERE c.active AND NOT c.is_rollup AND ($1::uuid IS NULL OR s.client_id = $1::uuid)
@@ -137,7 +137,7 @@ export async function readStats(opts: { clientId?: string } = {}): Promise<Stats
     clientId: r.client_id, name: r.name, group: clubGroup(r.name), month: r.month, until: r.until_day,
     spend: Number(r.spend), metaSpend: num(r.meta_spend), googleSpend: num(r.google_spend),
     leads: r.leads, metaLeads: r.meta_leads, googleLeads: r.google_leads,
-    bookingsTotal: r.bookings_total, bookingsPaid: r.bookings_paid, sales: r.sales,
+    bookingsTotal: r.bookings_total, bookingsPaid: r.bookings_paid, sales: r.sales, metaResults: r.meta_results,
     leadsSource: r.leads_source, complete: r.complete, warnings: r.warnings || [], computedAt: r.computed_at.toISOString(),
   }));
 }

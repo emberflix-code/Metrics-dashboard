@@ -13,7 +13,7 @@ export default async function SeasonalityPage() {
       <div className="max-w-[1400px] mx-auto">
         <h1 className="text-xl font-bold text-white">Seasonality</h1>
         <p className="text-sm text-slate-400 mt-0.5 max-w-3xl">
-          Each club&rsquo;s numbers per month, counted the same way as its dashboard and weekly scorecard. The season pattern and the coach forecast will be built from this. Staff only: clients never see it.
+          Each club&rsquo;s numbers per month, counted the same way as its dashboard and weekly scorecard, and the leads we expect from here. Staff only: clients never see it, and coaches don&rsquo;t see it yet.
         </p>
         <SeasonalityView />
       </div>
