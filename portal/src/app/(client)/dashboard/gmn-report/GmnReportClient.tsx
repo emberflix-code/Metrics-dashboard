@@ -196,10 +196,6 @@ export default function GmnReportClient({ clientName, months, selectedMonth, rep
         GMN Marketing Report
         <span className="ml-2 font-mono opacity-70" title="Deployed build">{versionLabel()}</span>
       </footer>
-      {/* always-visible build badge, same as the main dashboard (z-30: below the pop-ups, which sit at z-50) */}
-      <div className="fixed bottom-3 right-3 z-30 font-mono text-[10px] text-slate-400 bg-black/60 border border-white/10 rounded px-2 py-1 backdrop-blur-sm pointer-events-none select-none" title="Deployed build">
-        {versionLabel()}
-      </div>
       {openLocation && openDetail && report && (
         <LocationPanel
           name={openLocation}
