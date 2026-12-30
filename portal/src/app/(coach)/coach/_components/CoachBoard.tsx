@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, FORECAST_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
+import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, SPS_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, FORECAST_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
 import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
 import { adDaysFor, AD_DAYS_LABEL, pacingHidden } from '@/lib/coach/adDays';
@@ -59,8 +59,8 @@ export interface BoardClient {
 }
 
 type Metrics = Record<string, number | null | undefined> & { error?: string };
-type SlowKind = 'ghl' | 'cpa' | 'sheet';
-const SLOW_KINDS: SlowKind[] = ['ghl', 'cpa', 'sheet'];
+type SlowKind = 'ghl' | 'cpa' | 'sheet' | 'sps';
+const SLOW_KINDS: SlowKind[] = ['ghl', 'cpa', 'sheet', 'sps'];
 
 const META_METRIC_KEYS = new Set(['spend', 'leads', 'cpl', 'impressions', 'reach', 'link_clicks', 'ctr']);
 // Always loaded (one cheap cached query) for the summary strip above the table.
@@ -97,12 +97,13 @@ function groupKeyOf(c: BoardClient, groupBy: string): string {
   return c.marketingType || '(no marketing type)';
 }
 
-const slowKindOf = (key: string): SlowKind => (CPA_METRIC_KEYS.includes(key) ? 'cpa' : SHEET_METRIC_KEYS.includes(key) ? 'sheet' : 'ghl');
+const slowKindOf = (key: string): SlowKind => (CPA_METRIC_KEYS.includes(key) ? 'cpa' : SHEET_METRIC_KEYS.includes(key) ? 'sheet' : SPS_METRIC_KEYS.includes(key) ? 'sps' : 'ghl');
 const eligibleFor = (c: BoardClient, kind: SlowKind) => (kind === 'cpa' ? c.cpaEnabled : kind === 'sheet' ? c.hasLeadsSheet : c.hasGhl);
 const SLOW_LABEL: Record<SlowKind, { show: string; hide: string; missing: string }> = {
   ghl: { show: 'Show GHL leads and bookings for this client', hide: 'Click to hide this client’s GHL numbers again', missing: 'GHL is not connected for this client' },
   cpa: { show: 'Show won sales, CPA and LTV for this client', hide: 'Click to hide this client’s won/CPA/LTV again', missing: 'CPA is not on for this client' },
   sheet: { show: 'Show leads from this client’s leads sheet', hide: 'Click to hide this client’s sheet leads again', missing: 'No leads sheet tab set for this client' },
+  sps: { show: 'Show intro calls and SPS for this client, live from GHL (10–20 s)', hide: 'Click to hide this client’s intro calls and SPS again', missing: 'GHL is not connected for this client' },
 };
 
 function configText(c: BoardClient, key: string): string {
@@ -301,7 +302,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   useEffect(() => {
     const done = slowDoneRef.current[range] || new Set<string>();
     slowDoneRef.current[range] = done;
-    const todo: Record<SlowKind, string[]> = { ghl: [], cpa: [], sheet: [] };
+    const todo: Record<SlowKind, string[]> = { ghl: [], cpa: [], sheet: [], sps: [] };
     for (const r of revealed) {
       const [kind, id] = r.split(':') as [SlowKind, string];
       const c = clientById.get(id);
@@ -330,7 +331,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
           let failMsg = '';
           try {
             const r = await fetch(`/api/coach/board-metrics/${b.kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ range, clientIds: b.ids, ...(b.kind === 'ghl' && ghlToday ? { includeToday: true } : {}) }) });
+              body: JSON.stringify({ range, clientIds: b.ids, ...((b.kind === 'ghl' || b.kind === 'sps') && ghlToday ? { includeToday: true } : {}) }) });
             const j = await r.json();
             if (!r.ok) failMsg = j.error || 'Failed to load';
             rows = j.rows || {};
@@ -355,7 +356,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   // forget them in every range and load the revealed rows again.
   const toggleGhlToday = useCallback((on: boolean) => {
     for (const set of Object.values(slowDoneRef.current)) {
-      for (const k of Array.from(set)) if (k.startsWith('ghl:')) set.delete(k);
+      for (const k of Array.from(set)) if (k.startsWith('ghl:') || k.startsWith('sps:')) set.delete(k);
     }
     setMetrics(s => {
       const next: typeof s = {};
@@ -363,7 +364,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         const cur: Record<string, Metrics> = {};
         for (const [id, row] of Object.entries(byId)) {
           const copy = { ...row };
-          for (const k of [...GHL_METRIC_KEYS, 'ghl_error', 'ghl_errmsg']) delete copy[k];
+          for (const k of [...GHL_METRIC_KEYS, 'ghl_error', 'ghl_errmsg', ...SPS_METRIC_KEYS, 'cal_bookings_total', 'sps_total', 'sps_error', 'sps_errmsg']) delete copy[k];
           cur[id] = copy;
         }
         next[rk] = cur;
@@ -443,6 +444,18 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       return <button type="button" onClick={() => reveal(kind, c.id)} className="text-rose-400 font-sans font-semibold" title={`${String(m[`${kind}_errmsg`] ?? 'Failed')} — click to retry`}>!</button>;
     }
     if (isRevealed && m?.[key] !== undefined) {
+      if (kind === 'sps') {
+        // Paid (from our ads) big, everyone small — like the dashboard cards. null = nothing to count from.
+        const paid = m[key] as number | null, total = m[`${key}_total`] as number | null | undefined;
+        const at = typeof m.sps_fresh === 'number' && m.sps_fresh > 0 ? new Date(m.sps_fresh * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
+        const none = key === 'sps' ? 'No SPS recorded in these months' : 'No booking calendar set for this club';
+        return (
+          <button type="button" onClick={() => hideRow(kind, c.id)} className="hover:line-through decoration-slate-500"
+            title={`${paid === null ? none : `${paid} from our ads of ${total ?? '?'} in all`}${at ? ` · GHL as of ${at}` : ''}. ${SLOW_LABEL[kind].hide}`}>
+            {paid === null ? <span className="text-slate-500">N/A</span> : <>{num(paid)}<span className="text-slate-500 text-[11px]"> / {num(total ?? 0)}</span></>}
+          </button>
+        );
+      }
       return (
         <button type="button" onClick={() => hideRow(kind, c.id)} className="hover:line-through decoration-slate-500"
           title={SLOW_LABEL[kind].hide}>
