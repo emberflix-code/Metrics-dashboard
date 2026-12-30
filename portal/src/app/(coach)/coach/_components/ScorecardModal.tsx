@@ -98,7 +98,9 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
     const ws = recentWeeks(8, weekStartProp);
     const sf = currentWeekSoFar(weekStartProp);
     const ok = initialWeek && (initialWeek.includes(CUSTOM_SEP) || ws.some(w => w.since === initialWeek) || (sf && initialWeek === `${SO_FAR}${sf.since}`));
-    return ok ? initialWeek : ws[0]?.since || '';
+    // Opens on "This week so far" (user 12-30); on the week's first day there's none yet, so the last full week.
+    if (ok) return initialWeek;
+    return sf ? `${SO_FAR}${sf.since}` : ws[0]?.since || '';
   });
   const [customOpen, setCustomOpen] = useState(false);
   const [custom, setCustom] = useState({ since: '', until: '', error: '' });
