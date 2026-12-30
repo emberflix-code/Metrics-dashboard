@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
   const user = ctx.session.user;
   const auditId = await startImpersonationAudit({
     actorId: user.id, actorEmail: user.email || '', actorRole: role, clientId, clientName: login.client_name,
-    source: 'coach_board', ip: req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
+    source: 'coach_board', ip: req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
   });
 
   const res = NextResponse.json({ ok: true, redirect: isGoogleOnlyClient(client) ? '/dashboard/google' : '/dashboard' });

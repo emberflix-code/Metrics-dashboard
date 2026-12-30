@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import { encode, type JWT } from 'next-auth/jwt';
 import { query } from './db';
+import { currentSessionVersion } from './sessionGuard';
 import type { ImpersonatedBy } from '@/types/next-auth';
 
 export function sessionCookieName(): string {
@@ -15,6 +16,16 @@ export function sessionCookieName(): string {
 export async function setSessionCookie(res: NextResponse, token: JWT, maxAgeSeconds: number): Promise<void> {
   const secret = process.env.NEXTAUTH_SECRET;
   if (!secret) throw new Error('Server misconfigured');
+  // Stamp the login's current session version (lib/sessionGuard.ts), so a
+  // later password change ends this session too.
+  token = { ...token, sv: await currentSessionVersion(String(token.id)) };
+  if (token.impersonatedBy) {
+    // "View as" ends at a fixed time: next-auth would otherwise re-issue the
+    // cookie for 30 days on every page load. It also ends if the person who
+    // started it changes their password or is disabled.
+    token.abs = Math.floor(Date.now() / 1000) + maxAgeSeconds;
+    token.impersonatedBy = { ...token.impersonatedBy, sv: await currentSessionVersion(token.impersonatedBy.id) };
+  }
   const jwt = await encode({ token, secret, maxAge: maxAgeSeconds });
   const isProd = (process.env.NEXTAUTH_URL || '').startsWith('https://');
   res.cookies.set(sessionCookieName(), jwt, {

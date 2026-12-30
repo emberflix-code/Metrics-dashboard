@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   const auditId = await startImpersonationAudit({
     actorId: staff.id, actorEmail: staff.email, actorRole: markerRole,
     clientId, clientName: login.client_name, source: body.from === 'coach_board' ? 'coach_board' : 'admin_config',
-    ip: req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
+    ip: req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
   });
   const res = NextResponse.json({ ok: true, redirect: body.redirect === '/dashboard/google' ? '/dashboard/google' : '/dashboard' });
   // 8h — long enough for a real support session, short enough to force a

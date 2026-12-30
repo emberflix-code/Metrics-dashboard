@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   const returnTo = RETURNS.includes(String(body.from)) ? String(body.from) : '/admin/users';
   const auditId = await startUserImpersonationAudit({
     actorId: staff.id, actorEmail: staff.email, targetId: target.id, targetEmail: target.email, targetRole: target.role,
-    ip: req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
+    ip: req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
   });
   await logAccess(staff, target, 'impersonate', { role: target.role });
 

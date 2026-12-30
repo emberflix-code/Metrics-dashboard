@@ -653,6 +653,28 @@ pool.query(`CREATE TABLE IF NOT EXISTS login_attempts (
 // sign in and every staff check refuses it. access_audit logs who changed what.
 pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT[]`).catch(() => {});
 pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ`).catch(() => {});
+
+// Session revocation (lib/sessionGuard.ts): every session carries the login's
+// session_version; a password change or disabling the login bumps it, which
+// signs out every existing session of that login. A trigger, so every path
+// that sets a password (account page, reset link, admin, coach/marketer
+// pages) is covered without each route remembering to do it.
+pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT NOT NULL DEFAULT 0`)
+  .then(() => pool.query(`CREATE OR REPLACE FUNCTION bump_session_version() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.password_hash IS DISTINCT FROM OLD.password_hash
+         OR (NEW.disabled_at IS NOT NULL AND OLD.disabled_at IS NULL) THEN
+        NEW.session_version := COALESCE(OLD.session_version, 0) + 1;
+      END IF;
+      RETURN NEW;
+    END $$ LANGUAGE plpgsql`))
+  .then(() => pool.query(`CREATE OR REPLACE TRIGGER users_bump_session_version BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION bump_session_version()`))
+  .catch(err => console.error('[db] session_version setup failed', err));
+// The visitor's real address (Railway's X-Real-IP), for per-address login limits.
+pool.query(`ALTER TABLE login_attempts ADD COLUMN IF NOT EXISTS real_ip TEXT NOT NULL DEFAULT ''`)
+  .then(() => pool.query(`CREATE INDEX IF NOT EXISTS login_attempts_real_ip_idx ON login_attempts (real_ip, at DESC)`))
+  .catch(() => {});
 pool.query(`CREATE TABLE IF NOT EXISTS access_audit (
   id            BIGSERIAL PRIMARY KEY,
   actor_id      UUID NOT NULL,

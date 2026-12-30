@@ -8,6 +8,7 @@ interface UserRow {
   email: string;
   role: 'admin' | 'client' | 'marketer' | 'coach';
   client_id: string | null;
+  sv: number | null;
 }
 
 export async function GET(req: NextRequest) {
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   if (!token) return NextResponse.json({ error: 'Missing token' }, { status: 400 });
 
   const [user] = await query<UserRow>(
-    `SELECT u.id, u.email, u.role, cu.client_id
+    `SELECT u.id, u.email, u.role, cu.client_id, COALESCE((to_jsonb(u) ->> 'session_version')::int, 0) AS sv
      FROM users u
      LEFT JOIN client_users cu ON cu.user_id = u.id
      WHERE u.auto_login_token = $1 AND u.role IN ('client', 'admin', 'marketer', 'coach')
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
       email: user.email,
       role: user.role,
       clientId: user.client_id,
+      sv: Number(user.sv ?? 0),
     },
     secret,
     maxAge,

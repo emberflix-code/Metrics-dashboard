@@ -18,6 +18,8 @@ export interface ImpersonatedBy {
   role?: 'admin' | 'coach';
   returnTo?: string;
   auditId?: number;
+  /** The starter's session_version when "view as" began (lib/sessionGuard.ts). */
+  sv?: number;
 }
 
 declare module 'next-auth' {
@@ -36,6 +38,7 @@ declare module 'next-auth' {
   interface User extends DefaultUser {
     role: UserRole;
     clientId: string | null;
+    sv?: number;
   }
 }
 
@@ -45,5 +48,9 @@ declare module 'next-auth/jwt' {
     role: UserRole;
     clientId: string | null;
     impersonatedBy?: ImpersonatedBy | null;
+    /** users.session_version when this session was issued (lib/sessionGuard.ts). */
+    sv?: number;
+    /** Hard end for "view as" sessions, epoch seconds: they don't slide. */
+    abs?: number;
   }
 }
