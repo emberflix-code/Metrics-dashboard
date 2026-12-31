@@ -10,11 +10,12 @@ import { computeBoardMetrics, computeMonthPacing } from '@/lib/coach/metrics';
 import { costPerLead } from '@/lib/coach/rounding';
 import { cplBand } from '@/lib/coach/cplBands';
 import { adDaysFor, AD_DAYS_LABEL } from '@/lib/coach/adDays';
-import { boardYesterday, daysBetween, resolveBoardRange, type ResolvedBoardRange } from '@/lib/coach/dateRange';
+import { boardToday, boardYesterday, daysBetween, resolveBoardRange, type ResolvedBoardRange } from '@/lib/coach/dateRange';
 import { normalizeCustomerId } from '@/lib/googleAds';
 import { computeScorecard } from '@/lib/scorecard/compute';
 import { getSchedule } from '@/lib/scorecard/schedule';
-import { currentWeekSoFar, lastFullWeek, periodFromBody } from '@/lib/scorecard/weeks';
+import { currentWeekSoFar, currentWeekWithToday, customRangeWithToday, lastFullWeek, periodFromBody } from '@/lib/scorecard/weeks';
+import { clientCreatives, creativePicture } from '@/lib/creativeResults';
 import { listChanges, logRange } from '@/lib/marketingLog';
 import type { ChangeCategory } from '@/lib/metaActivityFormat';
 import type { McpViewer } from './auth';
@@ -61,7 +62,7 @@ export interface RangeArgs { range?: string; since?: string; until?: string }
 export function pickRange(a: RangeArgs): ResolvedBoardRange {
   if (a.since || a.until) {
     const r = a.since && a.until ? resolveBoardRange(`custom:${a.since}:${a.until}`) : null;
-    if (!r) throw new McpInputError(`Give both since and until as real YYYY-MM-DD dates, since first, ending ${boardYesterday()} (yesterday) or earlier, 2023-01-01 or later, 800 days at most.`);
+    if (!r) throw new McpInputError(`Give both since and until as real YYYY-MM-DD dates, since first, ending ${boardYesterday()} (yesterday) or earlier, 2023-01-01 or later, 800 days at most. Today is only in club_scorecard (include_today), one club at a time, for logins that have it.`);
     return r;
   }
   return resolveBoardRange(a.range || 'last_7d')!;
@@ -191,22 +192,69 @@ export async function budgetPacing(v: McpViewer, a: ClientFilter & { status?: Pa
   };
 }
 
-export async function clubScorecard(v: McpViewer, a: { client: string; week_start?: string; since?: string; until?: string; this_week?: boolean }) {
+export type CreativeSort = 'leads' | 'spend' | 'cost_per_lead' | 'click_rate';
+/** Pictures go back with the first few rows only: they are the bulky part of the answer. */
+const MAX_PICTURES = 6;
+
+export async function creativePerformance(v: McpViewer, a: RangeArgs & { client: string; type?: 'image' | 'video'; running_only?: boolean; min_spend?: number; sort_by: CreativeSort; limit: number; pictures?: boolean }) {
+  const c = pickClient(await loadCoachClients(v.scope, { includeInactive: true }), a.client);
+  const r = pickRange({ ...a, range: a.range || 'last_30d' });
+  const [found, totals, gaps] = await Promise.all([clientCreatives(c, r.since, r.until), computeBoardMetrics([c], ['spend', 'leads'], r.since, r.until), dataGaps([c], r.until)]);
+  const spend = totals[c.id]?.spend ?? 0, leads = totals[c.id]?.leads ?? 0;
+  const all = found.map(x => ({
+    creative_id: x.id, type: x.type, running_now: x.running, spend: r2(x.spend), meta_leads: r2(x.leads), cost_per_lead: costPerLead(x.spend, x.leads),
+    link_clicks: Math.round(x.linkClicks), impressions: Math.round(x.impressions), click_rate_pct: x.impressions > 0 ? r2((x.linkClicks / x.impressions) * 100) : null,
+    theme: x.theme, ugc: x.ugc, ads: x.adCount, ad_names: x.adNames.slice(0, 3), campaigns: x.campaigns.slice(0, 5), picture: x.picture,
+  }));
+  const key = ({ leads: 'meta_leads', spend: 'spend', cost_per_lead: 'cost_per_lead', click_rate: 'click_rate_pct' } as const)[a.sort_by];
+  const rows = all
+    .filter(x => (!a.type || x.type === a.type) && (!a.running_only || x.running_now) && x.spend >= (a.min_spend ?? 0.01))
+    // Same leads: the cheaper one is the better creative.
+    .sort((x, y) => {
+      const p = x[key], q = y[key];
+      if (p === null || q === null) return p === q ? y.spend - x.spend : p === null ? 1 : -1;
+      return (a.sort_by === 'cost_per_lead' ? p - q : q - p) || (a.sort_by === 'leads' && x.meta_leads > 0 ? x.spend - y.spend : y.spend - x.spend);
+    })
+    .map((x, i) => ({ rank: i + 1, ...x }));
+  const cut = page(rows, a.limit);
+  const pictures = a.pictures === false ? [] : (await Promise.all(cut.rows.slice(0, MAX_PICTURES).map(async x => {
+    const jpeg = x.picture && await creativePicture(x.picture);
+    return jpeg ? { rank: x.rank, jpeg } : null;
+  }))).filter(x => x !== null);
+  const rest = spend - all.reduce((s, x) => s + x.spend, 0);
+  return {
+    data: {
+      client: c.name, id: c.id, dates: { since: r.since, until: r.until },
+      all_ads: { spend, meta_leads: leads, cost_per_lead: costPerLead(spend, leads) },
+      ...(rest > Math.max(5, spend * 0.03) ? { spend_not_tied_to_a_creative: r2(rest) } : {}),
+      leads_note: c.leadsSource === 'meta' ? 'Leads are Meta’s count, as on this client’s dashboard.' : `Leads are Meta’s count. This client’s dashboard counts leads from ${LEADS_FROM[c.leadsSource] ?? c.leadsSource}, which can’t be tied to a creative, so the totals differ.`,
+      ...(gaps.get(c.id) ?? {}),
+      ...cut, rows: cut.rows.map(({ picture, ...x }) => ({ ...x, picture_attached: pictures.some(p => p.rank === x.rank), ...(picture ? {} : { no_picture_saved: true }) })),
+    },
+    pictures,
+  };
+}
+
+export async function clubScorecard(v: McpViewer, a: { client: string; week_start?: string; since?: string; until?: string; this_week?: boolean; include_today?: boolean }) {
   const c = pickClient(await loadCoachClients(v.scope), a.client);
   if (c.isRollup) throw new McpInputError(`${c.name} is a rollup of several clubs and has no scorecard. Use ad_performance with include_rollups.`);
   const weekStart = (await getSchedule({ id: c.id, coachName: c.coachName })).effective.weekStart;
-  const week = a.since || a.until ? periodFromBody({ since: a.since, until: a.until })
+  const from = a.since || a.week_start;
+  const week = (a.include_today && !a.until) || a.until === boardToday() ? (from ? customRangeWithToday(from) : currentWeekWithToday(weekStart))
+    : a.since || a.until ? periodFromBody({ since: a.since, until: a.until })
     : a.week_start ? periodFromBody({ week: a.week_start })
       : a.this_week ? currentWeekSoFar(weekStart) : lastFullWeek(weekStart);
   if (!week) {
     throw new McpInputError(a.this_week && !a.since && !a.until && !a.week_start
       ? 'This club’s week started today, so no day of it has finished yet. Leave this_week out for last week.'
-      : 'Use week_start (first day of a 7-day week that has ended) or since + until (1 to 31 days that have ended). Dates are YYYY-MM-DD.');
+      : 'Use week_start (first day of a 7-day week that has ended) or since + until (1 to 31 days that have ended, or that end today with include_today). Dates are YYYY-MM-DD.');
   }
   const s = await computeScorecard(c, week);
   return {
     client: s.name, id: s.clientId, coach: s.coachName || null, launch_date: s.launchDate,
     period: s.week, compared_with: s.prev, change_pct: s.change, week_not_finished: s.partial,
+    ...(s.liveToday ? { includes_today: { day: s.liveToday.day, read_live_at_utc: s.liveToday.readAt,
+      note: 'Today isn’t over, so the comparison is against full days. Bookings count by appointment date: all of today’s appointments, including later ones. Pacing and best_ad stop at yesterday.' } } : {}),
     pacing: s.pacing, sales: s.sales, starting_point_sessions: s.insight.sps, best_ad: s.insight.bestAd, month_so_far: s.insight.month,
     where_numbers_come_from: s.sources, data_through: s.dataThrough,
     ...(s.incomplete ? { data_incomplete: true } : {}), ...(s.warnings.length ? { problems: s.warnings } : {}),

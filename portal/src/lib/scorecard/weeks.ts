@@ -71,6 +71,16 @@ export function currentWeekSoFar(start: Weekday = FRIDAY, today: string = boardT
   return since > until ? null : { ...range(since, until), partial: true };
 }
 
+/** The current week from its first day through today, which isn't over yet (read live, lib/liveToday.ts). */
+export function currentWeekWithToday(start: Weekday = FRIDAY, today: string = boardToday()): ScorecardWeek {
+  return { ...range(addDays(lastFullWeek(start, today).until, 1), today), partial: true };
+}
+
+/** Custom dates that end today: 1–31 days, else null. */
+export function customRangeWithToday(since: unknown, today: string = boardToday()): ScorecardWeek | null {
+  return customRange(since, today, addDays(today, 1));
+}
+
 /** "This week so far" starting on `since`, when that is still the current week; else null. */
 export function weekSoFarFromSince(since: unknown, today: string = boardToday()): ScorecardWeek | null {
   if (typeof since !== 'string' || !DAY_RE.test(since)) return null;

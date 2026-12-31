@@ -18,7 +18,7 @@ import { decrypt } from '@/lib/crypto';
 import type { CoachClient } from '@/lib/coach/scope';
 import { computeBoardMetrics, computeMonthPacing, cachedThrough } from '@/lib/coach/metrics';
 import { costPerLead } from '@/lib/coach/rounding';
-import { addDays } from '@/lib/coach/dateRange';
+import { addDays, boardToday } from '@/lib/coach/dateRange';
 import { getAdminClientMetaScope, getAccountTimezone, matchesCampaignFilter } from '@/lib/meta';
 import { fetchGhlLeads, fetchGhlFormSubmissions, collectGhlLeads, resolveGhlTimezone } from '@/lib/ghl';
 import { loadUntaggedLeadContext } from '@/lib/ghlOurCampaigns';
@@ -26,6 +26,7 @@ import { fetchSheetRows } from '@/lib/sheets';
 import { fetchAcquisitionRows } from '@/lib/acquisitionSheet';
 import { getCalendarBookings } from '@/lib/calendarBookings';
 import { proratedRetainerForRange } from '@/lib/retainer';
+import { readToday } from '@/lib/liveToday';
 import { previousWeek, isWeekLong, type ScorecardWeek } from './weeks';
 
 export interface ScorecardPeriod {
@@ -101,6 +102,8 @@ export interface Scorecard {
   /** Problems reading a source, safe to show staff (no tokens). */
   warnings: string[];
   insight: ScorecardInsight;
+  /** Set when the period ends today: when today's numbers were read. Pacing still counts through yesterday. */
+  liveToday: { day: string; readAt: string } | null;
 }
 
 interface ClubConfig {
@@ -131,22 +134,35 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
        FROM clients WHERE id = $1`, [c.id]);
   if (!cfg) throw new Error('Client not found');
 
+  // ── Today, only when the period ends today: read live, not from the saved data ──
+  const today = boardToday(), yesterday = addDays(today, -1);
+  const hasGhl = !!(cfg.ghl_token_enc && cfg.ghl_location_id);
+  const calendars = (cfg.booking_calendar_ids || []).filter(Boolean);
+  const live = w.until === today ? await readToday(c, today, hasGhl && calendars.length ? cfg.ghl_location_id : null) : null;
+  if (live) warnings.push(...live.warnings);
+  /** Saved sums for a period, plus today's live numbers when it ends today. */
+  async function sums(metricKeys: string[], since: string, until: string) {
+    const withToday = live && until === live.day;
+    const m = (await computeBoardMetrics([c], metricKeys, since, withToday ? yesterday : until))[c.id] || {};
+    if (!withToday) return m;
+    const add = (v: number | null | undefined, n: number | undefined) => (n === undefined ? v : (v || 0) + n);
+    return { ...m, spend: add(m.spend, live.meta?.spend), leads: add(m.leads, live.meta?.leads), g_spend: add(m.g_spend, live.google?.spend), g_leads: add(m.g_leads, live.google?.leads) };
+  }
+
   // ── Spend + Meta results + Google conversions (cache) ──
-  const keys = ['spend', 'leads', 'g_spend', 'g_leads', 'total_spend'];
+  const keys = ['spend', 'leads', 'g_spend', 'g_leads'];
   // Extra periods for the suggested lines: two earlier full weeks (trends, booking
   // rate) and, in a month's last 7 days, the month so far.
-  const fullWeek = !w.partial && isWeekLong(w);
+  const fullWeek = !w.partial && !live && isWeekLong(w);
   const earlierRanges: Range[] = [];
   if (fullWeek) { const a = previousWeek(p); earlierRanges.push(a, previousWeek(a)); }
   const daysLeftInMonth = Number(monthLast(w.until).slice(8)) - Number(w.until.slice(8));
   const monthRange: Range | null = fullWeek && daysLeftInMonth < 7 ? { since: monthFirst(w.until), until: w.until } : null;
   const ranges: Range[] = [w, p, ...earlierRanges, ...(monthRange ? [monthRange] : [])];
-  const ms = await Promise.all(ranges.map(r => computeBoardMetrics([c], keys, r.since, r.until).then(x => x[c.id] || {})));
+  const ms = await Promise.all(ranges.map(r => sums(keys, r.since, r.until)));
   const [mw, mp] = ms;
 
   // ── GHL (only when it's needed: GHL leads source or booking calendars) ──
-  const hasGhl = !!(cfg.ghl_token_enc && cfg.ghl_location_id);
-  const calendars = (cfg.booking_calendar_ids || []).filter(Boolean);
   let ghlTz: string | null = null;
   let token = '';
   if (hasGhl && (c.leadsSource === 'ghl' || calendars.length)) {
@@ -243,7 +259,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
   /** Cost per sale for the month so far, the CPA card's way: (Meta spend + retainer for months with spend) ÷ sales. */
   async function monthCostPerSale(monthSince: string, won: number, until: string = w.until): Promise<number | null> {
     const [m, retainers] = await Promise.all([
-      computeBoardMetrics([c], ['spend'], monthSince, until).then(r => r[c.id] || {}),
+      sums(['spend'], monthSince, until),
       query<{ month: string; amount: string }>(`SELECT to_char(month, 'YYYY-MM') AS month, amount FROM client_retainers WHERE client_id = $1`, [c.id]),
     ]);
     const spend = Number(m.spend) || 0;
@@ -305,18 +321,19 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
   const week = period(mw, w.since, w.until, metaLeadsW, bw, sales ? sales.week : null);
   const prev = period(mp, p.since, p.until, metaLeadsP, bp, sales ? sales.prevWeek : null);
 
-  // ── Pacing as of the week's last day ──
-  const pm = (await computeMonthPacing([c], ['monthly_budget', 'mtd_spend', 'pacing'], w.until))[c.id] || {};
+  // ── Pacing as of the week's last day (yesterday when that is today: a part day would read as behind) ──
+  const paceDay = live ? yesterday : w.until;
+  const pm = (await computeMonthPacing([c], ['monthly_budget', 'mtd_spend', 'pacing'], paceDay))[c.id] || {};
   const target = pm.pacing_target === null || pm.pacing_target === undefined ? null : Number(pm.pacing_target);
   const pacing = pm.monthly_budget ? {
     budget: Number(pm.monthly_budget), spent: Number(pm.mtd_spend) || 0,
-    pct: pm.pacing === null || pm.pacing === undefined ? null : Number(pm.pacing), monthLabel: monthLabel(w.until), target,
+    pct: pm.pacing === null || pm.pacing === undefined ? null : Number(pm.pacing), monthLabel: monthLabel(paceDay), target,
   } : null;
 
   // ── Freshness ──
   const ct = await cachedThrough([c]);
   const through = [ct.meta, googleApi ? ct.google : null].filter((d): d is string => !!d).sort()[0] ?? null;
-  const incomplete = !!through && through < w.until;
+  const incomplete = !!through && through < (live ? yesterday : w.until);
 
   // ── Suggested-line facts ──
   const earlier: ScorecardEarlierWeek[] = earlierRanges.map((r, i) => {
@@ -364,7 +381,7 @@ export async function computeScorecard(c: CoachClient, w: ScorecardWeek): Promis
       google: googleFromGhl ? 'Google leads from GHL — not included yet' : googleApi ? 'Google Ads conversions, whole leads' : c.googleSheetTab ? 'Google from the sheet — not included' : 'No Google',
       bookings: calendars.length ? (ghlTz ? `Booking calendar${calendars.length > 1 ? 's' : ''} in GHL, the dashboard’s Bookings rule (each person once, cancelled kept, staff out)` : 'Booking calendar set, GHL not reachable') : 'No booking calendar set',
     },
-    dataThrough: through, incomplete, warnings, insight,
+    dataThrough: through, incomplete, warnings, insight, liveToday: live ? { day: live.day, readAt: live.readAt } : null,
   };
 }
 

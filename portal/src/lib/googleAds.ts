@@ -175,6 +175,20 @@ export interface GoogleSyncResult {
 // Syncs one Google Ads account through yesterday in the account's own
 // timezone. First run backfills from BACKFILL_FLOOR; later runs re-pull the
 // trailing RESYNC_DAYS so late-arriving conversions land.
+/** One day's cost and leads per campaign straight from Google Ads, counted like the sync below but not saved (lib/liveToday.ts). */
+export async function fetchLiveGoogleDay(customerId: string, day: string): Promise<{ campaign: string; spend: number; leads: number }[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new GoogleAdsError('Bad day', 400);
+  const [cost, conversions] = await Promise.all([
+    search(customerId, `SELECT campaign.id, campaign.name, metrics.cost_micros FROM campaign WHERE segments.date = '${day}'`),
+    search(customerId, `SELECT campaign.id, campaign.name, segments.conversion_action_category, metrics.all_conversions FROM campaign WHERE segments.date = '${day}' AND metrics.all_conversions > 0`),
+  ]);
+  return [
+    ...cost.map(r => ({ campaign: r.campaign?.name ?? '', spend: Number(r.metrics?.costMicros || 0) / 1e6, leads: 0 })),
+    ...conversions.filter(r => CONVERSION_COLUMN[r.segments?.conversionActionCategory || ''] === 'leads')
+      .map(r => ({ campaign: r.campaign?.name ?? '', spend: 0, leads: Number(r.metrics?.allConversions || 0) })),
+  ];
+}
+
 export async function syncGoogleAdsCustomer(rawCustomerId: string): Promise<GoogleSyncResult> {
   const customerId = normalizeCustomerId(rawCustomerId);
   const claimed = await query<{ customer_id: string }>(

@@ -713,6 +713,20 @@ async function fetchInsightsChunk(accountId: string, token: string, level: 'camp
   return fetchMetaWithRetry<InsightRow>(u);
 }
 
+/**
+ * One day's campaign numbers straight from Meta, with leads counted as the sync
+ * counts them (persistInsightRows), but nothing saved. For "today so far"
+ * (lib/liveToday.ts): a part day must not reach meta_daily_insights.
+ */
+export async function fetchLiveCampaignDay(accountId: string, day: string): Promise<{ campaign: string; spend: number; leads: number }[]> {
+  const [token, rules] = await Promise.all([tokenForAccountId(accountId), getResultsRules(accountId)]);
+  const rows = await fetchInsightsChunk(accountId, token, 'campaign', day, day, null);
+  return rows.map(r => ({
+    campaign: r.campaign_name || '', spend: parseFloat(r.spend || '0') || 0,
+    leads: rules ? resultsUnderRule(r.actions, rules.byCampaign.get(r.campaign_id || '') ?? 'lead') : resolveResultsFromActions(r.actions, r.campaign_name),
+  }));
+}
+
 // Batches by campaign group first (CAMPAIGN_BATCH_SIZE at a time); if a
 // batch still trips the row cap (error_subcode 1487534 — NOT transient,
 // retrying never helps), halve the batch down to single campaigns before
