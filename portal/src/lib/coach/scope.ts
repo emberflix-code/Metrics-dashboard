@@ -7,6 +7,9 @@ import { query } from '../db';
 import type { CoachContext } from '../coachAuth';
 import { combinedMondayBudgets } from './mondayBudgets';
 
+/** Whose clients to load: every client (isAdmin) or one coach's. A CoachContext fits. */
+export type ClientScope = Pick<CoachContext, 'isAdmin' | 'coachName'>;
+
 export interface CoachClient {
   id: string;
   name: string;
@@ -76,13 +79,13 @@ const COACH_MATCH_SQL = `EXISTS (SELECT 1 FROM unnest(string_to_array(c.coach_na
                                  WHERE lower(btrim(n)) = lower(btrim($1)))`;
 
 /** Coach name to filter by: the coach's own name, or an admin's optional filter ('' = all). */
-function effectiveCoach(ctx: CoachContext, adminCoachFilter?: string): string | null {
+function effectiveCoach(ctx: ClientScope, adminCoachFilter?: string): string | null {
   if (!ctx.isAdmin) return ctx.coachName;
   const f = (adminCoachFilter || '').trim();
   return f || null;
 }
 
-export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilter?: string; includeInactive?: boolean } = {}): Promise<CoachClient[]> {
+export async function loadCoachClients(ctx: ClientScope, opts: { adminCoachFilter?: string; includeInactive?: boolean } = {}): Promise<CoachClient[]> {
   const coach = effectiveCoach(ctx, opts.adminCoachFilter);
   if (coach === '') return [];
   const params: unknown[] = [];

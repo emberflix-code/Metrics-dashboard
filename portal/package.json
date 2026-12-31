@@ -12,6 +12,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/pg": "^8.20.0",
     "bcryptjs": "^3.0.3",
@@ -22,7 +23,8 @@
     "react": "^18",
     "react-dom": "^18",
     "resend": "^6.41.0",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20",

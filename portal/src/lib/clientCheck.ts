@@ -49,7 +49,7 @@ export async function runClientCheck(token: string): Promise<ClientCheck> {
   const until = addDays(boardToday(), -1), since = addDays(until, -(SPEND_DAYS - 1));
   const [items, clients, extra] = await Promise.all([
     fetchGroupItems(token, Object.values(GROUP), [COL.build, COL.spend, COL.launch]),
-    loadCoachClients({ session: null as never, isAdmin: true, coachName: '' }, { includeInactive: true }),
+    loadCoachClients({ isAdmin: true, coachName: '' }, { includeInactive: true }),
     query<{ id: string; logins: number; tag: string; calendars: number; location: string }>(
       `SELECT c.id, (SELECT COUNT(*)::int FROM client_users u WHERE u.client_id = c.id) AS logins, btrim(COALESCE(c.ghl_leads_tag, '')) AS tag,
               COALESCE(cardinality(array_remove(c.booking_calendar_ids, '')), 0) AS calendars, COALESCE(c.ghl_location_id, '') AS location FROM clients c`),
