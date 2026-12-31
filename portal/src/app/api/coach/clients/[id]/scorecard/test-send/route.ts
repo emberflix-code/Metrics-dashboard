@@ -9,12 +9,13 @@ import { coachFeaturesFor } from '@/lib/features';
 import { scorecardTestSender } from '@/lib/scorecard/testSend';
 import { scorecardLinks } from '@/lib/scorecard/links';
 import { query } from '@/lib/db';
-import { deliveryAddress, getEmailSettings, MailError, sendMail } from '@/lib/mailer';
+import { deliveryAddress, getEmailSettings, MailError, sendMail, EMAIL_RE } from '@/lib/mailer';
 
 // Test send of the weekly scorecard: emails the owner email for one club and
-// week to the superadmin who clicks it, and to no one else. Owners never get
-// it from here. Superadmins only (SUPERADMIN_EMAILS); while "viewing as" a
-// coach it goes to the superadmin behind the session.
+// week to the superadmin who clicks it, or to the one address they type in the
+// modal (user 2026-12-31). Superadmins only (SUPERADMIN_EMAILS); while "viewing
+// as" a coach the default address is the superadmin behind the session. Every
+// send is logged with who sent it and where.
 const KIND = 'scorecard_test';
 const PER_HOUR = 20;
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
@@ -42,9 +43,20 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (n >= PER_HOUR) return NextResponse.json({ error: `That’s ${PER_HOUR} test sends in the last hour. Try again later.` }, { status: 429 });
 
   const settings = await getEmailSettings();
-  const [user] = await query<{ contact_email: string | null }>(`SELECT contact_email FROM users WHERE LOWER(email) = $1`, [sender]);
-  const dest = deliveryAddress(sender, user?.contact_email, settings.blockedDomains);
+  const typed = typeof body.to === 'string' ? body.to.trim().toLowerCase() : '';
+  let dest: { to: string } | { error: string };
+  if (typed) {
+    const domain = typed.split('@')[1] || '';
+    const blocked = settings.blockedDomains.split(/[\s,]+/).filter(Boolean).some(d => domain === d || domain.endsWith(`.${d}`));
+    dest = typed.length > 254 || !EMAIL_RE.test(typed) ? { error: 'Enter one valid email address.' }
+      : blocked || /\.(test|local|invalid|example|localhost)$/.test(domain) ? { error: `@${domain} addresses aren’t real inboxes. Use another address.` }
+      : { to: typed };
+  } else {
+    const [user] = await query<{ contact_email: string | null }>(`SELECT contact_email FROM users WHERE LOWER(email) = $1`, [sender]);
+    dest = deliveryAddress(sender, user?.contact_email, settings.blockedDomains);
+  }
   if ('error' in dest) return NextResponse.json({ error: dest.error }, { status: 400 });
+  const custom = !!typed;
 
   let subject: string, html: string, text: string;
   try {
@@ -54,12 +66,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       note: note?.note, skipped: note?.skipped, doing: note?.doing,
     });
     const banner = `<div style="background:#fef3c7;border-bottom:1px solid #f59e0b;color:#78350f;font:13px/1.4 Arial,Helvetica,sans-serif;padding:10px 16px;text-align:center;">`
-      + `<b>Test send.</b> Only you got this: ${esc(client.name)}, ${esc(week.label)}. The owner was not emailed.</div>`;
+      + (custom
+        ? `<b>Test send</b> to ${esc(dest.to)} from ${esc(sender)}: ${esc(client.name)}, ${esc(week.label)}. This is not the owner’s weekly email.</div>`
+        : `<b>Test send.</b> Only you got this: ${esc(client.name)}, ${esc(week.label)}. The owner was not emailed.</div>`);
     html = full.replace(/(<body[^>]*>)/i, `$1${banner}`);
     subject = `[TEST] ${scorecardSubject(scorecard)}`;
     const h = highlights(scorecard, note?.skipped ?? []);
     text = [
-      `TEST SEND: only you got this. The owner was not emailed.`,
+      custom ? `TEST SEND to ${dest.to} from ${sender}. This is not the owner's weekly email.` : `TEST SEND: only you got this. The owner was not emailed.`,
       `${client.name}, ${week.label}`, '',
       ...(note?.note ? [note.note, ''] : []),
       ...(h.good.length ? ['What went well:', ...h.good.map(l => `- ${l}`), ''] : []),

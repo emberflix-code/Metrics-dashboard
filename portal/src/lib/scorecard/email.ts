@@ -53,30 +53,144 @@ function periodWords(s: Scorecard): { now: string; before: string; prev: string 
     : { now: 'in these dates', before: 'the period before', prev: 'the same number of days before' };
 }
 
-export interface ScorecardLine { key: string; kind: 'good' | 'watch'; text: string }
+export interface ScorecardLine { key: string; kind: 'good' | 'watch' | 'help'; text: string }
 
-/** Suggested "what went well" / "what to watch" lines (changes of 10% or more). Keys are stable per kind of line. */
+/** At most this many lines of each kind, strongest first (a coach can still untick any). */
+const MAX_GOOD = 3, MAX_WATCH = 2, MAX_HELP = 1;
+/** Below this many leads on either side, say the difference as a count, not a %. */
+const SMALL = 10;
+
+/**
+ * Suggested "what went well" / "what to watch" / "how you can help" lines.
+ * Keys are stable per kind of line (a coach's untick is stored by key).
+ * Owner wording: never other clubs, the forecast, paused ads or lead names.
+ */
 export function suggestedLines(s: Scorecard): ScorecardLine[] {
-  const out: ScorecardLine[] = [];
+  const good: ScorecardLine[] = [], watch: ScorecardLine[] = [], help: ScorecardLine[] = [];
+  const add = (l: ScorecardLine) => (l.kind === 'good' ? good : l.kind === 'watch' ? watch : help).push(l);
   const pw = periodWords(s);
-  const line = (key: string, pct: number | null, upIsGood: boolean, upText: string, downText: string, from: string, to: string) => {
-    if (pct === null || Math.abs(pct) < 10) return;
-    out.push({ key, kind: (pct > 0) === upIsGood ? 'good' : 'watch', text: `${pct > 0 ? upText : downText} ${Math.abs(Math.round(pct))}% from ${pw.before} (${from} → ${to}).` });
-  };
-  const w = s.week, p = s.prev;
-  if (w.leads !== null && p.leads !== null) line('leads', s.change.leads, true, 'Leads rose', 'Leads fell', int(p.leads), int(w.leads));
-  if (w.cpl !== null && p.cpl !== null) line('cpl', s.change.cpl, false, 'Cost per lead rose', 'Cost per lead dropped', money(p.cpl), money(w.cpl));
-  if (w.bookingsPaid !== null && p.bookingsPaid !== null) line('calls', s.change.bookingsPaid, true, 'Intro calls from ad leads rose', 'Intro calls from ad leads fell', int(p.bookingsPaid), int(w.bookingsPaid));
-  if (w.bookingsPaid !== null && w.bookingsTotal !== null && w.bookingsTotal - w.bookingsPaid > 0 && w.bookingsTotal >= 4 && (w.bookingsTotal - w.bookingsPaid) / w.bookingsTotal >= 0.3) {
-    out.push({ key: 'calls_other', kind: 'watch', text: `${int(w.bookingsTotal - w.bookingsPaid)} of the ${int(w.bookingsTotal)} people who booked an intro call were not ad leads.` });
+  const w = s.week, p = s.prev, ins = s.insight;
+  const big = (pct: number | null) => pct !== null && Math.abs(pct) >= 10;
+  const pctText = (pct: number) => `${Math.abs(Math.round(pct))}%`;
+
+  // 1. Leads, and why they moved (spend vs cost per lead).
+  let cplSaid = false;
+  if (w.leads !== null && p.leads !== null && w.leads !== p.leads) {
+    const diff = w.leads - p.leads, up = diff > 0;
+    const small = Math.min(w.leads, p.leads) < SMALL;
+    if (small ? Math.abs(diff) >= 3 : big(s.change.leads)) {
+      const head = small
+        ? `${plural(Math.abs(diff), up ? 'more lead' : 'fewer lead', up ? 'more leads' : 'fewer leads')} than ${pw.before} (${int(p.leads)} → ${int(w.leads)})`
+        : `Leads ${up ? 'rose' : 'fell'} ${pctText(s.change.leads!)} from ${pw.before} (${int(p.leads)} → ${int(w.leads)})`;
+      // Why: only on bigger numbers, where spend and cost per lead mean something.
+      let why = '';
+      if (!small && w.cpl !== null && p.cpl !== null) {
+        const spendMoved = big(s.change.spend), cplMoved = big(s.change.cpl);
+        const spentMore = (s.change.spend ?? 0) > 0, costMore = (s.change.cpl ?? 0) > 0;
+        const cost = `(${money(p.cpl)} → ${money(w.cpl)})`;
+        if (spendMoved && !cplMoved) why = (spentMore === up) ? `: we spent ${spentMore ? 'more' : 'less'} and each lead cost about the same (${money(w.cpl)})` : '';
+        else if (cplMoved && !spendMoved) why = `: each lead cost ${costMore ? 'more' : 'less'} ${cost}`;
+        else if (cplMoved && spendMoved) {
+          // Helping each other ("spent more and each lead cost less"), or one beating the other ("even with less spend").
+          if (spentMore === up && costMore !== up) why = `: we spent ${spentMore ? 'more' : 'less'} and each lead cost ${costMore ? 'more' : 'less'} ${cost}`;
+          else if (costMore !== up) why = `: each lead cost ${costMore ? 'more' : 'less'} ${cost}, even with ${spentMore ? 'more' : 'less'} spend`;
+          else why = `: we spent ${spentMore ? 'more' : 'less'}, though each lead cost ${costMore ? 'more' : 'less'} ${cost}`;
+        }
+        if (cplMoved) cplSaid = true;
+      }
+      add({ key: 'leads', kind: up ? 'good' : 'watch', text: `${head}${why}.` });
+    }
   }
-  if (s.sales && s.sales.week > 0) out.push({ key: 'sales', kind: 'good', text: `${plural(s.sales.week, 'new member')} from your ads ${pw.now}.` });
+  // 2. Trends over four full weeks (oldest → newest).
+  if (ins?.earlier.length === 2) {
+    const weeks = [ins.earlier[1], ins.earlier[0], { cpl: p.cpl, leads: p.leads }, { cpl: w.cpl, leads: w.leads }];
+    const enough = weeks.every(x => x.leads !== null && x.leads >= 5 && x.cpl !== null);
+    if (enough) {
+      const cpls = weeks.map(x => x.cpl!), leads = weeks.map(x => x.leads!);
+      const falling = (a: number[]) => a.every((v, i) => i === 0 || v < a[i - 1]);
+      const rising = (a: number[]) => a.every((v, i) => i === 0 || v > a[i - 1]);
+      if (falling(cpls)) { cplSaid = true; add({ key: 'trend', kind: 'good', text: `Cost per lead has dropped 3 weeks in a row (${cpls.map(money).join(' → ')}).` }); }
+      else if (rising(cpls)) { cplSaid = true; add({ key: 'trend', kind: 'watch', text: `Cost per lead has risen 3 weeks in a row (${cpls.map(money).join(' → ')}).` }); }
+      else if (rising(leads)) add({ key: 'trend', kind: 'good', text: `Leads have grown 3 weeks in a row (${leads.map(int).join(' → ')}).` });
+      else if (falling(leads)) add({ key: 'trend', kind: 'watch', text: `Leads have fallen 3 weeks in a row (${leads.map(int).join(' → ')}).` });
+    }
+  }
+
+  // Cost per lead on its own, when the leads line didn't cover it.
+  if (!cplSaid && w.cpl !== null && p.cpl !== null && w.leads !== null && p.leads !== null && Math.min(w.leads, p.leads) >= SMALL && big(s.change.cpl)) {
+    const up = s.change.cpl! > 0;
+    add({ key: 'cpl', kind: up ? 'watch' : 'good', text: `Cost per lead ${up ? 'rose' : 'dropped'} ${pctText(s.change.cpl!)} from ${pw.before} (${money(p.cpl)} → ${money(w.cpl)}).` });
+  }
+
+  // 3. Booking rate: ad leads who booked an intro call, vs the 3 weeks before.
+  if (ins?.earlier.length === 2 && w.leads !== null && w.leads >= SMALL && w.bookingsPaid !== null) {
+    const before = [{ leads: p.leads, paid: p.bookingsPaid }, ...ins.earlier.map(e => ({ leads: e.leads, paid: e.bookingsPaid }))];
+    // Calls can come from earlier weeks' leads: skip new clubs (a week under 5 leads) and anything over 100%.
+    if (before.every(b => b.leads !== null && b.paid !== null && b.leads >= 5) && w.bookingsPaid <= w.leads) {
+      const bl = before.reduce((t, b) => t + b.leads!, 0), bp = before.reduce((t, b) => t + b.paid!, 0);
+      if (bl >= 15) {
+        const now = Math.round((w.bookingsPaid / w.leads) * 100), then = Math.round((bp / bl) * 100);
+        if (Math.abs(now - then) >= 15 && then <= 100) {
+          const up = now > then;
+          add({ key: 'rate', kind: up ? 'good' : 'watch', text: `${int(w.bookingsPaid)} of your ${int(w.leads)} ad leads booked an intro call (${now}%), ${up ? 'up' : 'down'} from ${then}% over the 3 weeks before.` });
+          if (!up) add({ key: 'rate_help', kind: 'help', text: 'Call new leads within 5 minutes of them coming in. Leads called quickly book far more often than leads called later in the day.' });
+        }
+      }
+    }
+  }
+
+  // Intro calls from ad leads.
+  if (w.bookingsPaid !== null && p.bookingsPaid !== null && w.bookingsPaid !== p.bookingsPaid) {
+    const diff = w.bookingsPaid - p.bookingsPaid, up = diff > 0;
+    const small = Math.min(w.bookingsPaid, p.bookingsPaid) < SMALL;
+    if (small ? Math.abs(diff) >= 3 : big(s.change.bookingsPaid)) {
+      add({ key: 'calls', kind: up ? 'good' : 'watch', text: small
+        ? `${plural(Math.abs(diff), up ? 'more intro call' : 'fewer intro call', up ? 'more intro calls' : 'fewer intro calls')} from ad leads than ${pw.before} (${int(p.bookingsPaid)} → ${int(w.bookingsPaid)}).`
+        : `Intro calls from ad leads ${up ? 'rose' : 'fell'} ${pctText(s.change.bookingsPaid!)} from ${pw.before} (${int(p.bookingsPaid)} → ${int(w.bookingsPaid)}).` });
+    }
+  }
+
+  // 5. Starting Point Sessions (only clubs that record them).
+  if (ins?.sps && ins.sps.week.total > 0) {
+    const sp = ins.sps.week;
+    const fromAds = sp.paid <= 0 ? '' : sp.paid === sp.total ? (sp.total === 1 ? ', from our ads' : ', all from our ads') : `, ${int(sp.paid)} of them from our ads`;
+    add({ key: 'sps', kind: 'good', text: `${plural(sp.total, 'person', 'people')} booked a Starting Point Session ${pw.now}${fromAds}.` });
+  }
+
+  // 6. New members (tracker clubs).
+  if (s.sales && s.sales.week > 0) add({ key: 'sales', kind: 'good', text: `${plural(s.sales.week, 'new member')} from your ads ${pw.now}.` });
+  if (s.sales && s.sales.month > 0 && s.sales.monthCost !== null && ins?.salesLastMonth?.cost) {
+    const m = monthName(s.sales.monthLabel), lm = monthName(ins.salesLastMonth.label), better = s.sales.monthCost <= ins.salesLastMonth.cost;
+    add({ key: 'member_cost', kind: better ? 'good' : 'watch', text: `${plural(s.sales.month, 'new member')} so far in ${m} at ${money0(s.sales.monthCost)}${s.sales.month > 1 ? ' each' : ''} (ads + GMN fee), ${better ? 'better than' : 'up from'} ${lm}’s ${money0(ins.salesLastMonth.cost)}.` });
+  }
+
+  // 4. Best running ad.
+  if (ins?.bestAd) {
+    const a = ins.bestAd;
+    add({ key: 'best_ad', kind: 'good', text: `Your best ad ${pw.now} was the ${a.type ? a.type + ' ' : ''}ad “${a.title}”: ${plural(a.leads, 'lead')}${a.cpl !== null ? ` at about ${money(a.cpl)} each` : ''}.` });
+  }
+
+  // 8. Month so far, in the month's last week.
+  if (ins?.month && ins.month.cpl !== null) {
+    const mo = ins.month, m = monthName(mo.label), cpl = ins.month.cpl;
+    const last = mo.last && mo.last.cpl !== null ? `, compared with ${int(mo.last.leads)} at ${money(mo.last.cpl)} in ${monthName(mo.last.label)}` : '';
+    const worse = !!(mo.last && mo.last.cpl !== null && cpl > mo.last.cpl * 1.1);
+    add({ key: 'month', kind: worse ? 'watch' : 'good', text: `${m} so far: ${plural(mo.leads, 'lead')} at ${money(cpl)} each${last}.` });
+  }
+
+  // 7. Pacing.
   if (s.pacing?.pct !== null && s.pacing?.pct !== undefined) {
     const m = monthName(s.pacing.monthLabel);
-    if (s.pacing.pct > 125) out.push({ key: 'pacing', kind: 'watch', text: `Spend is ahead of plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
-    else if (s.pacing.pct < 75) out.push({ key: 'pacing', kind: 'watch', text: `Spend is behind plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
+    if (s.pacing.pct > 125) add({ key: 'pacing', kind: 'watch', text: `Spend is ahead of plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
+    else if (s.pacing.pct < 75) add({ key: 'pacing', kind: 'watch', text: `Spend is behind plan for ${m} (${Math.round(s.pacing.pct)}% of the budget due so far).` });
   }
-  return out;
+
+  // Calls from people who weren't ad leads (a lower-priority note).
+  if (w.bookingsPaid !== null && w.bookingsTotal !== null && w.bookingsTotal - w.bookingsPaid > 0 && w.bookingsTotal >= 4 && (w.bookingsTotal - w.bookingsPaid) / w.bookingsTotal >= 0.3) {
+    add({ key: 'calls_other', kind: 'watch', text: `${int(w.bookingsTotal - w.bookingsPaid)} of the ${int(w.bookingsTotal)} people who booked an intro call were not ad leads.` });
+  }
+
+  return [...good.slice(0, MAX_GOOD), ...watch.slice(0, MAX_WATCH), ...help.slice(0, MAX_HELP)];
 }
 
 /** Kept for callers that want the old shape: included lines split by kind. */
@@ -265,8 +379,10 @@ export function scorecardEmailHtml(s: Scorecard, opts: ScorecardEmailOptions): s
   <tr><td style="padding:4px 16px 14px;font-size:14px;line-height:1.5;color:${C.text};">A steady week: nothing moved by 10% or more.</td></tr>` : '');
 
   // ── How you can help (clubs with an intro calendar) ──
+  const helpLines = lines.filter(l => l.kind === 'help');
   const help = w.bookingsTotal !== null ? section(`
       <div style="font-size:13px;font-weight:700;color:${C.text};margin:0 0 4px;">How you can help</div>
+      ${helpLines.map(l => `<p style="margin:0 0 6px;font-size:14px;line-height:1.5;color:${C.text};">${esc(l.text)}</p>`).join('')}
       <p style="margin:0;font-size:14px;line-height:1.5;color:${C.text};">Mark each intro call as showed or no-show in GHL. Then we can show you how many people turn up.</p>`,
   `background:${C.panel};`) : '';
 

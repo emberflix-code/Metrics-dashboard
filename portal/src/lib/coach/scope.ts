@@ -5,6 +5,7 @@
 // narrowed to one coach. A coach with no coach_name sees nothing (never all).
 import { query } from '../db';
 import type { CoachContext } from '../coachAuth';
+import { combinedMondayBudgets } from './mondayBudgets';
 
 export interface CoachClient {
   id: string;
@@ -106,6 +107,8 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
      ORDER BY c.sort_order ASC, c.name ASC`,
     params
   );
+  // Two or more active monday rows = one budget, their sum (user rule 2026-12-30).
+  const combined = await combinedMondayBudgets().catch(() => new Map<string, { budget: number }>());
   return rows.map(r => ({
     id: r.id, name: r.name, active: r.active, isRollup: r.is_rollup,
     marketingType: r.marketing_type || '', offer: r.offer || '', offerDetails: r.offer_details || '', launchDate: r.launch_date || '', coachName: r.coach_name || '',
@@ -117,7 +120,7 @@ export async function loadCoachClients(ctx: CoachContext, opts: { adminCoachFilt
     hasGhlToken: !!r.has_ghl_token,
     showCreativesV3: !!r.show_creatives_v3, showBookings: !!r.show_bookings,
     cpaEnabled: !!r.cpa_enabled, ltvEnabled: !!r.ltv_enabled, hasLeadsSheet: !!r.has_leads_sheet,
-    monthlyBudget: r.monthly_ad_budget === null ? null : Number(r.monthly_ad_budget),
+    monthlyBudget: combined.get(r.id)?.budget ?? (r.monthly_ad_budget === null ? null : Number(r.monthly_ad_budget)),
     billing: {
       retainer: r.sheet_retainer === null ? null : Number(r.sheet_retainer),
       nextInvoiceAmount: r.next_invoice_amount === null ? null : Number(r.next_invoice_amount),

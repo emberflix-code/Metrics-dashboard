@@ -111,6 +111,9 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
   const [preview, setPreview] = useState<Draft>(EMPTY);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   const [send, setSend] = useState<SendState>({ kind: 'idle' });
+  // Where a test goes: blank = the superadmin's own inbox. Remembered in this browser.
+  const [testTo, setTestTo] = useState('');
+  useEffect(() => { try { setTestTo(localStorage.getItem('scorecardTestTo') || ''); } catch { /* private mode */ } }, []);
   // What the server holds for the loaded week, and the pending autosave.
   const stored = useRef<{ week: string; draft: Draft } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -217,8 +220,9 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
     try {
       await flush();
       const res = await fetch(`/api/coach/clients/${encodeURIComponent(club.id)}/scorecard/test-send`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(periodBody(week)),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...periodBody(week), ...(testTo.trim() ? { to: testTo.trim() } : {}) }),
       });
+      try { localStorage.setItem('scorecardTestTo', testTo.trim()); } catch { /* private mode */ }
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `Could not send (${res.status})`);
       setSend({ kind: 'sent', to: j.to });
@@ -346,7 +350,7 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
                       <input type="checkbox" checked={on} onChange={e => toggleLine(l.key, e.target.checked)}
                         className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500" />
                       <span className={on ? 'text-slate-100' : 'text-slate-500 line-through'}>
-                        <span className={l.kind === 'good' ? 'text-emerald-300' : 'text-amber-300'}>{l.kind === 'good' ? 'What went well' : 'What to watch'}:</span> {l.text}
+                        <span className={l.kind === 'good' ? 'text-emerald-300' : l.kind === 'help' ? 'text-sky-300' : 'text-amber-300'}>{l.kind === 'good' ? 'What went well' : l.kind === 'help' ? 'How you can help' : 'What to watch'}:</span> {l.text}
                       </span>
                     </label>
                   );
@@ -366,10 +370,13 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
                 <span aria-live="polite" className={send.kind === 'error' ? 'text-red-300' : 'text-slate-400'}>
                   {send.kind === 'sent' ? `Sent to ${send.to}` : send.kind === 'error' ? send.message : ''}
                 </span>
+                <label htmlFor="sc-test-to" className="sr-only">Send the test to</label>
+                <input id="sc-test-to" type="email" value={testTo} onChange={e => setTestTo(e.target.value)} placeholder="Your email (or type another)"
+                  className="h-7 w-56 rounded-md bg-slate-950 border border-slate-700 px-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-400/60" />
                 <button type="button" onClick={() => { void sendTest(); }} disabled={send.kind === 'sending' || over || doingOver}
-                  title="Emails this week's scorecard to you only. The owner is not emailed."
+                  title={testTo.trim() ? `Emails this scorecard to ${testTo.trim()} only, marked TEST.` : "Emails this week's scorecard to you only. The owner is not emailed."}
                   className="h-7 px-3 rounded-md border border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-50">
-                  {send.kind === 'sending' ? 'Sending…' : 'Send test to me'}
+                  {send.kind === 'sending' ? 'Sending…' : testTo.trim() ? 'Send test' : 'Send test to me'}
                 </button>
               </>}
             </div>
