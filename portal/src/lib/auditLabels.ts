@@ -27,6 +27,7 @@ function label(a: { action: string; detail: Record<string, unknown> }): string {
     case 'impersonate': return `viewed the portal as this ${String(d.role || 'user')} login`;
     case 'credentials': { const c = a.detail as { via?: string; to?: string; auto_login?: boolean; set_password?: boolean }; const what = [c.auto_login ? 'auto-login link' : '', c.set_password ? 'set-password link' : ''].filter(Boolean).join(' + '); return c.via === 'copy' ? `copied login details (${what}) to send by hand` : `emailed login details (${what}) to ${String(c.to || '')}`; }
     case 'meta_data_refused': return `⚠ was refused ${(a.detail as { kind?: string }).kind === 'live' ? 'live' : 'cached'} Meta data (staff logins can't call client-only data addresses; not something the app does)`;
+    case 'claude_connected': return `connected ${String((a.detail as { app?: string }).app || 'Claude')} to this login (read-only)`;
     case 'booking_calendars.save': return 'changed the booking calendars';
     case 'qa_reminder_saved': return `changed the QA check settings (reminder email ${(a.detail as { enabled?: boolean }).enabled ? 'on' : 'off'})`;
     case 'qa_reminder_sent': return 'sent the QA reminder email';

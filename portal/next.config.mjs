@@ -135,6 +135,18 @@ const nextConfig = {
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
         ],
       },
+      {
+        // The Claude connector's Allow page: never inside another site's frame,
+        // so nobody can be tricked into clicking it.
+        source: '/oauth/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          // Not no-referrer: that hides the Origin of the Allow click, which the
+          // cross-site check in middleware.ts then refuses.
+          { key: 'Referrer-Policy', value: 'same-origin' },
+        ],
+      },
     ];
   },
 };

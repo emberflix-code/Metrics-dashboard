@@ -35,6 +35,7 @@ export function pageLabel(path: string, dashboardClient: string | null, clientNa
   if (p === '/dashboard/google') return `Dashboard (Google) · ${who}`;
   if (p === '/dashboard/chatgpt') return `Dashboard (ChatGPT Ads) · ${who}`;
   if (p.startsWith('/dashboard/')) return `Dashboard · ${p.slice(11)} · ${who}`;
+  if (p === '/oauth/authorize') return 'Connect Claude';
   if (p === '/coach') return 'Coach board';
   if (p === '/coach/fulfillment-sheet') return 'Fulfillment sheet';
   if (p.startsWith('/coach/')) return `Coach board · ${p.slice(7)}`;
