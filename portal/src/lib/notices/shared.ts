@@ -5,6 +5,7 @@ export const NOTICE_LABEL = {
   meta_missing: 'Meta ads not on the dashboard',
   running_off: 'Ads running, off on monday',
   launching: 'Launching soon, no dashboard',
+  monday_numbers: 'Numbers typed on monday don’t match',
 } as const;
 export type NoticeKind = keyof typeof NOTICE_LABEL;
 export const NOTICE_KINDS = Object.keys(NOTICE_LABEL) as NoticeKind[];

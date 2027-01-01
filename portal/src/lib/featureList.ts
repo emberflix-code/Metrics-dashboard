@@ -31,7 +31,7 @@ export const FEATURES = {
   },
   notifications: {
     label: 'Notifications',
-    description: 'Bell in the admin menu and its page: active clients on monday.com with no dashboard, Google or Meta ads that no dashboard shows, and ads still running for a client that is off on monday.com. Checked every hour. Uses the monday.com token.',
+    description: 'Bell in the admin menu and its page: active clients on monday.com with no dashboard, Google or Meta ads that no dashboard shows, ads still running for a client that is off on monday.com, and daily numbers typed on monday.com that don’t match the Fulfillment sheet or the real ad spend. Checked every hour. Uses the monday.com token and the portal’s Google account.',
     requires: null,
   },
   tech_logs: {

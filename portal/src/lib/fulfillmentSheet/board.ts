@@ -36,7 +36,7 @@ const offerOf = (v: Record<string, string>) => (/^unique offer/i.test(v[COL.offe
 const dayEt = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: BOARD_TZ }).format(new Date(iso));
 
 /** Day most of the spending rows were last changed, within the past two weeks. */
-function mostCommonDay(items: MondayItem[], today: string): string {
+export function mostCommonDay(items: MondayItem[], today: string): string {
   const n = new Map<string, number>();
   for (const i of items) { const d = dayEt(i.updatedAt); if (d <= today && d >= addDays(today, -14)) n.set(d, (n.get(d) || 0) + 1); }
   return Array.from(n.entries()).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0]?.[0] || today;

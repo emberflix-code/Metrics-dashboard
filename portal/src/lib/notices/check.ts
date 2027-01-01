@@ -6,6 +6,7 @@ import { decrypt } from '@/lib/crypto';
 import { fetchGroupItems, getMondayToken, type MondayItem } from '@/lib/monday';
 import { MONDAY_COL as COL, MONDAY_GROUP } from '@/lib/fulfillmentSheet/mondayColumns';
 import { addDays, boardToday } from '@/lib/coach/dateRange';
+import { checkMondayNumbers } from './numbersCheck';
 import { findNotices, restDay, type GoogleRunning, type MetaRunning, type Notice, type NoticeClient } from './rules';
 import type { NoticeKind } from './shared';
 
@@ -73,10 +74,10 @@ export async function runNoticeCheck(): Promise<CheckResult> {
       try {
         const token = await getMondayToken();
         if (!token) throw new Error('the monday.com token isn’t set (Settings → monday.com)');
-        return await fetchGroupItems(token, Object.values(MONDAY_GROUP), [COL.build, COL.spend, COL.launch]);
+        return await fetchGroupItems(token, Object.values(MONDAY_GROUP), [COL.build, COL.spend, COL.launch, COL.leads, COL.cpl, COL.offer]);
       } catch (err) {
         problems.push(`monday.com couldn’t be read: ${err instanceof Error ? err.message : 'no answer'}`);
-        unchecked.add('no_dashboard').add('launching').add('running_off');
+        unchecked.add('no_dashboard').add('launching').add('running_off').add('monday_numbers');
         return null;
       }
     })(),
@@ -90,6 +91,11 @@ export async function runNoticeCheck(): Promise<CheckResult> {
       `SELECT entity_id AS campaign_id, SUM(spend)::text AS spend FROM meta_daily_insights
         WHERE level = 'campaign' AND account_id = ANY($1) AND date >= $2::date AND spend > 0 GROUP BY 1`, [accounts, addDays(today, -META_DAYS)]),
   ]);
+  const numbers = items ? checkMondayNumbers(items, today).catch((err): Notice[] => {
+    problems.push(`The numbers typed on monday couldn’t be compared: ${err instanceof Error ? err.message : 'no answer'}`);
+    unchecked.add('monday_numbers');
+    return [];
+  }) : [];
   const recentOf = new Map(recent.map(r => [r.campaign_id, Number(r.spend) || 0]));
   const googleRunning: GoogleRunning[] = google.map(g => ({ customerId: g.customer_id, campaignId: g.campaign_id, name: g.campaign_name, spend: Number(g.spend) || 0 }));
   const googleThrough = google.reduce((m, g) => (g.through > m ? g.through : m), '') || addDays(today, -1);
@@ -120,5 +126,5 @@ export async function runNoticeCheck(): Promise<CheckResult> {
       }
     } catch (err) { metaFailed(a, err); }
   }));
-  return { notices: findNotices({ ...input, meta: confirmed }), unchecked: Array.from(unchecked), problems };
+  return { notices: [...findNotices({ ...input, meta: confirmed }), ...await numbers], unchecked: Array.from(unchecked), problems };
 }

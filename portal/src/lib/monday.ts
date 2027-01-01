@@ -50,15 +50,17 @@ export async function verifyMondayToken(token: string): Promise<{ userName: stri
 
 export interface MondayItem {
   id: string; name: string; updatedAt: string; groupId: string; groupTitle: string;
+  /** The item's page on monday.com. */
+  url: string;
   /** Column id → text. */
   v: Record<string, string>;
 }
-interface RawItem { id: string; name: string; updated_at: string; group: { id: string; title: string } | null; column_values: { id: string; text: string | null }[] }
+interface RawItem { id: string; name: string; url: string; updated_at: string; group: { id: string; title: string } | null; column_values: { id: string; text: string | null }[] }
 interface RawPage { cursor: string | null; items: RawItem[] }
 
-const ITEM = `cursor items { id name updated_at group { id title } column_values(ids: $c) { id text } }`;
+const ITEM = `cursor items { id name url updated_at group { id title } column_values(ids: $c) { id text } }`;
 const toItem = (i: RawItem): MondayItem => ({
-  id: i.id, name: i.name.trim(), updatedAt: i.updated_at, groupId: i.group?.id || '', groupTitle: i.group?.title || '',
+  id: i.id, name: i.name.trim(), url: i.url, updatedAt: i.updated_at, groupId: i.group?.id || '', groupTitle: i.group?.title || '',
   v: Object.fromEntries(i.column_values.map(c => [c.id, (c.text || '').trim()])),
 });
 

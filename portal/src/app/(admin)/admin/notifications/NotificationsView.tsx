@@ -30,7 +30,7 @@ export default function NotificationsView({ initial, canHide }: { initial: Notic
         <p className="text-xs text-slate-500 mt-1">{state === 'hidden' ? `Hidden by ${n.hiddenBy}, ${when(n.hiddenAt!)}` : `Since ${when(n.openedAt)}`}</p>
       </div>
       <div className="flex items-center gap-2">
-        {state === 'open' && <a href={n.href} className="px-3 py-1.5 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg">{n.action}</a>}
+        {state === 'open' && <a href={n.href} {...(/^https:/.test(n.href) && { target: '_blank', rel: 'noopener noreferrer' })} className="px-3 py-1.5 text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white rounded-lg">{n.action}</a>}
         {canHide && <button type="button" disabled={!!busy} onClick={() => void send(state === 'open' ? 'hide' : 'unhide', n.key)} className={btn} aria-label={`${state === 'open' ? 'Hide' : 'Unhide'}: ${n.title}`}>{state === 'open' ? 'Hide' : 'Unhide'}</button>}
       </div>
     </li>
@@ -42,7 +42,7 @@ export default function NotificationsView({ initial, canHide }: { initial: Notic
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 basis-72">
             <h1 className="text-xl font-bold text-white">Notifications</h1>
-            <p className="text-sm text-slate-400 mt-0.5">Clients where monday.com, the ads and the dashboards here don’t agree. Checked every hour; each one goes away by itself once it’s fixed.</p>
+            <p className="text-sm text-slate-400 mt-0.5">Clients where monday.com, the ads, the Fulfillment sheet and the dashboards here don’t agree. Checked every hour; each one goes away by itself once it’s fixed.</p>
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-slate-400">{data.checkedAt ? `Checked ${when(data.checkedAt)}` : 'Not checked yet'}</span>
@@ -74,7 +74,7 @@ export default function NotificationsView({ initial, canHide }: { initial: Notic
           )}
           {data.fixed.length > 0 && (
             <details className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-              <summary className="text-sm font-medium text-slate-300 cursor-pointer">Fixed in the last 7 days ({data.fixed.length})</summary>
+              <summary className="text-sm font-medium text-slate-300 cursor-pointer">Closed in the last 7 days ({data.fixed.length})</summary>
               <ul className="mt-2 divide-y divide-slate-800">{data.fixed.map(n => <li key={n.key} className="py-2 text-sm text-slate-400">{n.title} <span className="text-xs text-slate-500">· closed {when(n.closedAt!)}</span></li>)}</ul>
             </details>
           )}
