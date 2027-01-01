@@ -268,10 +268,10 @@ export default function ScorecardModal({ club, weekStart: weekStartProp = FRIDAY
             <h2 id="sc-modal-h" className="text-base font-semibold text-white truncate">{club.name} — weekly scorecard</h2>
             <p className="text-xs text-slate-500">Owner email preview · not sent · weeks run {weekPatternLabel(weekStart)}</p>
           </div>
-          <label className="flex items-center gap-2 text-xs text-slate-400">
+          <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-slate-400">
             <span>{isCustom ? 'Dates' : 'Week'}</span>
             <select value={customOpen ? '__custom' : week} onChange={e => pickPeriod(e.target.value)}
-              className="h-8 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs text-slate-100">
+              className="h-8 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 text-xs text-slate-100">
               {soFar && <option value={`${SO_FAR}${soFar.since}`}>This week so far ({soFar.label})</option>}
               {weeks.map((w, i) => <option key={w.since} value={w.since}>{w.label}{i === 0 ? ' (last week)' : ''}</option>)}
               {isCustom && <option value={week}>{customLabel(week)}</option>}

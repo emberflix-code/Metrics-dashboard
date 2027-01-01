@@ -40,7 +40,7 @@ export function ForecastAll({ model, clubs, onPick }: { model: SeasonalityModel;
         <table className="w-full text-sm">
           <thead className="text-slate-400 text-xs">
             <tr className="text-right">
-              <th className="text-left px-3 py-2">Club</th><th className="text-left px-3">Group</th><th className="px-3">Budget</th>
+              <th className="min-w-[150px] text-left px-3 py-2">Club</th><th className="text-left px-3">Group</th><th className="px-3">Budget</th>
               <th className="px-3">Cost per lead now</th><th className="px-3">Expected cost per lead</th><th className="px-3">Expected leads</th><th className="text-left px-3">Based on</th>
             </tr>
           </thead>

@@ -2,6 +2,7 @@ import { requireMarketerSession } from '@/lib/marketerAuth';
 import { resolveDateRange } from '@/lib/dateRange';
 import { detectFatigue, FATIGUE_CTR_DROP, FATIGUE_FREQUENCY, FATIGUE_MIN_SPEND, FATIGUE_WINDOW_DAYS } from '@/lib/marketer/fatigue';
 import RangeSelect from '../_components/RangeSelect';
+import AssetTabs from '../_components/AssetTabs';
 import StatTile from '../_components/StatTile';
 import { fmtUsd } from '../_components/format';
 import FatigueCard from './FatigueCard';
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic';
 type SearchParams = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
-// Creative fatigue: assets whose CTR has slid for four straight weeks or
+// The Fatigue tab of Assets. Creative fatigue: assets whose CTR has slid for four straight weeks or
 // whose frequency is past the ceiling. The window is a fixed 4 weeks back
 // from the range end, so only the picker's end date matters here.
 export default async function MarketerFatiguePage({ searchParams }: { searchParams: SearchParams }) {
@@ -28,13 +29,17 @@ export default async function MarketerFatiguePage({ searchParams }: { searchPara
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-white">Creative fatigue</h1>
-          <p className="text-sm text-slate-400">
-            Assets with ≥{fmtUsd(FATIGUE_MIN_SPEND, 0)} over the {FATIGUE_WINDOW_DAYS} days ending <span className="font-mono text-slate-300">{window.until}</span> whose CTR fell four weeks running (last week ≥{Math.round(FATIGUE_CTR_DROP * 100)}% below its best) or whose frequency passed {FATIGUE_FREQUENCY}.
-          </p>
+          <h1 className="text-xl font-bold text-white">Assets</h1>
+          <p className="text-sm text-slate-400">Creatives that are wearing out and may need a fresh version.</p>
         </div>
         <RangeSelect currentPreset={range.preset} currentSince={range.since} currentUntil={range.until} />
       </div>
+
+      <AssetTabs open="fatigue" range={range} />
+
+      <p className="text-sm text-slate-400">
+        Assets with ≥{fmtUsd(FATIGUE_MIN_SPEND, 0)} over the {FATIGUE_WINDOW_DAYS} days ending <span className="font-mono text-slate-300">{window.until}</span> whose CTR fell four weeks running (last week ≥{Math.round(FATIGUE_CTR_DROP * 100)}% below its best) or whose frequency passed {FATIGUE_FREQUENCY}.
+      </p>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatTile label="Flagged assets" value={String(rows.length)} tone={rows.length > 0 ? 'warn' : 'good'} sub={`${window.since} → ${window.until}`} />

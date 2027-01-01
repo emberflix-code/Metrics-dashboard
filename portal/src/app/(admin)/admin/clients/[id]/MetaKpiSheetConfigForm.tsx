@@ -91,7 +91,7 @@ export default function MetaKpiSheetConfigForm({
         </label>
         <div className="space-y-2">
           {tabs.map((t, i) => (
-            <div key={i} className="flex items-center gap-2">
+            <div key={i} className="flex flex-wrap items-center gap-2">
               <input
                 type="month"
                 value={t.month}
@@ -103,7 +103,7 @@ export default function MetaKpiSheetConfigForm({
                 value={t.tabName}
                 onChange={e => updateTab(i, 'tabName', e.target.value)}
                 placeholder="Exact tab name for this month"
-                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                className="min-w-[12rem] flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
               />
               <button
                 type="button"

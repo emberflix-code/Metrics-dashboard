@@ -38,18 +38,15 @@ export async function loadStaffMenu(staff: Staff): Promise<StaffMenu> {
       [marketer, { href: '/admin/marketing-logs', label: 'Marketing logs', icon: 'logs' }],
       [marketer, { href: '/admin/marketing-logs?tab=qa', label: 'QA checks', icon: 'tick' }],
       [marketer, { href: '/marketer', label: 'Marketing overview', icon: 'grid' }],
-      [marketer, { href: '/marketer/alerts', label: 'Alerts', icon: 'warning' }],
       [marketer, { href: '/marketer/assets', label: 'Assets', icon: 'image' }],
-      [marketer, { href: '/marketer/fatigue', label: 'Fatigue', icon: 'down' }],
-      [marketer, { href: '/marketer/offers', label: 'Offers', icon: 'tag' }],
-      [marketer, { href: '/marketer/targeting', label: 'Targeting', icon: 'pin' }],
     ]) },
     { key: 'checks', title: 'Checks', items: list([
       [has('overview.view'), { href: '/admin/leads-check', label: 'Leads check', icon: 'clipboard' }],
       [techLogs, { href: '/admin/tech-logs', label: 'Tech logs', icon: 'code', badge: techAlerts ? { text: String(techAlerts), title: `${techAlerts} open problem${techAlerts === 1 ? '' : 's'}` } : undefined }],
       [has('messages.view'), { href: '/admin/message-logs', label: 'Messaging logs', icon: 'messages' }],
       [has('monitoring.view'), { href: '/admin/monitoring', label: 'Monitoring', icon: 'pulse' }],
-      [has('sync.run'), { href: '/admin/previews', label: 'Blurry previews', icon: 'image' }],
+      // Opened from Monitoring; listed only for a login that can't open Monitoring.
+      [has('sync.run') && !has('monitoring.view'), { href: '/admin/previews', label: 'Blurry previews', icon: 'image' }],
       [has('seasonality'), { href: '/admin/seasonality', label: 'Seasonality', icon: 'season' }],
     ]) },
     { key: 'settings', title: 'Settings', items: list([

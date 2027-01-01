@@ -328,7 +328,7 @@ export default function ChatgptDashboard({ clientName, hasMeta, hasGoogleAds }: 
             <h1 className="text-lg font-bold text-white tracking-tight">ChatGPT Ads Dashboard</h1>
             <span className="text-[10px] font-mono bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded-full uppercase tracking-wider">{clientName}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="text-xs text-slate-400">
               {error ? 'Could not load ChatGPT Ads data' : !all ? 'Loading ChatGPT Ads…' : syncedThrough ? `Data through ${fmtDay(syncedThrough)}${tzLabel ? ` (${tzLabel})` : ''} · updated daily` : 'Not synced yet'}
             </span>
@@ -428,7 +428,7 @@ export default function ChatgptDashboard({ clientName, hasMeta, hasGoogleAds }: 
       {/* Main panel */}
       <div className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 pb-6 flex-1">
         <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-1 px-4 pt-3 pb-0 border-b border-slate-800">
+          <div className="flex flex-wrap items-center gap-1 px-4 pt-3 pb-0 border-b border-slate-800">
             {([['campaign', 'Campaigns'], ['ad_group', 'Ad Groups'], ['ad', 'Ads'], ['creatives', 'Creatives']] as [Tab, string][]).map(([id, label]) => (
               <button key={id} onClick={() => setTab(id)}
                 className={`level-tab px-4 py-2 text-xs font-semibold rounded-t-lg transition-colors${tab === id ? ' active-tab' : ''}`}>{label}</button>

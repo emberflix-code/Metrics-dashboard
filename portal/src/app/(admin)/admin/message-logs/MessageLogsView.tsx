@@ -395,7 +395,7 @@ export default function MessageLogsView({ canOpenClient }: { canOpenClient: bool
         {data && data.people.length > 1 && <div className="flex gap-2 overflow-x-auto pb-1 [color-scheme:dark]">{data.people.map(card)}</div>}
         <div className={`rounded-xl border border-slate-800 overflow-x-auto xl:overflow-visible ${busy && data && !running ? 'opacity-60' : ''}`} aria-busy={busy}>
           <table className="w-full text-sm">
-            <thead className={`sticky top-0 z-10 ${theadCls}`}><tr><th className="w-24 whitespace-nowrap px-3 py-2 text-left">Time (ET)</th><th className="px-3 py-2 text-left">Messages</th><th className="w-64 px-3 py-2 text-left">Who</th></tr></thead>
+            <thead className={`sticky top-0 z-10 ${theadCls}`}><tr><th className="w-24 whitespace-nowrap px-3 py-2 text-left">Time (ET)</th><th className="min-w-[220px] px-3 py-2 text-left">Messages</th><th className="w-64 px-3 py-2 text-left">Who</th></tr></thead>
             <tbody>
               {!data && !error && <tr><td colSpan={3} className="px-3 py-10 text-center text-slate-400">Loading…</td></tr>}
               {data && !days.length && <tr><td colSpan={3} className="px-3 py-10 text-center text-slate-400">{filtersOn ? 'No messages match these filters.' : st?.clubs ? 'No messages in this range.' : 'Messages show here after the first copy from GHL.'}</td></tr>}

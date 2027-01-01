@@ -115,10 +115,10 @@ export default function BookingCalendarsClient() {
       <table className="w-full text-sm">
         <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
           <tr>
-            <th className="px-3 py-2 text-left">Club</th>
+            <th className="min-w-[150px] px-3 py-2 text-left">Club</th>
             <th className="px-3 py-2 text-left">Status</th>
             <th className="px-3 py-2 text-left">Calendar(s)</th>
-            <th className="px-3 py-2 text-left">Confidence</th>
+            <th className="min-w-[180px] px-3 py-2 text-left">Confidence</th>
             <th className="px-3 py-2 text-right">Bookings last month</th>
             <th className="px-3 py-2"></th>
           </tr>

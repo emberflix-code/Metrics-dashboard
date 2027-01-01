@@ -331,7 +331,7 @@ export default function TechLogsView({ canRun, canOpenClient, initialTab }: { ca
         <div className={`rounded-xl border border-slate-800 overflow-x-auto xl:overflow-visible ${busy && data && !running ? 'opacity-60' : ''}`} aria-busy={busy}>
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-slate-900 text-[11px] uppercase tracking-wider text-slate-400"><tr>
-              <th className="w-24 px-3 py-2 text-left whitespace-nowrap">Time (ET)</th><th className="px-3 py-2 text-left">Change</th><th className="w-56 px-3 py-2 text-left">Who</th></tr></thead>
+              <th className="w-24 px-3 py-2 text-left whitespace-nowrap">Time (ET)</th><th className="min-w-[220px] px-3 py-2 text-left">Change</th><th className="w-56 px-3 py-2 text-left">Who</th></tr></thead>
             <tbody>
               {!data && !error && <tr><td colSpan={3} className="px-3 py-10 text-center text-slate-400">Loading…</td></tr>}
               {data && !shown.length && <tr><td colSpan={3} className="px-3 py-10 text-center text-slate-400">{filtersOn ? 'No changes match these filters.' : st?.lastFinishedAt ? 'No changes in this range.' : 'The first check saves how every account looks now. Changes show here from the next one.'}</td></tr>}

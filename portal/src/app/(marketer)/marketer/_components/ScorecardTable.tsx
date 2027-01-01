@@ -153,6 +153,7 @@ export default function ScorecardTable({ rows, totals, agencyMedianCpl, live }: 
           {live && <span className={`${pillBase} text-emerald-300 border-emerald-500/30 bg-emerald-500/10`} title="Spend/leads pulled from Meta just now instead of the nightly cache">LIVE</span>}
         </h2>
         <div className="flex flex-wrap items-center gap-3">
+          <a href="/marketer/targeting" className="text-xs text-blue-300 hover:text-blue-200" title="Every ad set's targeting circle on one map, with the ones that overlap">Targeting map →</a>
           <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
             <input type="checkbox" checked={spendOnly} onChange={e => setSpendOnly(e.target.checked)} className="accent-blue-500" /> Only with spend
           </label>

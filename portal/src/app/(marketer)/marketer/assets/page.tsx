@@ -3,6 +3,7 @@ import { loadMarketerScope } from '@/lib/marketerScope';
 import { resolveDateRange } from '@/lib/dateRange';
 import { listOffers, parseAssetLibraryParams, queryAssetLibrary } from '@/lib/marketer/assetLibrary';
 import RangeSelect from '../_components/RangeSelect';
+import AssetTabs from '../_components/AssetTabs';
 import AssetLibrary, { type AssetLibraryOptions } from './AssetLibrary';
 
 export const dynamic = 'force-dynamic';
@@ -50,6 +51,8 @@ export default async function MarketerAssetsPage({ searchParams }: { searchParam
         </div>
         <RangeSelect currentPreset={range.preset} currentSince={range.since} currentUntil={range.until} />
       </div>
+
+      <AssetTabs open="library" range={range} />
 
       {/* Keyed on the range so a picker change remounts with fresh first-page
           data instead of the component holding stale rows for the old range. */}

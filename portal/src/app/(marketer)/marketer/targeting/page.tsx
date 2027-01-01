@@ -5,7 +5,7 @@ import { resolveDateRange } from '@/lib/dateRange';
 import { buildTargetingReport, DEFAULT_RING_KM, RING_OPTIONS_KM } from '@/lib/marketer/targeting';
 import RangeSelect from '../_components/RangeSelect';
 import StatTile from '../_components/StatTile';
-import { fmtMi, fmtUsd } from '../_components/format';
+import { fmtMi, fmtUsd, rangeQuery } from '../_components/format';
 import TargetingFilters from './TargetingFilters';
 import TargetingView from './TargetingView';
 import DataGaps from './DataGaps';
@@ -68,6 +68,7 @@ export default async function TargetingPage({ searchParams }: { searchParams: Se
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
+          <a href={first(searchParams.preset) ? `/marketer?${rangeQuery(range)}` : '/marketer'} className="text-xs text-blue-300 hover:text-blue-200">← Marketing overview</a>
           <h1 className="text-xl font-bold text-white">
             Targeting overlap{focus && <span className="text-emerald-300"> · {focus.clientName}</span>}
           </h1>

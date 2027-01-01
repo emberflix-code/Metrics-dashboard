@@ -483,10 +483,10 @@ export default function AssetLibrary({ initial, range, options }: {
   return (
     <div className="space-y-4">
       {/* Kind tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-800">
+      <div className="flex items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-800">
         {KIND_TABS.map(t => (
           <button key={t.kind} type="button" onClick={() => setKind(t.kind)}
-            className={`px-4 py-2 text-sm -mb-px border-b-2 transition-colors ${filters.kind === t.kind ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
+            className={`shrink-0 whitespace-nowrap px-2.5 sm:px-4 py-2 text-sm -mb-px border-b-2 transition-colors ${filters.kind === t.kind ? 'border-blue-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>
             {t.label}
           </button>
         ))}

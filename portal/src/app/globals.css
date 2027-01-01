@@ -4,6 +4,11 @@
 
 body { background: #020617; color: #e2e8f0; }
 
+/* iPhones zoom the whole page in when a field's text is under 16px, and stay zoomed. */
+@media (max-width: 639px) and (pointer: coarse) {
+  .staff-pages :is(input:not([type=checkbox], [type=radio]), select, textarea), [role=dialog] :is(input:not([type=checkbox], [type=radio]), select, textarea) { font-size: 16px; }
+}
+
 /* ── Scrollbar ── */
 .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
 .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }

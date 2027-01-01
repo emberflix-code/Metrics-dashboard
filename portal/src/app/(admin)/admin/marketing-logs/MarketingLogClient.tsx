@@ -530,7 +530,7 @@ export default function MarketingLogClient({ clients, initial, canClients, canHi
             <tr>
               {data?.canPublish && <th className="w-8 px-2 py-2"></th>}
               <th className="w-20 px-3 py-2 text-left whitespace-nowrap">Time (ET)</th>
-              <th className="px-3 py-2 text-left">Change</th>
+              <th className="min-w-[220px] px-3 py-2 text-left">Change</th>
               <th className="w-48 px-3 py-2 text-left">Who</th>
               <th className="w-48 px-3 py-2 text-left" title="Notes go on a client or a campaign, per day. Turn on “Group by client” to add one.">Note</th>
               {data?.canPublish && <th className="w-56 px-3 py-2 text-left">Client sees</th>}

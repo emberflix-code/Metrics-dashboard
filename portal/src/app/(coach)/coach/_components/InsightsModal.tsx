@@ -65,8 +65,8 @@ export default function InsightsModal({ client, range, onClose, onOpenDashboard 
   return createPortal(
     <div className="fixed inset-0 z-[250] bg-black/60 flex items-center justify-center p-4" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div role="dialog" aria-label={`Insights — ${client.name}`} className="bg-slate-950 border border-slate-800 rounded-xl shadow-2xl w-full max-w-[980px] max-h-[90vh] flex flex-col">
-        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-800">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-800 sm:flex-nowrap">
+          <div className="min-w-0 basis-full sm:basis-auto">
             <h2 className="text-base font-semibold text-white truncate">{client.name} — Meta insights</h2>
             <p className="text-xs text-slate-500">{r ? `${r.rangeLabel} · ${r.days} day${r.days === 1 ? '' : 's'}` : 'Loading…'}{data?.cachedThrough ? ` · data through ${data.cachedThrough}` : ''}</p>
           </div>

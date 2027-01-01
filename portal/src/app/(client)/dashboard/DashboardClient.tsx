@@ -5629,12 +5629,12 @@ export default function DashboardClient({ accountIds, clientName, campaignFilter
               <h1 className="text-lg font-bold text-white tracking-tight">{platform === 'google' ? 'Google Ads Dashboard' : 'Meta Ads Dashboard'}</h1>
               <span className="text-[10px] font-mono bg-amber-500/20 text-amber-400 px-2 py-0.5 rounded-full uppercase tracking-wider">{clientName}</span>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <i data-lucide="info" className="w-3.5 h-3.5"></i>
                 <span id="data-status">{platform === 'google' ? 'Loading Google Ads…' : 'Connecting to Meta API...'}</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Platform switch — shown when this client has both Meta and Google Ads. */}
                 {((hasGoogleAds && hasMeta) || hasChatgptAds) && (
                   <div className="flex items-center bg-slate-800/60 rounded-lg p-0.5 border border-slate-700">
@@ -5870,7 +5870,7 @@ export default function DashboardClient({ accountIds, clientName, campaignFilter
         <div className="max-w-[1600px] mx-auto w-full px-4 sm:px-6 pb-6 flex-1">
           <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
             {/* Level tabs + view toggle */}
-            <div className="flex items-center gap-1 px-4 pt-3 pb-0 border-b border-slate-800">
+            <div className="flex flex-wrap items-center gap-1 px-4 pt-3 pb-0 border-b border-slate-800">
               {platform === 'meta' && (hideAdsetAdTabs ? (['campaign'] as const) : (['campaign','adset','ad'] as const)).map(l => (
                 <button key={l} id={`tab-${l}`} onClick={() => {
                   // Always restore the Table/Analytics view AND mark this level

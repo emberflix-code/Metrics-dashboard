@@ -144,7 +144,7 @@ export default function AssetDetailDrawer({ kind, assetKey, range, includeInacti
   return (
     <>
       <Script src={CHART_SRC} strategy="afterInteractive" onLoad={() => setChartReady(true)} onReady={() => setChartReady(true)} />
-      <div className="fixed inset-0 z-50 flex justify-end">
+      <div className="fixed inset-0 z-50 !mt-0 flex justify-end">
         <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
         <aside className="relative h-full w-full max-w-2xl bg-slate-900 border-l border-slate-800 shadow-2xl overflow-y-auto" role="dialog" aria-modal="true">
           <div className="sticky top-0 z-10 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-5 py-3 flex items-center gap-3">

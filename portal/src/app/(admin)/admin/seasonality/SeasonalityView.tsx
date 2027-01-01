@@ -135,7 +135,7 @@ export default function SeasonalityView() {
 
       {(tab === 'forecast' || tab === 'months') && <div className="flex items-center gap-2">
         <label className="text-sm text-slate-400" htmlFor="club">Club</label>
-        <select id="club" value={club} onChange={e => setClub(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white max-w-md">
+        <select id="club" value={club} onChange={e => setClub(e.target.value)} className="bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-sm text-white min-w-0 max-w-md">
           <option value="">All clubs (summary)</option>
           {data.clubs.map(c => <option key={c.id} value={c.id}>{c.name}{byClub.has(c.id) ? '' : ' (no months yet)'}</option>)}
         </select>

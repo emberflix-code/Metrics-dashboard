@@ -169,7 +169,14 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const [emailEdits, setEmailEdits] = useState<Record<string, ClientEmail>>({});
   const closeEmail = useCallback(() => setEmailClient(null), []);
   const closeInsights = useCallback(() => setInsightsClient(null), []);
-  const colWidth = useCallback((key: string) => widths[key] ?? defaultColumnWidth(key), [widths]);
+  // The pinned Client column may not fill a phone's screen, or no number would show next to it.
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia('(max-width: 639px)'), on = () => setPhone(m.matches);
+    on(); m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  const colWidth = useCallback((key: string) => { const w = widths[key] ?? defaultColumnWidth(key); return key === 'name' && phone ? Math.min(w, 190) : w; }, [widths, phone]);
   // Header drag (reorder) + edge drag (resize) state.
   const dragKeyRef = useRef<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
@@ -1095,7 +1102,7 @@ function ColumnPicker({ columns, setColumns, onResetWidths, isAdmin, hide, onClo
     </div>
   );
   return (
-    <div ref={ref} className="absolute z-50 mt-2 w-[440px] max-w-[90vw] left-0 sm:left-auto sm:right-0 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-4">
+    <div ref={ref} className="fixed inset-x-4 top-16 z-50 mt-2 max-h-[calc(100dvh-6rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:max-h-none sm:w-[440px] sm:max-w-[90vw] sm:overflow-visible bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-4">
       <div className="grid grid-cols-2 gap-4">
         {section('Details', 'config')}
         {section('Numbers', 'metric')}

@@ -153,7 +153,7 @@ export default function LeadsCheckClient({ yesterday }: { yesterday: string }) {
           <table className="w-full text-sm">
             <thead className="bg-slate-900 text-[11px] uppercase tracking-wider text-slate-500">
               <tr>
-                <th className="px-3 py-2 text-left">Location</th>
+                <th className="min-w-[150px] px-3 py-2 text-left">Location</th>
                 <th className="px-3 py-2 text-right">GHL</th>
                 <th className="px-3 py-2 text-right">Sheet</th>
                 <th className="px-3 py-2 text-right">Diff</th>

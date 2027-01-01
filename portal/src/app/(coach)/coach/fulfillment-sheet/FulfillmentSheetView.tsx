@@ -102,7 +102,7 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today,
         <span className={`text-base font-semibold ${tier.text}`}>{tier.label}</span>
         <span className="text-sm text-slate-400">{rows.length} · {rule}</span>
       </h2>
-      <div className={`overflow-x-auto rounded-lg border border-slate-800 border-l-4 ${tier.border} bg-slate-900/60`}>
+      <div className={`relative overflow-x-auto rounded-lg border border-slate-800 border-l-4 ${tier.border} bg-slate-900/60`}>
         <table className="w-full text-sm min-w-[1000px]">
           <thead><tr className="border-b border-slate-800 text-left align-top">
             <th className={th}>Club</th><th className={th}>Coach</th>
@@ -189,7 +189,7 @@ function CoachHealth({ rows, only, onPick }: { rows: CallRow[]; only: string; on
   return (
     <section aria-labelledby="cpl-health">
       <h2 id="cpl-health" className="mb-2 text-base font-semibold text-white">CPL health <span className="text-sm font-normal text-slate-400">by coach, % of their clubs with spend</span></h2>
-      <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/60">
+      <div className="relative overflow-x-auto rounded-lg border border-slate-800 bg-slate-900/60">
         <table className="w-full min-w-[760px] text-sm">
           <thead><tr className="border-b border-slate-800 text-left">
             <th className={th}>Coach</th>{tiers.map(t => <th key={t.key} className={`${th} text-right`}><span className={t.text}>{t.label}</span></th>)}

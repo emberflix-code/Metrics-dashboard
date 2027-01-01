@@ -1,4 +1,4 @@
-import { requireStaffPage } from '@/lib/staffAuth';
+import { can, requireStaffPage } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import AutoRefresh from './AutoRefresh';
 
@@ -35,7 +35,7 @@ interface SyncStateRow {
 // deliberately smaller as a first step; see project memory if that gets
 // built later.
 export default async function MonitoringPage() {
-  await requireStaffPage('monitoring.view');
+  const staff = await requireStaffPage('monitoring.view');
 
   const clients = await query<ClientRow>(`
     SELECT id, name, active, data_source, leads_source, ad_account_ids,
@@ -127,9 +127,12 @@ export default async function MonitoringPage() {
               Live status auto-refreshes every 30s.
             </p>
           </div>
+          {can(staff, 'sync.run') && (
+            <a href="/admin/previews" className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:border-slate-500 hover:text-white" title="Find and fix creative previews that look blurry">Blurry previews</a>
+          )}
         </div>
 
-        <div className="flex items-center gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-4">
           <span className="text-xs font-semibold px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300">
             {activeRows.length} active
           </span>
@@ -152,7 +155,7 @@ export default async function MonitoringPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 bg-slate-800/40">
-                <th className="text-left px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">Client</th>
+                <th className="min-w-[160px] text-left px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">Client</th>
                 <th className="text-left px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">Live</th>
                 <th className="text-left px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
                 <th className="text-left px-4 py-2.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">Data Source</th>

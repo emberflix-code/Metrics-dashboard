@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { signOut } from 'next-auth/react';
-import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import { CLOSED_COOKIE, isOpenPage, NARROW_COOKIE, type MenuIcon, type MenuItem, type StaffMenu } from '@/lib/staffMenu';
+import ProfileMenu from './ProfileMenu';
 
 const ICONS: Record<MenuIcon | 'plus' | 'fold', string> = {
   clients: 'M17 20h5v-2a3 3 0 00-5.36-1.86M17 20H7m10 0v-2c0-.66-.13-1.28-.36-1.86M7 20H2v-2a3 3 0 015.36-1.86M7 20v-2c0-.66.13-1.28.36-1.86m0 0a5 5 0 019.28 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
@@ -19,11 +18,7 @@ const ICONS: Record<MenuIcon | 'plus' | 'fold', string> = {
   logs: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01',
   tick: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
   grid: 'M4 13h6V4H4v9zm0 7h6v-4H4v4zm10 0h6v-9h-6v9zm0-16v4h6V4h-6z',
-  warning: 'M12 9v3m0 3h.01M10.3 4.2L2.9 17a2 2 0 001.7 3h14.8a2 2 0 001.7-3L13.7 4.2a2 2 0 00-3.4 0z',
   image: 'M4 16l4.59-4.59a2 2 0 012.82 0L16 16m-2-2l1.59-1.59a2 2 0 012.82 0L20 14M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2zm8-12h.01',
-  down: 'M13 17h8m0 0V9m0 8l-8-8-4 4-6-6',
-  tag: 'M7 7h.01M7 3h5c.5 0 1 .2 1.4.6l7 7a2 2 0 010 2.8l-7 7a2 2 0 01-2.8 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z',
-  pin: 'M17.7 16.7L13.4 21a2 2 0 01-2.8 0l-4.3-4.3a8 8 0 1111.4 0zM15 11a3 3 0 11-6 0 3 3 0 016 0z',
   clipboard: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
   code: 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4',
   messages: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z',
@@ -112,17 +107,9 @@ export default function StaffNav({ menu, email, coachName, version, startNarrow,
           );
         })}
       </nav>
-      <div className={`border-t border-slate-800 py-2 ${slim ? 'px-2' : 'px-3'}`}>
-        {!slim && (
-          <>
-            {coachName && <p className="truncate px-3 pt-1 text-sm text-slate-200">{coachName}</p>}
-            <p className="truncate px-3 pb-1 text-xs text-slate-500" title={email}>{email}</p>
-            <ChangePasswordButton className={`w-full rounded-lg px-3 py-1.5 text-left text-sm ${quiet}`} />
-            <button type="button" onClick={async () => { await signOut({ redirect: false }); window.location.href = '/login'; }} className={`w-full rounded-lg px-3 py-1.5 text-left text-sm ${quiet}`}>Sign out</button>
-          </>
-        )}
+      <div className={`hidden border-t border-slate-800 py-2 lg:block ${slim ? 'px-2' : 'px-3'}`}>
         <button type="button" onClick={() => { setNarrow(!slim); remember(NARROW_COOKIE, slim ? '0' : '1'); }} aria-label={slim ? 'Show the full menu' : undefined} title={slim ? 'Show the full menu' : undefined}
-          className={`hidden w-full items-center gap-2.5 rounded-lg text-sm lg:flex ${quiet} ${slim ? 'h-9 justify-center' : 'px-3 py-1.5'}`}>
+          className={`flex w-full items-center gap-2.5 rounded-lg text-sm ${quiet} ${slim ? 'h-9 justify-center' : 'px-3 py-1.5'}`}>
           <Icon name="fold" className={slim ? 'rotate-180' : ''} />{!slim && 'Make menu smaller'}
         </button>
       </div>
@@ -133,8 +120,11 @@ export default function StaffNav({ menu, email, coachName, version, startNarrow,
     <>
       <div className="sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-slate-800 bg-slate-950/95 px-4 py-3 backdrop-blur lg:hidden">
         <a href={menu.home} className="shrink-0 text-sm font-bold text-white">GMN Portal</a>
-        {current && <span className="min-w-0 truncate text-sm text-slate-300">{current.label}</span>}
-        <button type="button" onClick={() => setOpen(true)} aria-expanded={open} className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300">Menu</button>
+        {current && <span className="min-w-0 flex-1 truncate text-center text-sm text-slate-300">{current.label}</span>}
+        <div className="flex shrink-0 items-center gap-2">
+          <button type="button" onClick={() => setOpen(true)} aria-expanded={open} className="h-9 rounded-lg border border-slate-700 px-3 text-sm text-slate-300">Menu</button>
+          <ProfileMenu email={email} name={coachName} />
+        </div>
       </div>
       {open && (
         <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">

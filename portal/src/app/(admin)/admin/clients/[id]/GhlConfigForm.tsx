@@ -104,7 +104,7 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
           className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-mono"
         />
         <p className="mt-1 text-xs text-slate-500">
-          Find this in the GHL URL when viewing the sub-account: <span className="font-mono">app.gohighlevel.com/v2/location/<strong className="text-slate-300">LOCATION_ID</strong>/dashboard</span>.
+          Find this in the GHL URL when viewing the sub-account: <span className="break-all font-mono">app.gohighlevel.com/v2/location/<strong className="text-slate-300">LOCATION_ID</strong>/dashboard</span>.
         </p>
       </div>
 
@@ -136,7 +136,7 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
             value={spsCardsMode}
             onChange={e => setSpsCardsMode(e.target.value as typeof spsCardsMode)}
             disabled={!hasToken && token.trim().length === 0}
-            className="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
+            className="max-w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
           >
             <option value="off">Off</option>
             <option value="coach">Coaches only (when our team views the client dashboard)</option>

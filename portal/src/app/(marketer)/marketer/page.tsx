@@ -9,7 +9,7 @@ import StatTile from './_components/StatTile';
 import ScorecardFilters from './_components/ScorecardFilters';
 import ScorecardTable from './_components/ScorecardTable';
 import AlertsList from './_components/AlertsList';
-import { fmtInt, fmtPct, fmtRange, fmtSignedPct, fmtUsd, pctChange } from './_components/format';
+import { fmtInt, fmtPct, fmtRange, fmtSignedPct, fmtUsd, pctChange, rangeQuery } from './_components/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -94,8 +94,8 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
       <div className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-white">Needs attention</h2>
-          <a href={`/marketer/alerts?preset=${encodeURIComponent(range.preset)}${range.preset === 'custom' ? `&since=${range.since}&until=${range.until}` : ''}`} className="text-xs text-blue-300 hover:text-blue-200">
-            View all ({alerts.alerts.length}) →
+          <a href={`/marketer/alerts?${rangeQuery(range)}`} className="text-xs text-blue-300 hover:text-blue-200">
+            All alerts ({alerts.alerts.length}) →
           </a>
         </div>
         {topAlerts.length === 0 ? (
@@ -119,7 +119,8 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
           <span>Ad accounts in scope ({scope.accountIds.length})</span>
           <span className="text-xs font-normal text-slate-500">sync status for each account</span>
         </summary>
-        <table className="w-full text-sm border-t border-slate-800">
+        <div className="overflow-x-auto border-t border-slate-800">
+        <table className="w-full text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-slate-500">
             <tr className="border-b border-slate-800">
               <th className="text-left px-4 py-2">Account</th>
@@ -149,6 +150,7 @@ export default async function MarketerOverviewPage({ searchParams }: { searchPar
             })}
           </tbody>
         </table>
+        </div>
       </details>
     </div>
   );

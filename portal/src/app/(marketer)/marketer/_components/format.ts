@@ -23,6 +23,10 @@ export function fmtRange(since: string, until: string): string {
   return since === until ? f(until, true) : `${f(since, since.slice(0, 4) !== until.slice(0, 4))} – ${f(until, true)}`;
 }
 
+/** The picked dates as a query string, so a link between marketing pages keeps them. */
+export const rangeQuery = (r: { preset: string; since: string; until: string }): string =>
+  new URLSearchParams(r.preset === 'custom' ? { preset: r.preset, since: r.since, until: r.until } : { preset: r.preset }).toString();
+
 export function pctChange(curr: number, prev: number): number | null {
   if (!Number.isFinite(curr) || !Number.isFinite(prev) || prev === 0) return null;
   return ((curr - prev) / prev) * 100;

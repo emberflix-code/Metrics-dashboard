@@ -384,7 +384,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
             </div>
           </div>
           {canImpersonate && (
-            <div className="shrink-0">
+            <div className="sm:shrink-0">
               <ImpersonateButton clientId={client.id} clientName={client.name} />
               <p className="mt-1.5 text-[11px] text-slate-500 max-w-[220px]">Opens their dashboard as them; a banner takes you back.</p>
             </div>

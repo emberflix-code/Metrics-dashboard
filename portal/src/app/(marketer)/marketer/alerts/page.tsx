@@ -3,7 +3,7 @@ import { loadMarketerScope } from '@/lib/marketerScope';
 import { resolveDateRange } from '@/lib/dateRange';
 import { buildAlerts, type Alert, type AlertKind, type AlertSeverity } from '@/lib/marketer/alerts';
 import RangeSelect from '../_components/RangeSelect';
-import { fmtRange } from '../_components/format';
+import { fmtRange, rangeQuery } from '../_components/format';
 import AlertsList from '../_components/AlertsList';
 import { isAlertKind, SEVERITY_PILL_CLS } from '../_components/alertKinds';
 import AlertFilters from './AlertFilters';
@@ -55,6 +55,7 @@ export default async function MarketerAlertsPage({ searchParams }: { searchParam
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
+          <a href={`/marketer?${rangeQuery(range)}`} className="text-xs text-blue-300 hover:text-blue-200">← Marketing overview</a>
           <h1 className="text-xl font-bold text-white">Alerts</h1>
           <p className="text-sm text-slate-400">
             {fmtRange(result.windows.last7.since, result.windows.last7.until)} compared with the 28 days before ({fmtRange(result.windows.prior28.since, result.windows.prior28.until)})
