@@ -11,8 +11,8 @@ import { isActiveBuild, MONDAY_COL as COL, MONDAY_GROUP as GROUP } from '@/lib/f
 import { matchClub, spendDays, tierOf, type DayRange } from '@/lib/fulfillmentSheet/rules';
 import { adDataThrough } from '@/lib/revenue/ads';
 import { dayLabel, pickPeriod, type Period } from '@/lib/revenue/periods';
-import { loadNumbers, type Numbers, type RowNumbers } from './numbers';
-import { calendarDays } from './rules';
+import { loadGoogleByName, loadNumbers, type Numbers, type RowNumbers } from './numbers';
+import { calendarDays, OMEGA_GOOGLE, omegaCampaigns } from './rules';
 
 export type Block = 'clubs' | 'alloy' | 'google';
 export interface ClientRow extends RowNumbers {
@@ -90,14 +90,20 @@ export async function loadFulfillment(ctx: CoachContext, token: string | null, a
   const isLatest = period.until === data.newest;
 
   // A club's Meta rows on monday (e.g. two campaigns) are one row here, like its dashboard.
+  // Omega's Google Ads rows have no dashboard: their campaigns are found by name.
+  const byName = new Map<string, { id: string; name: string; filter: string }>();
   const byKey = new Map<string, { club: CoachClient | null; google: boolean; items: MondayItem[] }>();
   for (const i of items) {
     const club = clubOf(i), google = i.groupId === GROUP.google;
     if (!mine(i, club)) continue;
-    const key = club ? `${club.id}:${google ? 'Google' : 'Meta'}` : i.id;
+    const filter = !club && google ? omegaCampaigns(i.name) : '';
+    const key = club ? `${club.id}:${google ? 'Google' : 'Meta'}` : filter ? `name:${filter}` : i.id;
+    if (filter) byName.set(key, { id: key, name: i.name, filter });
     byKey.set(key, { club, google, items: [...(byKey.get(key)?.items ?? []), i] });
   }
-  const ours = new Map<string, Numbers>(numbers.map(n => [n.key, n]));
+  const OMEGA = 'name:all', found = await loadGoogleByName([...Array.from(byName.values()), ...(byName.size ? [{ id: OMEGA, name: 'Omega', filter: OMEGA_GOOGLE }] : [])], period);
+  // Campaigns that can't be found leave monday's numbers in place.
+  const ours = new Map<string, Numbers>([...numbers, ...found.filter(n => n.key !== OMEGA && (n.spend > 0 || n.lastSpend > 0))].map(n => [n.key, n]));
   for (const n of numbers) if (!byKey.has(n.key)) byKey.set(n.key, { club: dashboards.find(c => c.id === n.clientId)!, google: n.platform === 'Google', items: [] });
 
   const rows: ClientRow[] = [], checks: string[] = [];
@@ -113,7 +119,8 @@ export async function loadFulfillment(ctx: CoachContext, token: string | null, a
       note = all.length ? `${all[0].v[COL.build] || 'No build status'} on monday` : google ? 'Not in monday’s Google Ads group' : 'Not in monday’s client groups';
       if (isLatest && n!.spend > 0) checks.push(`${label} spent ${usd(n!.spend)} but ${all.length ? `is “${all[0].v[COL.build] || 'no build status'}” on monday` : google ? 'isn’t in monday’s Google Ads group' : 'isn’t in monday’s client groups, so it may be cancelled there'}.`);
     }
-    if (!n) note = club ? `No ${google ? 'Google Ads' : 'Meta'} numbers on its dashboard` : 'No dashboard here';
+    if (!n && byName.has(id)) note = 'No Google Ads campaigns found under this name';
+    else if (!n) note = club ? `No ${google ? 'Google Ads' : 'Meta'} numbers on its dashboard` : 'No dashboard here';
     const adsPaused = on.length > 0 && on.every(isPaused);
     if (adsPaused && isLatest && n?.lastDay && n.lastDay.spend > 0) checks.push(`${label} is “${on[0].v[COL.build]}” on monday but spent ${usd(n.lastDay.spend)} on ${dayLabel(data.newest)}.`);
 
@@ -128,6 +135,10 @@ export async function loadFulfillment(ctx: CoachContext, token: string | null, a
       leadsSource: club?.leadsSource || 'meta',
     });
   });
+
+  // Omega spend in no row means a campaign got a new name, or a region isn't on monday.
+  const omega = found.find(n => n.key === OMEGA)?.spend ?? 0, listedSpend = sum(found.filter(n => n.key !== OMEGA).map(n => n.spend));
+  if (ctx.isAdmin && isLatest && Math.abs(omega - listedSpend) > 1) checks.push(`Omega’s Google Ads spent ${usd(omega)}, but its rows add up to ${usd(listedSpend)}. Check for a campaign with a new name, or a region missing on monday.`);
 
   return {
     newest: data.newest, behind: data.behind.filter(b => b.through < period.until), period, calendarDays: calendarDays(period), mondayDays, mondayProblem, rows, checks: checks.sort(),

@@ -43,6 +43,8 @@ export interface AdRow {
   error: string;
 }
 
+/** What's needed to find a club's campaigns in the saved ad numbers. */
+type AdClub = Pick<CoachClient, 'id' | 'name' | 'adAccountIds' | 'campaignFilter' | 'googleDataSource' | 'googleCustomerIds' | 'googleCampaignFilter'>;
 type Daily = Map<string, { spend: number; leads: number }>;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const add = (to: Daily, day: string, spend: number, leads: number) => {
@@ -50,11 +52,11 @@ const add = (to: Daily, day: string, spend: number, leads: number) => {
   d.spend += spend; d.leads += leads;
   to.set(day, d);
 };
-const isGoogleApi = (c: CoachClient) => c.googleDataSource === 'api' && c.googleCustomerIds.length > 0;
-const hasMeta = (c: CoachClient) => c.adAccountIds.length > 0 && !isGoogleOnlyClient({ ad_account_ids: c.adAccountIds, google_data_source: c.googleDataSource });
+const isGoogleApi = (c: AdClub) => c.googleDataSource === 'api' && c.googleCustomerIds.length > 0;
+const hasMeta = (c: AdClub) => c.adAccountIds.length > 0 && !isGoogleOnlyClient({ ad_account_ids: c.adAccountIds, google_data_source: c.googleDataSource });
 
 /** Saved spend and results per day: the day-by-day version of computeBoardMetrics. */
-export async function dailyAds(clients: CoachClient[], since: string, until: string): Promise<Map<string, { meta: Daily; google: Daily }>> {
+export async function dailyAds(clients: AdClub[], since: string, until: string): Promise<Map<string, { meta: Daily; google: Daily }>> {
   const out = new Map(clients.map(c => [c.id, { meta: new Map() as Daily, google: new Map() as Daily }]));
   const bm = await query<{ account_ids: string[] | null }>(`SELECT account_ids FROM agency_bm_connections`);
   const agencyIds = Array.from(new Set(bm.flatMap(r => r.account_ids || [])));
@@ -132,7 +134,7 @@ async function ghlLeads(c: ClubLeadConfig, p: Period): Promise<NonNullable<ClubL
   return { all: split(() => true), google: split(g => g), notGoogle: split(g => !g) };
 }
 
-function toRow(c: CoachClient, platform: AdRow['platform'], daily: Daily, leads: Leads | null, p: Period, state: { live?: boolean; pending?: boolean; recount?: boolean; error?: string } = {}): AdRow {
+function toRow(c: AdClub, platform: AdRow['platform'], daily: Daily, leads: Leads | null, p: Period, state: { live?: boolean; pending?: boolean; recount?: boolean; error?: string } = {}): AdRow {
   const spend = r2(Array.from(daily).reduce((s, [d, v]) => (d >= p.since && d <= p.until ? s + v.spend : s), 0));
   const base = { id: `${c.id}:${platform}`, clientId: c.id, client: c.name, platform, spend, lastDay: { spend: r2(daily.get(p.until)?.spend || 0), leads: leads ? Math.round(leads.byDay.get(p.until) || 0) : null }, live: !!state.live, pending: !!state.pending, recount: !!state.recount, error: state.error || '' };
   // No spend needs no lead count to get its color.
@@ -208,6 +210,15 @@ export async function adRows(clients: CoachClient[], p: Period, readLive: boolea
     }
     return rows;
   }))).flat();
+}
+
+/** Google Ads rows for campaigns found by name, for names with no dashboard of their own. `filter` works like a dashboard's Google campaign filter. */
+export async function googleRowsByName(names: { id: string; name: string; filter: string }[], p: Period): Promise<AdRow[]> {
+  if (!names.length) return [];
+  const accounts = (await query<{ id: string }>(`SELECT customer_id AS id FROM google_ads_sync_state`)).map(r => r.id);
+  const clubs: AdClub[] = names.map(n => ({ id: n.id, name: n.name, adAccountIds: [], campaignFilter: '', googleDataSource: 'api', googleCustomerIds: accounts, googleCampaignFilter: n.filter }));
+  const daily = await dailyAds(clubs, fridayOf(p.since), p.until);
+  return clubs.map(c => { const days = daily.get(c.id)!.google; return toRow(c, 'Google', days, fromDaily(days, p), p); });
 }
 
 /** The newest day with saved ad numbers, and the clubs whose numbers stop earlier. */

@@ -11,6 +11,18 @@ export const trendOf = (now: number | null, was: number | null): Trend => (now =
 /** Under this share of the leads booking, the booking rate is low. */
 export const LOW_BOOKING_RATE = 40;
 
+/** Omega's Google Ads campaigns, its Belmont club's included. */
+export const OMEGA_GOOGLE = 'Omega|#5507';
+/**
+ * How to find the Google Ads campaigns of a monday row with no dashboard of its own, '' when
+ * there's no safe way. Omega's regions are named the same on monday and in the campaigns
+ * (“Midwest - Omega WI”); Belmont's campaigns carry its club number.
+ */
+export function omegaCampaigns(name: string): string {
+  if (/\bbelmont\b/i.test(name)) return '#5507';
+  return /\bomega\b/i.test(name) ? name.replace(/^\s*anytime fitness\s+/i, '').trim() : '';
+}
+
 /** Typed on monday next to what we count for the same days: spend matches within $1, leads exactly. */
 export function mondayIsOff(ours: { spend: number; leads: number | null }, monday: { spend: number; leads: number }): { spend: boolean; leads: boolean } {
   return { spend: Math.abs(ours.spend - monday.spend) > 1, leads: ours.leads !== null && Math.abs(ours.leads - monday.leads) >= 0.5 };

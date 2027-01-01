@@ -5,7 +5,7 @@
 //   lastTrend  last week's cost per lead against the week before
 import type { CoachClient } from '@/lib/coach/scope';
 import { addDays } from '@/lib/coach/dateRange';
-import { adRows, type AdRow } from '@/lib/revenue/ads';
+import { adRows, googleRowsByName, type AdRow } from '@/lib/revenue/ads';
 import type { Period } from '@/lib/revenue/periods';
 import { leadStores, type Range } from './savedLeads';
 import type { Tier } from '@/lib/fulfillmentSheet/rules';
@@ -51,6 +51,17 @@ export async function loadNumbers(clients: CoachClient[], p: Period, readLive: b
   // One after the other when counting: the second period reuses the first one's download.
   if (readLive) for (let i = 0; i < ranges.length; i++) all.push(await read(i));
   else all.push(...await Promise.all(ranges.map((_, i) => read(i))));
+  return withTrends(all, p);
+}
+
+/** The same for Google Ads campaigns found by name (rules.ts omegaCampaigns); `key` is the id given. */
+export async function loadGoogleByName(names: { id: string; name: string; filter: string }[], p: Period): Promise<Numbers[]> {
+  return withTrends(await Promise.all([p, ...before(p)].map(r => googleRowsByName(names, { ...p, ...r }))), p)
+    .map(n => ({ ...n, key: n.clientId }));
+}
+
+/** The first period's rows, with what came before them. */
+function withTrends(all: AdRow[][], p: Period): Numbers[] {
   const [last, older] = all.slice(1).map(rows => new Map(rows.map(r => [r.id, r])));
   return all[0].map(r => {
     const was = last.get(r.id), first = older?.get(r.id);

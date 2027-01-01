@@ -6,6 +6,7 @@ import { ChangePasswordButton } from '@/components/ChangePasswordButton';
 import ImpersonationBanner from '@/components/ImpersonationBanner';
 import { coachFeaturesFor } from '@/lib/features';
 import { revenueScope } from '@/lib/revenue/access';
+import CoachMenu from './_components/CoachMenu';
 
 // Shell for the coach board. Session gate lives here so every page under
 // /coach inherits it; middleware.ts additionally redirects client and
@@ -18,8 +19,14 @@ export default async function CoachLayout({ children }: { children: React.ReactN
   const staff = (await getStaff())?.staff;
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
   const showMarketer = !!staff && staff.role === 'marketer' && hasAny(staff.perms, 'marketer.view');
-  const showSheet = features.fulfillment_sheet, showFulfillment = features.gmn_fulfillment;
   const showRevenue = !!(await revenueScope(staff));
+  const pages = [
+    { href: '/coach', label: 'Board' },
+    ...(features.fulfillment_sheet ? [{ href: '/coach/fulfillment-sheet', label: 'Fulfillment sheet' }] : []),
+    ...(features.gmn_fulfillment ? [{ href: '/coach/gmn-fulfillment', label: 'GMN Fulfillment' }] : []),
+    ...(showRevenue ? [{ href: '/coach/revenue', label: 'Revenue' }] : []),
+    ...(features.scorecard ? [{ href: '/coach/scorecard', label: 'Weekly scorecard' }] : []),
+  ];
 
   return (
     <div className="min-h-screen bg-slate-950">
@@ -36,32 +43,8 @@ export default async function CoachLayout({ children }: { children: React.ReactN
               <p className="text-[11px] text-slate-500 leading-tight">{session.user.email}</p>
             </div>
           </div>
+          <CoachMenu pages={pages} />
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {(showSheet || showFulfillment || showRevenue) && (
-              <a href="/coach" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
-                Board
-              </a>
-            )}
-            {showSheet && (
-              <a href="/coach/fulfillment-sheet" className="text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 border border-blue-500 px-4 py-2 rounded-lg transition-colors">
-                Fulfillment sheet
-              </a>
-            )}
-            {showFulfillment && (
-              <a href="/coach/gmn-fulfillment" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
-                GMN Fulfillment
-              </a>
-            )}
-            {showRevenue && (
-              <a href="/coach/revenue" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
-                Revenue
-              </a>
-            )}
-            {features.scorecard && (
-              <a href="/coach/scorecard" className="text-sm font-medium text-emerald-200 hover:text-white bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 hover:border-emerald-400/60 px-3 py-2 rounded-lg transition-colors">
-                Weekly scorecard
-              </a>
-            )}
             {showMarketer && (
               <a href="/marketer" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
                 ← Marketer
