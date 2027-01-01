@@ -18,7 +18,7 @@ import {
 } from '@/lib/ghl';
 
 const CACHE_MS = 30 * 60 * 1000;
-interface OurCampaigns { keys: Set<string>; through: string } // through: last day every ad account is synced, '' if unknown
+interface OurCampaigns { keys: Set<string>; names: Map<string, string>; through: string } // names: id -> name; through: last day every ad account is synced, '' if unknown
 // Every campaign each ad account ever ran, shared by the clubs on the same accounts
 const _accountCampaigns = new Map<string, { expires: number; rows: Promise<{ account_id: string; campaign_id: string; campaign_name: string }[]> }>();
 function accountCampaigns(accounts: string[]) {
@@ -41,7 +41,7 @@ export async function ourCampaigns(clientId: string): Promise<OurCampaigns> {
   if (hit && hit.expires > Date.now()) return hit.value;
   const [client] = await query<{ ad_account_ids: string[] | null; campaign_filter: string | null }>(
     `SELECT ad_account_ids, campaign_filter FROM clients WHERE id = $1`, [clientId]);
-  const keys = new Set<string>();
+  const keys = new Set<string>(), names = new Map<string, string>();
   let through = '';
   let accounts = (client?.ad_account_ids || []).filter(Boolean);
   if (!accounts.length) {
@@ -63,9 +63,10 @@ export async function ourCampaigns(clientId: string): Promise<OurCampaigns> {
       if (!matchesCampaignFilter(r.campaign_name || '', client?.campaign_filter || '', r.account_id)) continue;
       if (r.campaign_id) keys.add(r.campaign_id.trim());
       if (r.campaign_name) keys.add(r.campaign_name.trim().toLowerCase());
+      if (r.campaign_id && r.campaign_name) names.set(r.campaign_id.trim(), r.campaign_name.trim());
     }
   }
-  const value = { keys, through: keys.size ? through : '' };
+  const value = { keys, names, through: keys.size ? through : '' };
   _matcherCache.set(clientId, { expires: Date.now() + CACHE_MS, value });
   return value;
 }

@@ -104,8 +104,9 @@ export function similarClubs<T extends { name: string }>(name: string, clients: 
 export const BLOCKED_TIME_MIN = 5;
 
 /** People in a list of appointments' contact IDs: each counts once, blocked-off time not at all. */
-export function distinctPeople(contactIds: string[]): number {
+export function countedPeople(contactIds: string[]): string[] {
   const times = new Map<string, number>();
   for (const id of contactIds) times.set(id, (times.get(id) ?? 0) + 1);
-  return Array.from(times.values()).filter(n => n < BLOCKED_TIME_MIN).length;
+  return Array.from(times).filter(([, n]) => n < BLOCKED_TIME_MIN).map(([id]) => id);
 }
+export const distinctPeople = (contactIds: string[]): number => countedPeople(contactIds).length;

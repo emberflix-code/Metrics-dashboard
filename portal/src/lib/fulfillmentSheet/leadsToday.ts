@@ -1,6 +1,6 @@
-// How many leads one club has today, read live from GHL. Same rule as the dashboards'
-// GHL Leads card (lib/ghl.ts collectGhlLeads); only the reads are narrowed to
-// the last days, so it takes seconds. Server only.
+// One club's leads read live from GHL: how many today, or the leads of a few days.
+// Same rule as the dashboards' GHL Leads card (lib/ghl.ts collectGhlLeads); only the
+// reads are narrowed to those days, so it takes seconds. Server only.
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { addDays, BOARD_TZ } from '@/lib/coach/dateRange';
@@ -12,20 +12,35 @@ const MAX_AGE_MS = 60_000;
 
 export interface LeadsToday { day: string; timezone: string; count: number }
 
-/** null = the club has no GHL connection. `googleOnly` = only leads that came from Google Ads. */
-export async function loadLeadsToday(clientId: string, googleOnly: boolean): Promise<LeadsToday | null> {
+async function connection(clientId: string) {
   const [c] = await query<{ ghl_token_enc: string; loc: string; ghl_leads_tag: string | null }>(
     `SELECT ghl_token_enc, btrim(ghl_location_id) AS loc, ghl_leads_tag FROM clients WHERE id = $1 AND length(ghl_token_enc) > 0 AND length(btrim(ghl_location_id)) > 0`, [clientId]);
   if (!c) return null;
   const token = decrypt(c.ghl_token_enc), leadsTag = c.ghl_leads_tag || '';
-  const timezone = await resolveGhlTimezone(token, c.loc, async () => BOARD_TZ);
-  const day = dayInTimezone(new Date().toISOString(), timezone);
+  return { clientId, token, loc: c.loc, leadsTag, timezone: await resolveGhlTimezone(token, c.loc, async () => BOARD_TZ) };
+}
+
+async function readLeads({ clientId, token, loc, leadsTag, timezone }: NonNullable<Awaited<ReturnType<typeof connection>>>, since: string, until: string, maxAgeMs?: number) {
   const [contacts, subs] = await Promise.all([
-    fetchGhlLeads({ token, locationId: c.loc, leadsTag, maxAgeMs: MAX_AGE_MS }),
-    fetchGhlFormSubmissions({ token, locationId: c.loc, startAt: addDays(day, -2), maxAgeMs: MAX_AGE_MS }),
+    fetchGhlLeads({ token, locationId: loc, leadsTag, maxAgeMs }),
+    fetchGhlFormSubmissions({ token, locationId: loc, startAt: addDays(since, -2), maxAgeMs }),
   ]);
-  const untagged = await loadUntaggedLeadContext({ clientId, token, leads: contacts.rows, submissions: subs.rows, leadsTag, since: day, until: day });
-  const count = collectGhlLeads({ leads: contacts.rows, submissions: subs.rows, leadsTag, timezone, since: day, until: day, ...untagged })
-    .filter(e => !googleOnly || !!e.contact?.fromGoogle).length;
-  return { day, timezone, count };
+  const untagged = await loadUntaggedLeadContext({ clientId, token, leads: contacts.rows, submissions: subs.rows, leadsTag, since, until });
+  const entries = collectGhlLeads({ leads: contacts.rows, submissions: subs.rows, leadsTag, timezone, since, until, ...untagged });
+  return { entries, contacts: contacts.rows, submissions: subs.rows, leadsTag, timezone, locationId: loc };
+}
+
+/** null = the club has no GHL connection. `googleOnly` = only leads that came from Google Ads. */
+export async function loadLeadsToday(clientId: string, googleOnly: boolean): Promise<LeadsToday | null> {
+  const c = await connection(clientId);
+  if (!c) return null;
+  const day = dayInTimezone(new Date().toISOString(), c.timezone);
+  const { entries } = await readLeads(c, day, day, MAX_AGE_MS);
+  return { day, timezone: c.timezone, count: entries.filter(e => !googleOnly || !!e.contact?.fromGoogle).length };
+}
+
+/** The leads of these days with what they were read from; null = no GHL connection. */
+export async function readClubLeads(clientId: string, since: string, until: string) {
+  const c = await connection(clientId);
+  return c && readLeads(c, since, until);
 }

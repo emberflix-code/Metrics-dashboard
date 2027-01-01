@@ -6,8 +6,8 @@
 //          hand-typed sheet numbers match (12/28: 9 of 9 non-Alloy clubs).
 // Each person counts once per period (user rule, 2026-12-29); cancelled ones are
 // included, as in the sheet, and blocked-off time is left out (distinctPeople).
-// Bookings and SPS count only people with our ad lead tag (2026-12-29), so
-// they run below the hand-typed sheet, which counts everyone.
+// `bookings` and `sps` count only people from our ads (2026-12-29); `everyone`
+// counts them all, like the hand-typed sheet. The page shows both (user, 2027-01-02).
 // Days are bucketed here, not in SQL: GHL returns names like "US/Eastern"
 // that the production Postgres doesn't know.
 import { query } from '@/lib/db';
@@ -53,8 +53,16 @@ async function openHours(token: string, locationId: string, calendarId: string):
 const EMPTY: ClubBookings = { connected: false, bookings: null, sps: null, hours: null, calendars: [], confirmed: false, syncedAt: null };
 const CONCURRENCY = 5;
 
+/** A club's booking calendars (the confirmed ones, else picked by name) and its SPS ones. `inPersonIsSps`: see countClubBookings. */
+export function clubCalendars<T extends { calendar_id: string; name: string }>(calendars: T[], confirmedIds: string[] | null, inPersonIsSps = false): { bookings: T[]; sps: T[]; confirmed: boolean } {
+  const saved = new Set((confirmedIds || []).filter(Boolean));
+  const visit = (name: string) => inPersonIsSps && isInPersonCalendar(name);
+  const bookings = calendars.filter(k => (saved.size ? saved.has(k.calendar_id) : looksLikeBookingCalendar(k.name) && !visit(k.name)));
+  return { bookings, sps: calendars.filter(k => (isSpsCalendar(k.name) || visit(k.name)) && !bookings.includes(k)), confirmed: saved.size > 0 };
+}
+
 /** `figuresDay` = the day the monday numbers are from (rules.ts spendDays / calendarWeek). */
-export const loadClubBookings = (clients: CoachClient[], figuresDay: string): Promise<Record<string, ClubBookings>> => countClubBookings(clients, spendDays(figuresDay), calendarWeek(figuresDay));
+export const loadClubBookings = (clients: CoachClient[], figuresDay: string): Promise<Record<string, AllBookings>> => countClubBookings(clients, spendDays(figuresDay), calendarWeek(figuresDay), true);
 
 /** The same counts plus everyone's, ad lead or not. */
 export type AllBookings = ClubBookings & { everyone?: { bookings: Count | null; sps: Count | null } };
@@ -85,19 +93,15 @@ export async function countClubBookings(clients: CoachClient[], made: DayRange, 
     query<{ location_id: string; appointments_synced_at: Date | null }>(
       `SELECT location_id, appointments_synced_at FROM ghl_cache_state WHERE location_id = ANY($1)`, [locations]),
   ]);
-  const visit = (name: string) => inPersonIsSps && isInPersonCalendar(name);
   const alloy = new Set(clients.filter(c => /^\s*alloy\b/i.test(c.name)).map(c => c.id));
 
   let next = 0;
   async function worker() {
     while (next < cfgs.length) {
       const cfg = cfgs[next++];
-      const mine = cals.filter(k => k.location_id === cfg.ghl_location_id);
-      const saved = new Set((cfg.booking_calendar_ids || []).filter(Boolean));
-      const picked = mine.filter(k => (saved.size ? saved.has(k.calendar_id) : looksLikeBookingCalendar(k.name) && !visit(k.name)));
-      const spsCals = mine.filter(k => (isSpsCalendar(k.name) || visit(k.name)) && !picked.includes(k));
+      const { bookings: picked, sps: spsCals, confirmed } = clubCalendars(cals.filter(k => k.location_id === cfg.ghl_location_id), cfg.booking_calendar_ids, inPersonIsSps);
       const synced = states.find(s => s.location_id === cfg.ghl_location_id)?.appointments_synced_at ?? null;
-      const row: AllBookings = { ...EMPTY, connected: true, calendars: picked.map(k => k.name), confirmed: saved.size > 0, syncedAt: synced ? new Date(synced).toISOString() : null };
+      const row: AllBookings = { ...EMPTY, connected: true, calendars: picked.map(k => k.name), confirmed, syncedAt: synced ? new Date(synced).toISOString() : null };
       out[cfg.id] = row;
       if (!synced) { row.error = 'Appointments haven’t been copied from GHL yet'; continue; }
       // The counts come from our own copy, so a refused or unreadable token

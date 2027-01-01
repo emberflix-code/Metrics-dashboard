@@ -2,15 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Block, CallRow, LaunchRow, FulfillmentSheet } from '@/lib/fulfillmentSheet/board';
-import type { ClubBookings, Count } from '@/lib/fulfillmentSheet/bookings';
+import type { AllBookings, Count } from '@/lib/fulfillmentSheet/bookings';
 import type { DayRange, Tier } from '@/lib/fulfillmentSheet/rules';
 import { cplLimits } from '@/lib/coach/cplBands';
 import { formatRangeLabel, parseDay } from '@/lib/coach/dateRange';
 import InsightsModal from '../_components/InsightsModal';
 import { openClientDashboard } from '../_components/openDashboard';
+import PeopleModal, { type PeopleAsk } from './PeopleModal';
 
 type Tab = Block | 'launches';
 type Basis = keyof Count;
+type OpenPeople = (r: CallRow, what: PeopleAsk['what'], onlyOurs: boolean) => void;
 const BASIS_KEY = 'fulfillmentSheetBookings';
 
 const money = (n: number | null) => (n === null ? '—' : '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -34,11 +36,21 @@ function Trend({ t }: { t: string }) {
   return <span className={`ml-1.5 text-[11px] ${cls}`}>{t === 'UP' ? '↑ up' : t === 'DOWN' ? '↓ down' : t.toLowerCase()}</span>;
 }
 
-function BookingCell({ row, club, basis, field, loading, shared }: { row: CallRow; club?: ClubBookings; basis: Basis; field: 'bookings' | 'sps'; loading: boolean; shared: boolean }) {
+/** A number that opens the list of people behind it. */
+function NumberLink({ onClick, label, className = '', children }: { onClick: () => void; label: string; className?: string; children: React.ReactNode }) {
+  return <button type="button" onClick={onClick} aria-label={label} title={label} className={`underline decoration-slate-600 underline-offset-4 hover:text-blue-300 hover:decoration-blue-300 ${className}`}>{children}</button>;
+}
+
+/** A column with two numbers: people from our ads, then everyone. */
+function BothHead({ label, title }: { label: string; title?: string }) {
+  return <th className={`${th} text-right`} title={title}>{label}<span className="block text-[11px] font-normal text-slate-500">ad leads / everyone</span></th>;
+}
+
+function BookingCell({ row, club, basis, field, loading, shared, onPeople }: { row: CallRow; club?: AllBookings; basis: Basis; field: 'bookings' | 'sps'; loading: boolean; shared: boolean; onPeople: OpenPeople }) {
   if (!row.clientId) return <span className="text-slate-500 text-xs">no dashboard</span>;
   if (!club) return <span className="text-slate-600">{loading ? '…' : '—'}</span>;
   if (!club.connected) return <span className="text-slate-500 text-xs">no GHL</span>;
-  const v = club[field];
+  const v = club[field], all = club.everyone?.[field];
   if (!v) {
     if (field === 'bookings' && club.error) return <span className="text-slate-500 text-xs" title={club.error}>{club.syncedAt ? 'no calendar' : 'not synced yet'}</span>;
     return <span className="text-slate-600" title={field === 'sps' ? 'No Starting Point Session calendar in GHL' : undefined}>—</span>;
@@ -46,7 +58,10 @@ function BookingCell({ row, club, basis, field, loading, shared }: { row: CallRo
   const notes = field === 'bookings' ? [shared && 'club total', !club.confirmed && 'calendar not confirmed'].filter(Boolean) : [];
   return (
     <span title={field === 'bookings' ? club.calendars.join(', ') : undefined}>
-      <span className="text-white font-semibold">{v[basis]}</span>
+      <span className="whitespace-nowrap">
+        {v[basis] > 0 ? <NumberLink onClick={() => onPeople(row, field, true)} label={`See the ${v[basis]} from our ads, ${row.name}`} className="text-white font-semibold">{v[basis]}</NumberLink> : <span className="text-white font-semibold">{v[basis]}</span>}
+        {all && <span className="text-slate-300"> / {all[basis] > 0 ? <NumberLink onClick={() => onPeople(row, field, false)} label={`See all ${all[basis]}, ${row.name}`}>{all[basis]}</NumberLink> : all[basis]}</span>}
+      </span>
       {notes.length > 0 && <span className="block text-[11px] text-slate-500">{notes.join(' · ')}</span>}
     </span>
   );
@@ -73,9 +88,9 @@ function TodayCell({ row, read, shared, onRead }: { row: CallRow; read?: TodayRe
 
 const todayKey = (r: CallRow) => `${r.block === 'google' ? 'google' : 'all'}:${r.clientId}`;
 
-function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today, onToday, onInsights }: {
-  tier: typeof TIERS[number]; rows: CallRow[]; block: Block; books: Record<string, ClubBookings> | null; loading: boolean; basis: Basis; sharedIds: Set<string>;
-  today: Record<string, TodayRead>; onToday: (r: CallRow) => void; onInsights: (r: CallRow) => void;
+function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today, onToday, onInsights, onPeople }: {
+  tier: typeof TIERS[number]; rows: CallRow[]; block: Block; books: Record<string, AllBookings> | null; loading: boolean; basis: Basis; sharedIds: Set<string>;
+  today: Record<string, TodayRead>; onToday: (r: CallRow) => void; onInsights: (r: CallRow) => void; onPeople: OpenPeople;
 }) {
   if (!rows.length) return null;
   const { yellowFrom, redFrom } = cplLimits(block === 'alloy' ? 'Alloy' : '');
@@ -89,18 +104,19 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today,
       </h2>
       <div className={`overflow-x-auto rounded-lg border border-slate-800 border-l-4 ${tier.border} bg-slate-900/60`}>
         <table className="w-full text-sm min-w-[1000px]">
-          <thead><tr className="border-b border-slate-800 text-left">
+          <thead><tr className="border-b border-slate-800 text-left align-top">
             <th className={th}>Club</th><th className={th}>Coach</th>
             <th className={`${th} text-right`}>CPL</th><th className={`${th} text-right`}>Last week</th><th className={`${th} text-right`}>Spend</th><th className={`${th} text-right`}>Leads</th>
-            {block === 'clubs' && <><th className={`${th} text-right`} title="Open appointment hours Monday–Friday, from the club's GHL booking calendar">Hours</th><th className={`${th} text-right`}>Bookings</th></>}
-            {block === 'alloy' && <><th className={`${th} text-right`}>Calls</th><th className={`${th} text-right`} title="Starting Point Sessions">SPS</th></>}
+            {block === 'clubs' && <><th className={`${th} text-right`} title="Open appointment hours Monday–Friday, from the club's GHL booking calendar">Hours</th><BothHead label="Bookings" /></>}
+            {block === 'alloy' && <><BothHead label="Calls" /><BothHead label="SPS" title="Starting Point Sessions" /></>}
             {tier.key !== 'none' && <><th className={`${th} text-right`} title="Leads so far today, live from GHL">Leads today</th>{block !== 'google' && <th className={th}><span className="sr-only">Insights</span></th>}</>}
           </tr></thead>
           <tbody>
             {rows.map(r => {
               const club = r.clientId ? books?.[r.clientId] : undefined;
               const shared = !!r.clientId && sharedIds.has(r.clientId);
-              const cell = { row: r, club, basis, loading, shared };
+              const cell = { row: r, club, basis, loading, shared, onPeople };
+              const leads = r.leads.toLocaleString('en-US', { maximumFractionDigits: 2 });
               return (
                 <tr key={r.id} className="border-b border-slate-800/60 last:border-0 hover:bg-slate-800/40">
                   <td className={`${td} max-w-[380px]`}>
@@ -111,7 +127,7 @@ function TierTable({ tier, rows, block, books, loading, basis, sharedIds, today,
                   <td className={`${td} text-right tabular-nums whitespace-nowrap`}><span className={`font-semibold ${tier.text}`}>{r.tier === 'none' ? '—' : money(r.cpl)}</span><Trend t={r.trend} />{r.tier !== 'none' && r.leads === 0 && <span className="block text-[11px] text-slate-500">no leads yet</span>}</td>
                   <td className={`${td} text-right tabular-nums text-slate-300 whitespace-nowrap`}>{money(r.lastCpl)}</td>
                   <td className={`${td} text-right tabular-nums text-slate-300`}>{money(r.spend)}</td>
-                  <td className={`${td} text-right tabular-nums text-slate-300`}>{r.leads.toLocaleString('en-US', { maximumFractionDigits: 2 })}</td>
+                  <td className={`${td} text-right tabular-nums text-slate-300`}>{r.clientId && r.tier !== 'none' ? <NumberLink onClick={() => onPeople(r, 'leads', true)} label={`See the leads, ${r.name}`}>{leads}</NumberLink> : leads}</td>
                   {block === 'clubs' && <>
                     <td className={`${td} text-right tabular-nums text-slate-300`} title={club?.hours?.weekend ? `Plus ${club.hours.weekend} on the weekend` : undefined}>{club?.hours ? club.hours.monFri : club || !loading || !r.clientId ? '—' : '…'}</td>
                     <td className={`${td} text-right tabular-nums`}><BookingCell {...cell} field="bookings" /></td>
@@ -251,7 +267,7 @@ export default function FulfillmentSheetView() {
   const [readAt, setReadAt] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [books, setBooks] = useState<Record<string, ClubBookings> | null>(null);
+  const [books, setBooks] = useState<Record<string, AllBookings> | null>(null);
   const [booksError, setBooksError] = useState('');
   const [tab, setTab] = useState<Tab>('clubs');
   const [coach, setCoach] = useState('');
@@ -261,6 +277,8 @@ export default function FulfillmentSheetView() {
   const loadNo = useRef(0); // a read started before Refresh must not fill the new sheet
   const [insightsOf, setInsightsOf] = useState<{ id: string; name: string; leadsSource: string } | null>(null);
   const closeInsights = useCallback(() => setInsightsOf(null), []);
+  const [peopleOf, setPeopleOf] = useState<PeopleAsk | null>(null);
+  const closePeople = useCallback(() => setPeopleOf(null), []);
   const readToday = async (r: CallRow) => {
     if (!r.clientId) return;
     const key = todayKey(r), no = loadNo.current;
@@ -305,6 +323,18 @@ export default function FulfillmentSheetView() {
     for (const r of data?.rows || []) if (r.clientId && r.block !== 'google') n.set(r.clientId, (n.get(r.clientId) || 0) + 1);
     return new Set(Array.from(n.entries()).filter(([, c]) => c > 1).map(([id]) => id));
   }, [data]);
+
+  const openPeople: OpenPeople = (r, what, onlyOurs) => {
+    if (!data || !r.clientId) return;
+    const google = r.block === 'google', leads = what === 'leads';
+    const name = what === 'sps' ? 'SPS' : r.block === 'alloy' ? 'Calls' : 'Bookings';
+    setPeopleOf({
+      clientId: r.clientId, club: r.name, google, what, by: basis, onlyOurs,
+      title: leads ? 'Leads' : basis === 'week' ? `${name} on the calendar` : `${name} made`, days: range(leads || basis === 'made' ? data.spendDays : data.calendarWeek),
+      // Two campaigns, one club: the list is the whole club's, so is this count.
+      typed: leads ? data.rows.filter(x => x.clientId === r.clientId && (x.block === 'google') === google).reduce((s, x) => s + x.leads, 0) : null,
+    });
+  };
 
   const count = (t: Tab) => (t === 'launches' ? launches.length : rows.filter(r => r.block === t).length);
   const pill = (on: boolean) => `px-3 py-1.5 text-sm rounded-md transition-colors ${on ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`;
@@ -365,10 +395,10 @@ export default function FulfillmentSheetView() {
             <TierSummary rows={rows.filter(r => r.block === tab)} />
             <CoachHealth rows={rows.filter(r => r.block === tab)} only={coach} onPick={setCoach} />
             {TIERS.map(t => <TierTable key={t.key} tier={t} block={tab} rows={rows.filter(r => r.block === tab && r.tier === t.key)} books={books} loading={loading} basis={basis} sharedIds={sharedIds} today={today}
-              onToday={r => { void readToday(r); }}
+              onToday={r => { void readToday(r); }} onPeople={openPeople}
               onInsights={r => r.clientId && setInsightsOf({ id: r.clientId, name: r.name, leadsSource: r.leadsSource })} />)}
             {!count(tab) && <p className="text-sm text-slate-400">No active clubs here.</p>}
-            {tab !== 'google' && <p className="text-xs text-slate-500">Bookings and SPS count only people with our ad lead tag, each person once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out.</p>}
+            {tab !== 'google' && <p className="text-xs text-slate-500">{tab === 'alloy' ? 'Calls and SPS' : 'Bookings'} show two numbers: people who came from our ads / everyone. Click a number to see who they are. Each person counts once, cancelled ones included, from last night’s GHL copy. A contact with 5 or more appointments in the period is treated as blocked-off time and left out.</p>}
           </div>
         )}
 
@@ -378,6 +408,7 @@ export default function FulfillmentSheetView() {
             <ul className="list-disc pl-5 text-slate-400 space-y-0.5">{data.checks.map((c, i) => <li key={i}>{c}</li>)}</ul>
           </section>
         )}
+        {peopleOf && <PeopleModal ask={peopleOf} figuresDay={data.figuresDay} onClose={closePeople} />}
         {insightsOf && <InsightsModal client={insightsOf} range={`custom:${data.spendDays.since}:${data.spendDays.until}`} onClose={closeInsights} onOpenDashboard={() => { void openClientDashboard(insightsOf.id); }} />}
       </>}
     </div>
