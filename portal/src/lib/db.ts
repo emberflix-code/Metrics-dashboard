@@ -1545,6 +1545,14 @@ pool.query(`CREATE TABLE IF NOT EXISTS revenue_calls (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).catch(err => console.error('[db] revenue_calls', err instanceof Error ? err.message : err));
 
+// Migration 078: admin Notifications (lib/notices).
+pool.query(`CREATE TABLE IF NOT EXISTS client_notices (
+  key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', client_id UUID, href TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '',
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), closed_at TIMESTAMPTZ, hidden_at TIMESTAMPTZ, hidden_by TEXT NOT NULL DEFAULT ''
+)`).catch(err => console.error('[db] client_notices', err instanceof Error ? err.message : err));
+pool.query(`CREATE TABLE IF NOT EXISTS client_notice_run (id INT PRIMARY KEY CHECK (id = 1), started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, running BOOLEAN NOT NULL DEFAULT false, problems TEXT[] NOT NULL DEFAULT '{}')`)
+  .catch(err => console.error('[db] client_notice_run', err instanceof Error ? err.message : err));
+
 export async function query<T = Record<string, unknown>>(
   sql: string,
   params?: unknown[]

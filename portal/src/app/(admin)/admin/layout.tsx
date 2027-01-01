@@ -4,6 +4,7 @@ import { featuresFor } from '@/lib/features';
 import { revenueScope } from '@/lib/revenue/access';
 import { ADMIN_PAGES, hasAny, type Permission } from '@/lib/permissions';
 import { openTechAlertCount } from '@/lib/techLogs/read';
+import { openNoticeCount } from '@/lib/notices/store';
 import AdminNav from './AdminNav';
 import MarketerNav from '@/app/(marketer)/marketer/_components/MarketerNav';
 import { getServerSession } from 'next-auth';
@@ -26,6 +27,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const features = await featuresFor({ email: staff.email, impersonatorEmail: marketerOnly ? by?.email : null, isAdmin: true });
 
   const techAlerts = features.tech_logs && !marketerOnly ? await openTechAlertCount() : 0;
+  const notices = features.notifications && hasAny(staff.perms, 'clients.view') ? await openNoticeCount() : 0;
   const [bm] = await query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM agency_bm_connections`).catch(() => [{ n: 1 }]);
   const version = process.env.NEXT_PUBLIC_VERSION;
   const sha = process.env.NEXT_PUBLIC_BUILD_SHA || 'dev';
@@ -42,7 +44,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     <div className="min-h-screen bg-slate-950 lg:flex">
       {marketerOnly
         ? <MarketerNav email={staff.email} showCoach={hasAny(staff.perms, 'coach.view')} showSheet={features.fulfillment_sheet && hasAny(staff.perms, 'coach.view')} />
-        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showRevenue={!!(await revenueScope(staff))} showClientCheck={features.client_check} showBuild={features.build_dashboard} showTechLogs={features.tech_logs} showMessageLogs={features.message_logs} techAlerts={techAlerts} />}
+        : <AdminNav email={staff.email} versionLabel={versionLabel} metaMissing={(bm?.n ?? 0) === 0} perms={staff.perms} showSheet={features.fulfillment_sheet} showRevenue={!!(await revenueScope(staff))} showClientCheck={features.client_check} showBuild={features.build_dashboard} showTechLogs={features.tech_logs} showMessageLogs={features.message_logs} techAlerts={techAlerts} showNotices={features.notifications} notices={notices} />}
       <div className="flex-1 min-w-0">{children}</div>
     </div>
     </>

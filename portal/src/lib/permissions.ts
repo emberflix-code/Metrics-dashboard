@@ -70,6 +70,7 @@ export const ADMIN_PAGES: { href: string; perm: Permission | Permission[] }[] = 
   { href: '/admin', perm: 'clients.view' },
   { href: '/admin/overview', perm: 'overview.view' },
   { href: '/admin/client-check', perm: 'clients.view' },
+  { href: '/admin/notifications', perm: 'clients.view' },
   { href: '/admin/leads-check', perm: 'overview.view' },
   { href: '/admin/booking-calendars', perm: 'clients.edit' },
   { href: '/admin/monitoring', perm: 'monitoring.view' },

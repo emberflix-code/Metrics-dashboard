@@ -42,7 +42,7 @@ export function mondayRules(items: MondayItem[]) {
   // (Belmont Ave.), so an Anytime Fitness club that is only in the Google group counts as one too.
   const inClientGroup = items.filter(i => !isGoogle(i));
   const isOmega = (i: MondayItem) => /\bomega\b/i.test(i.name) || (isGoogle(i) && /^\s*anytime fitness\b/i.test(i.name) && !matchClub(i.name, inClientGroup));
-  return { isGoogle, isOn, isUpcoming, isOmega };
+  return { isGoogle, isOn, isUpcoming, isOmega, isActive: (i: MondayItem) => isActiveBuild(i.v[COL.build]) };
 }
 
 export async function runClientCheck(token: string): Promise<ClientCheck> {

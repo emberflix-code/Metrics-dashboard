@@ -24,6 +24,11 @@ export const FEATURES = {
     description: 'Admin page comparing the active clients on monday.com with the dashboards here, and listing dashboards that aren’t fully set up. Uses the monday.com token.',
     requires: null,
   },
+  notifications: {
+    label: 'Notifications',
+    description: 'Bell in the admin menu and its page: active clients on monday.com with no dashboard, Google or Meta ads that no dashboard shows, and ads still running for a client that is off on monday.com. Checked every hour. Uses the monday.com token.',
+    requires: null,
+  },
   tech_logs: {
     label: 'Tech logs',
     description: 'Admin page with the history of what changed in each club’s GHL account (workflows, calendars, users, connections…), and alerts when Facebook/Instagram disconnects or leads stop reaching GHL. Needs the Monitoring permission.',

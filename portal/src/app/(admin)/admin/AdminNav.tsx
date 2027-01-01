@@ -10,6 +10,7 @@ interface NavItem { href: string; label: string; icon: keyof typeof ICONS; match
 
 const ICONS = {
   clients: 'M17 20h5v-2a3 3 0 00-5.36-1.86M17 20H7m10 0v-2c0-.66-.13-1.28-.36-1.86M7 20H2v-2a3 3 0 015.36-1.86M7 20v-2c0-.66.13-1.28.36-1.86m0 0a5 5 0 019.28 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
+  bell: 'M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.66V5a2 2 0 10-4 0v.34A6 6 0 006 11v3.2c0 .53-.21 1.04-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9',
   overview: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
   clientcheck: 'M4 4v5h.58m15.36 2A8 8 0 004.58 9m0 0H9m11 11v-5h-.58m0 0a8 8 0 01-15.36-2m15.36 2H15',
   monitoring: 'M3 12h4l3-8 4 16 3-8h4',
@@ -29,6 +30,7 @@ const ICONS = {
 } as const;
 
 const MAIN: NavItem[] = [
+  { href: '/admin/notifications', label: 'Notifications', icon: 'bell', match: p => p.startsWith('/admin/notifications'), perm: 'clients.view' },
   { href: '/admin', label: 'Clients', icon: 'clients', match: p => p === '/admin' || p.startsWith('/admin/clients'), perm: 'clients.view' },
   { href: '/admin/client-check', label: 'Client check', icon: 'clientcheck', match: p => p.startsWith('/admin/client-check'), perm: 'clients.view' },
   { href: '/admin/overview', label: 'Agency Overview', icon: 'overview', match: p => p.startsWith('/admin/overview'), perm: 'overview.view' },
@@ -59,8 +61,8 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showRevenue, showClientCheck, showBuild, showTechLogs, showMessageLogs, techAlerts }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showRevenue: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; showMessageLogs: boolean; techAlerts: number }) {
-  const main = MAIN.filter(i => hasAny(perms, i.perm) && (showClientCheck || i.href !== '/admin/client-check') && (showTechLogs || i.href !== '/admin/tech-logs') && (showMessageLogs || i.href !== '/admin/message-logs'));
+export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showRevenue, showClientCheck, showBuild, showTechLogs, showMessageLogs, techAlerts, showNotices, notices }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showRevenue: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; showMessageLogs: boolean; techAlerts: number; showNotices: boolean; notices: number }) {
+  const main = MAIN.filter(i => hasAny(perms, i.perm) && (showNotices || i.href !== '/admin/notifications') && (showClientCheck || i.href !== '/admin/client-check') && (showTechLogs || i.href !== '/admin/tech-logs') && (showMessageLogs || i.href !== '/admin/message-logs'));
   const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet') && (showRevenue || i.href !== '/coach/revenue'));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';
@@ -76,6 +78,7 @@ export default function AdminNav({ email, versionLabel, metaMissing, perms, show
         className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors ${active ? 'bg-slate-800 text-white font-medium' : 'text-slate-400 hover:text-white hover:bg-slate-800/50'}`}>
         <Icon d={ICONS[item.icon]} />
         <span className="flex-1">{item.label}</span>
+        {item.icon === 'bell' && notices > 0 && <span className="text-[10px] font-semibold bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded-full tabular-nums" title={`${notices} to look at`}>{notices}</span>}
         {item.icon === 'tech' && techAlerts > 0 && <span className="text-[10px] font-semibold bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded-full tabular-nums" title={`${techAlerts} open problem${techAlerts === 1 ? '' : 's'}`}>{techAlerts}</span>}
         {badge && <span className="text-[10px] font-semibold bg-red-500/15 text-red-300 px-1.5 py-0.5 rounded-full" title="No Meta Business Manager connected">!</span>}
       </a>
@@ -116,8 +119,11 @@ export default function AdminNav({ email, versionLabel, metaMissing, perms, show
       {/* small screens: top bar + slide-out menu */}
       <div className="lg:hidden sticky top-0 z-40 flex items-center justify-between border-b border-slate-800 bg-slate-950/95 px-4 py-3 backdrop-blur">
         <a href={home} className="text-sm font-bold text-white">GMN Admin</a>
-        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="Menu"
-          className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300">Menu</button>
+        <div className="flex items-center gap-2">
+          {showNotices && notices > 0 && <a href="/admin/notifications" className="rounded-lg bg-red-500/15 px-3 py-1.5 text-sm font-semibold text-red-300">{notices} notification{notices === 1 ? '' : 's'}</a>}
+          <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="Menu"
+            className="rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300">Menu</button>
+        </div>
       </div>
       {open && (
         <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true">
