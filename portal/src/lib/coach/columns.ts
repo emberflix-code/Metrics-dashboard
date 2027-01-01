@@ -3,8 +3,8 @@
 // sides can import it.
 //
 // kind 'config' = comes with the page (client settings); 'metric' = loaded
-// after the page renders, from the cache only. cost 'slow' = needs live GHL
-// calls, so it's opt-in and loaded separately.
+// after the page renders, from the cache only. cost 'slow' = loaded club by
+// club: live GHL calls and CPA sheets behind the eye, `auto` ones by themselves.
 
 import { DEFAULT_RANGE } from './dateRange';
 
@@ -63,8 +63,8 @@ export const BOARD_COLUMNS: BoardColumn[] = [
   { key: 'sheet_leads', label: 'Sheet Leads', kind: 'metric', cost: 'slow', auto: true, align: 'right', help: "Leads column of the client's leads sheet tab, summed over the dates — the same count the dashboard's Leads card shows for sheet clients (clients with a sheet tab)" },
   { key: 'ghl_leads', label: 'GHL Leads', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
   { key: 'ghl_bookings', label: 'GHL Bookings', kind: 'metric', cost: 'slow', align: 'right', help: 'Live from GoHighLevel — click the eye on a row to load it (clients with GHL connected)' },
-  { key: 'cal_bookings', label: 'Intro Calls', kind: 'metric', cost: 'slow', align: 'right', help: "The dashboard's Bookings card: people booked on the club's booking calendar, each once a month, cancelled kept. Big number = from our ads (paid), small = everyone. Live: click the eye on a row (it updates the club's GHL copy first, 10–20 s)" },
-  { key: 'sps', label: 'SPS', kind: 'metric', cost: 'slow', align: 'right', help: "The dashboard's SPS card: Starting Point Sessions, each person once a month. Big number = from our ads (paid), small = everyone; N/A = the club records no SPS in these months. Live: click the eye on a row" },
+  { key: 'cal_bookings', label: 'Intro Calls', kind: 'metric', cost: 'slow', auto: true, align: 'right', help: "The dashboard's Bookings card: people booked on the club's booking calendar, each once a month, cancelled kept. Big number = from our ads (paid), small = everyone. From our copy of the club's GHL, updated every morning" },
+  { key: 'sps', label: 'SPS', kind: 'metric', cost: 'slow', auto: true, align: 'right', help: "The dashboard's SPS card: Starting Point Sessions, each person once a month. Big number = from our ads (paid), small = everyone; N/A = the club records no SPS in these months. From our copy of the club's GHL, updated every morning" },
   { key: 'won', label: 'Won Sales', kind: 'metric', cost: 'slow', align: 'right', help: "Won rows on the client's CPA sheet tab — click the eye on a row to load it (clients with CPA on)" },
   { key: 'cpa', label: 'CPA', kind: 'metric', cost: 'slow', align: 'right', help: '(Meta spend + retainer) ÷ won sales, same as the CPA card — click the eye on a row to load it' },
   { key: 'ltv', label: 'LTV', kind: 'metric', cost: 'slow', align: 'right', help: "Won sales × the client's LTV value, same as the LTV card — click the eye on a row to load it" },
@@ -88,7 +88,7 @@ export const SLOW_METRIC_KEYS = BOARD_COLUMNS.filter(c => c.kind === 'metric' &&
 export const GHL_METRIC_KEYS = ['ghl_leads', 'ghl_bookings'];
 export const CPA_METRIC_KEYS = ['won', 'cpa', 'ltv'];
 export const SHEET_METRIC_KEYS = ['sheet_leads'];
-/** Intro calls + SPS (the dashboard's Bookings / SPS cards), live per row. */
+/** Intro calls + SPS (the dashboard's Bookings / SPS cards), from our GHL copy. */
 export const SPS_METRIC_KEYS = ['cal_bookings', 'sps'];
 /** Next-month forecast (Seasonality): same for every picked date range; 'forecast' feature only. */
 export const FORECAST_METRIC_KEYS = ['fc_leads', 'fc_cpl'];
@@ -146,13 +146,13 @@ export interface CoachBoardPrefs {
   range: string;
   collapsed: string[];
   coachFilter: string;
-  /** Rows whose per-row (eye) numbers stay shown: 'ghl:<clientId>' / 'cpa:<clientId>' / 'sheet:<clientId>' / 'sps:<clientId>'. */
+  /** Rows whose per-row (eye) numbers stay shown: 'ghl:<clientId>' / 'cpa:<clientId>' / 'sheet:<clientId>'. */
   revealed: string[];
   /** Column sort inside each group: '<key>:asc|desc', '' = by name. */
   sort: string;
   /** Column widths the user dragged (px), by column key ('name' = Client, 'actions'). Missing = default. */
   widths: Record<string, number>;
-  /** GHL leads/bookings run through today on This week / This month (live from GHL, so today is available). */
+  /** GHL leads, bookings, intro calls and SPS run through today on This week / This month (live from GHL). */
   ghlIncludeToday: boolean;
 }
 
@@ -163,7 +163,7 @@ export function defaultPrefs(isAdmin: boolean): CoachBoardPrefs {
 /** 'ghl:<id>' / 'cpa:<id>' / 'sheet:<id>' entries only, capped. */
 export function sanitizeRevealed(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
-  return Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && /^(ghl|cpa|sheet|sps):[0-9a-f-]{36}$/.test(x)))).slice(0, 300);
+  return Array.from(new Set(v.filter((x): x is string => typeof x === 'string' && /^(ghl|cpa|sheet):[0-9a-f-]{36}$/.test(x)))).slice(0, 300);
 }
 
 /** Known column keys (plus 'name'/'actions') with whole-pixel widths inside the allowed range. */

@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BOARD_COLUMNS, COLUMN_BY_KEY, CHEAP_METRIC_KEYS, CPA_METRIC_KEYS, SHEET_METRIC_KEYS, SPS_METRIC_KEYS, GHL_METRIC_KEYS, MONTH_METRIC_KEYS, FORECAST_METRIC_KEYS, GROUP_BY_OPTIONS, defaultColumns, defaultColumnWidth, MIN_COL_WIDTH, MAX_COL_WIDTH, type CoachBoardPrefs } from '@/lib/coach/columns';
-import { resolveBoardRange, formatRangeLabel, boardToday, daysBetween, TODAY_PRESETS } from '@/lib/coach/dateRange';
+import { resolveBoardRange, formatRangeLabel, boardToday, boardYesterday, daysBetween, BOARD_TZ, TODAY_PRESETS } from '@/lib/coach/dateRange';
 import { costPerLead } from '@/lib/coach/rounding';
 import { adDaysFor, AD_DAYS_LABEL, pacingHidden } from '@/lib/coach/adDays';
 import { cplBand, cplLimits } from '@/lib/coach/cplBands';
@@ -67,6 +67,12 @@ const META_METRIC_KEYS = new Set(['spend', 'leads', 'cpl', 'impressions', 'reach
 const SUMMARY_KEYS = ['spend', 'leads', 'g_spend', 'g_leads'];
 // Per-row (eye) numbers load in small batches so cells fill in as they arrive.
 const SLOW_BATCH = 6;
+// Intro Calls + SPS come from our own GHL copy, so far more fit in one go.
+const SAVED_BATCH = 25;
+
+// When a club's GHL copy was made (epoch seconds), on the board's clock.
+const copyDay = (at: number) => new Date(at * 1000).toLocaleDateString('en-CA', { timeZone: BOARD_TZ });
+const copyTime = (at: number) => new Date(at * 1000).toLocaleString('en-US', { timeZone: BOARD_TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
 
 const money = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const num = (n: number, dp = 0) => n.toLocaleString('en-US', { maximumFractionDigits: dp });
@@ -103,7 +109,7 @@ const SLOW_LABEL: Record<SlowKind, { show: string; hide: string; missing: string
   ghl: { show: 'Show GHL leads and bookings for this client', hide: 'Click to hide this client’s GHL numbers again', missing: 'GHL is not connected for this client' },
   cpa: { show: 'Show won sales, CPA and LTV for this client', hide: 'Click to hide this client’s won/CPA/LTV again', missing: 'CPA is not on for this client' },
   sheet: { show: 'Show leads from this client’s leads sheet', hide: 'Click to hide this client’s sheet leads again', missing: 'No leads sheet tab set for this client' },
-  sps: { show: 'Show intro calls and SPS for this client, live from GHL (10–20 s)', hide: 'Click to hide this client’s intro calls and SPS again', missing: 'GHL is not connected for this client' },
+  sps: { show: 'Intro calls and SPS for this client', hide: '', missing: 'GHL is not connected for this client' },
 };
 
 function configText(c: BoardClient, key: string): string {
@@ -289,10 +295,10 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
     return () => { if (!done) { ctrl.abort(); missing.forEach(k => loaded.delete(k)); } };
   }, [cheapWanted, range]);
 
-  // ── slower numbers (live GHL calls / CPA sheet reads): never loaded in bulk.
-  // The eye on a row adds it to `revealed` (saved to the login); every revealed
+  // ── slower numbers. Live GHL calls / CPA sheet reads are never loaded in bulk:
+  // the eye on a row adds it to `revealed` (saved to the login); every revealed
   // row then loads for whatever range is picked — changing the range reloads
-  // them instead of hiding them again.
+  // them instead of hiding them again. Sheet Leads, Intro Calls and SPS need no eye.
   const slowDoneRef = useRef<Record<string, Set<string>>>({});
   const [slowBusy, setSlowBusy] = useState<Set<string>>(new Set());
   const [slowTick, setSlowTick] = useState(0);
@@ -313,13 +319,22 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
     if (shownSlowKinds.has('sheet')) {
       for (const c of visible) if (c.hasLeadsSheet && !done.has(`sheet:${c.id}`)) todo.sheet.push(c.id);
     }
-    const batches: { kind: SlowKind; ids: string[] }[] = [];
-    for (const kind of SLOW_KINDS) {
-      for (let i = 0; i < todo[kind].length; i += SLOW_BATCH) batches.push({ kind, ids: todo[kind].slice(i, i + SLOW_BATCH) });
+    // Intro Calls + SPS need no eye either: our GHL copy covers every day the board shows.
+    if (shownSlowKinds.has('sps')) {
+      for (const c of visible) if (eligibleFor(c, 'sps') && !done.has(`sps:${c.id}`)) todo.sps.push(c.id);
     }
+    const batches: { kind: SlowKind; ids: string[]; live?: boolean }[] = [];
+    const addBatches = (kind: SlowKind, size: number, live?: boolean) => {
+      for (let i = 0; i < todo[kind].length; i += size) batches.push({ kind, ids: todo[kind].slice(i, i + size), live });
+    };
+    addBatches('sps', SAVED_BATCH);
+    for (const kind of SLOW_KINDS) if (kind !== 'sps') addBatches(kind, SLOW_BATCH);
+    // "GHL incl. today": each club's GHL copy is then updated (10–20 s) and its number replaced.
+    if (ghlToday) addBatches('sps', SLOW_BATCH, true);
     if (!batches.length) return;
-    const keys = batches.flatMap(b => b.ids.map(id => `${b.kind}:${id}`));
-    keys.forEach(k => done.add(k));
+    const busyKey = (b: { kind: SlowKind; live?: boolean }, id: string) => `${b.kind}${b.live ? '-live' : ''}:${id}`;
+    const keys = batches.flatMap(b => b.ids.map(id => busyKey(b, id)));
+    batches.forEach(b => b.ids.forEach(id => done.add(`${b.kind}:${id}`)));
     setSlowBusy(s => new Set([...Array.from(s), ...keys.map(k => `${range}|${k}`)]));
     (async () => {
       // Two batches at a time: GHL and Google Sheets both rate-limit.
@@ -331,7 +346,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
           let failMsg = '';
           try {
             const r = await fetch(`/api/coach/board-metrics/${b.kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ range, clientIds: b.ids, ...((b.kind === 'ghl' || b.kind === 'sps') && ghlToday ? { includeToday: true } : {}) }) });
+              body: JSON.stringify({ range, clientIds: b.ids, ...((b.kind === 'ghl' || b.kind === 'sps') && ghlToday ? { includeToday: true } : {}), ...(b.live ? { live: true } : {}) }) });
             const j = await r.json();
             if (!r.ok) failMsg = j.error || 'Failed to load';
             rows = j.rows || {};
@@ -340,12 +355,14 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
             const cur = { ...(s[range] || {}) };
             for (const id of b.ids) {
               const row: Metrics = rows[id] || { error: failMsg || 'No data returned' };
-              cur[id] = { ...(cur[id] || {}), ...row, [`${b.kind}_error`]: row.error ? 1 : undefined };
+              // A failed live update keeps the number we already have.
+              if (b.live && row.error && cur[id]?.cal_bookings !== undefined) { cur[id] = Object.assign({}, cur[id], { sps_live_failed: 1 }); continue; }
+              cur[id] = { ...(cur[id] || {}), ...row, [`${b.kind}_error`]: row.error ? 1 : undefined, [`${b.kind}_live_failed`]: undefined };
               if (row.error) (cur[id] as Record<string, unknown>)[`${b.kind}_errmsg`] = String(row.error);
             }
             return { ...s, [range]: cur };
           });
-          setSlowBusy(s => { const n = new Set(s); b.ids.forEach(id => n.delete(`${range}|${b.kind}:${id}`)); return n; });
+          setSlowBusy(s => { const n = new Set(s); b.ids.forEach(id => n.delete(`${range}|${busyKey(b, id)}`)); return n; });
         }
       };
       await Promise.all([runOne(), runOne()]);
@@ -364,7 +381,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         const cur: Record<string, Metrics> = {};
         for (const [id, row] of Object.entries(byId)) {
           const copy = { ...row };
-          for (const k of [...GHL_METRIC_KEYS, 'ghl_error', 'ghl_errmsg', ...SPS_METRIC_KEYS, 'cal_bookings_total', 'sps_total', 'sps_error', 'sps_errmsg']) delete copy[k];
+          for (const k of [...GHL_METRIC_KEYS, 'ghl_error', 'ghl_errmsg', ...SPS_METRIC_KEYS, 'cal_bookings_total', 'sps_total', 'sps_error', 'sps_errmsg', 'sps_fresh', 'sps_live_failed']) delete copy[k];
           cur[id] = copy;
         }
         next[rk] = cur;
@@ -382,7 +399,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
     setRevealed(r => (r.includes(k) ? r : [...r, k]));
     setSlowTick(t => t + 1);
   }, [range]);
-  // Retry an always-on (sheet) cell after an error.
+  // Retry an always-on (sheet, intro calls / SPS) cell after an error.
   const retryAuto = useCallback((kind: SlowKind, clientId: string) => {
     slowDoneRef.current[range]?.delete(`${kind}:${clientId}`);
     setSlowTick(t => t + 1);
@@ -393,6 +410,15 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
   const info = rangeInfo[range];
   const staleMeta = !!(info?.meta && info.until > info.meta);
   const staleGoogle = !!(info?.google && info.until > info.google);
+  // How far our GHL copy goes: the oldest one on screen, leaving out clubs whose copy has stopped (marked in their own row).
+  const ghlCopy = useMemo(() => {
+    if (!shownSlowKinds.has('sps')) return null;
+    const all = visible.map(c => rangeMetrics[c.id]?.sps_fresh).filter((n): n is number => typeof n === 'number' && n > 0);
+    if (!all.length) return null;
+    const recent = all.filter(n => copyDay(n) >= boardYesterday());
+    const at = recent.length ? Math.min(...recent) : Math.max(...all);
+    return { at, behind: copyDay(at) <= resolved.until };
+  }, [shownSlowKinds, visible, rangeMetrics, resolved.until]);
 
   const toggleGroup = useCallback((k: string) => setCollapsed(c => c.includes(k) ? c.filter(x => x !== k) : [...c, k]), []);
   const allCollapsed = groups.length > 0 && groups.every(([k]) => collapsed.includes(k));
@@ -439,23 +465,35 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       // Not loaded yet (queued or in flight): every eligible row gets a number or an error.
       return <span className="inline-block h-3 w-10 rounded bg-slate-800 animate-pulse align-middle" title={busy ? 'Loading' : 'Queued'} />;
     }
+    if (kind === 'sps') {
+      if (m?.sps_error) {
+        return <button type="button" onClick={() => retryAuto(kind, c.id)} className="text-rose-400 font-sans font-semibold" title={`${String(m.sps_errmsg ?? 'Failed')} — click to retry`}>!</button>;
+      }
+      if (m?.[key] === undefined) return <span className="inline-block h-3 w-10 rounded bg-slate-800 animate-pulse align-middle" title={busy ? 'Loading' : 'Queued'} />;
+      // Paid (from our ads) big, everyone small — like the dashboard cards. null = nothing to count from.
+      const paid = m[key] as number | null, total = m[`${key}_total`] as number | null | undefined;
+      const at = typeof m.sps_fresh === 'number' ? m.sps_fresh : 0;
+      const updating = slowBusy.has(`${range}|sps-live:${c.id}`);
+      // This club's copy has stopped: it misses days the range covers.
+      const old = !updating && at > 0 && copyDay(at) < boardYesterday() && copyDay(at) <= resolved.until;
+      const none = key === 'sps' ? 'No SPS recorded in these months' : 'No booking calendar set for this club';
+      const tip = [
+        paid === null ? none : `${paid} from our ads of ${total ?? '?'} in all`,
+        at ? `GHL as of ${copyTime(at)}${old ? ', later days are missing' : ''}` : '',
+        updating ? 'Getting today from GHL…' : m.sps_live_failed ? 'Today could not be read from GHL' : '',
+      ].filter(Boolean).join(' · ');
+      return (
+        <span title={tip} className={updating ? 'animate-pulse' : undefined}>
+          {paid === null ? <span className="text-slate-500">N/A</span> : <>{num(paid)}<span className="text-slate-500 text-[11px]"> / {num(total ?? 0)}</span></>}
+          {(old || (!updating && !!m.sps_live_failed)) && <span className="text-amber-300" aria-label={tip}>*</span>}
+        </span>
+      );
+    }
     const isRevealed = revealed.includes(`${kind}:${c.id}`);
     if (isRevealed && m?.[`${kind}_error`]) {
       return <button type="button" onClick={() => reveal(kind, c.id)} className="text-rose-400 font-sans font-semibold" title={`${String(m[`${kind}_errmsg`] ?? 'Failed')} — click to retry`}>!</button>;
     }
     if (isRevealed && m?.[key] !== undefined) {
-      if (kind === 'sps') {
-        // Paid (from our ads) big, everyone small — like the dashboard cards. null = nothing to count from.
-        const paid = m[key] as number | null, total = m[`${key}_total`] as number | null | undefined;
-        const at = typeof m.sps_fresh === 'number' && m.sps_fresh > 0 ? new Date(m.sps_fresh * 1000).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET' : '';
-        const none = key === 'sps' ? 'No SPS recorded in these months' : 'No booking calendar set for this club';
-        return (
-          <button type="button" onClick={() => hideRow(kind, c.id)} className="hover:line-through decoration-slate-500"
-            title={`${paid === null ? none : `${paid} from our ads of ${total ?? '?'} in all`}${at ? ` · GHL as of ${at}` : ''}. ${SLOW_LABEL[kind].hide}`}>
-            {paid === null ? <span className="text-slate-500">N/A</span> : <>{num(paid)}<span className="text-slate-500 text-[11px]"> / {num(total ?? 0)}</span></>}
-          </button>
-        );
-      }
       return (
         <button type="button" onClick={() => hideRow(kind, c.id)} className="hover:line-through decoration-slate-500"
           title={SLOW_LABEL[kind].hide}>
@@ -582,6 +620,13 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         }
         return due > 0 ? formatMetric('pacing', (s / due) * 100) : '';
       }
+      case 'cal_bookings': case 'sps': {
+        // From our ads / everyone, once every club in the group is in.
+        const base = cs.filter(c => !c.isRollup && eligibleFor(c, 'sps'));
+        if (!base.length || base.some(c => rangeMetrics[c.id]?.[key] === undefined && !rangeMetrics[c.id]?.sps_error)) return '';
+        const add = (k: string) => base.reduce((s, c) => s + (Number(rangeMetrics[c.id]?.[k]) || 0), 0);
+        return base.some(c => typeof rangeMetrics[c.id]?.[key] === 'number') ? `${num(add(key))} / ${num(add(`${key}_total`))}` : '';
+      }
       default: return '';
     }
   }
@@ -700,9 +745,9 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
           {search && <button type="button" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white text-sm" aria-label="Clear search">×</button>}
         </div>
         <DateRangePicker value={range} onChange={setRange} />
-        {TODAY_PRESETS.includes(range) && columns.some(k => GHL_METRIC_KEYS.includes(k)) && (
+        {TODAY_PRESETS.includes(range) && columns.some(k => GHL_METRIC_KEYS.includes(k) || SPS_METRIC_KEYS.includes(k)) && (
           <label className="h-9 inline-flex items-center gap-2 text-sm text-slate-300 border border-slate-700 rounded-lg px-3 cursor-pointer select-none"
-            title={`GHL Leads / GHL Bookings also count today (${boardToday()}), live from GoHighLevel. Meta and Google numbers still stop at yesterday because their data syncs nightly.`}>
+            title={`GHL Leads, GHL Bookings, Intro Calls and SPS also count today (${boardToday()}), live from GoHighLevel: 10–20 seconds a club. Meta and Google numbers still stop at yesterday because their data syncs nightly.`}>
             <input type="checkbox" checked={ghlIncludeToday} onChange={e => toggleGhlToday(e.target.checked)} className="accent-blue-500" />
             GHL incl. today
           </label>
@@ -744,6 +789,8 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
         <div className="ml-auto text-xs text-slate-500 text-right leading-snug">
           <div>{formatRangeLabel(resolved.since, resolved.until)}</div>
           {info?.meta && <div className={staleMeta ? 'text-amber-300/80' : ''}>Meta data through {info.meta}{info.google ? ` · Google through ${info.google}` : ''}</div>}
+          {ghlCopy && <div className={ghlCopy.behind ? 'text-amber-300/80' : ''}
+            title={ghlCopy.behind ? 'The last day shown is not complete yet. GHL is copied every morning, done by about 8:35 AM ET.' : 'GHL is copied every morning, done by about 8:35 AM ET'}>Intro Calls and SPS as of {copyTime(ghlCopy.at)}</div>}
         </div>
       </div>
 
@@ -881,6 +928,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500">
         {columns.includes('leads') && <p>* Meta&apos;s own lead count. This client&apos;s dashboard counts leads from the sheet or GHL, so it can show a different number.</p>}
         {shown.some(c => c.cost === 'slow' && !c.auto) && <p>Per-row numbers: click the eye on a row. They stay on when you change dates; click a number to hide it again.</p>}
+        {columns.some(k => SPS_METRIC_KEYS.includes(k)) && <p>Intro Calls and SPS: from our ads / everyone. An orange * means that club&apos;s GHL data is behind; hover it to see since when.</p>}
         {columns.some(k => GHL_METRIC_KEYS.includes(k)) && <p>GHL Leads / Bookings are dated in each club&apos;s own time zone (as in its GHL); Meta and Google numbers use the ad account&apos;s time zone, so day-edge CPL can differ slightly.</p>}
         {columns.some(k => FORECAST_METRIC_KEYS.includes(k)) && <p>Forecast: next month&apos;s leads as a range (8 in 10 months land inside) and the cost per lead we expect. Click the i on a row for the next 8 weeks and how it&apos;s worked out.</p>}
         <p>Summary excludes rollups (their clubs are already counted).</p>
