@@ -15,6 +15,7 @@ import { decrypt } from '@/lib/crypto';
 import { dayInTimezone, getGhlLocationTimezone } from '@/lib/ghl';
 import { addDays, BOARD_TZ } from '@/lib/coach/dateRange';
 import { loadLeadFlags } from '@/lib/bookingCalendarDetect';
+import { isInPersonCalendar } from '@/lib/bookingCalendarScore';
 import type { CoachClient } from '@/lib/coach/scope';
 import { calendarWeek, distinctPeople, isSpsCalendar, looksLikeBookingCalendar, spendDays, weeklyHours, type DayRange, type OpenHours } from './rules';
 
@@ -58,8 +59,12 @@ export const loadClubBookings = (clients: CoachClient[], figuresDay: string): Pr
 /** The same counts plus everyone's, ad lead or not. */
 export type AllBookings = ClubBookings & { everyone?: { bookings: Count | null; sps: Count | null } };
 
-/** Any days: `made` = booked on these, `week` = with an appointment on these. */
-export async function countClubBookings(clients: CoachClient[], made: DayRange, week: DayRange, withEveryone = false): Promise<Record<string, AllBookings>> {
+/**
+ * Any days: `made` = booked on these, `week` = with an appointment on these.
+ * `inPersonIsSps` (GMN Fulfillment only): an "In-Person" calendar that isn't the
+ * confirmed booking calendar counts as SPS. The Fulfillment sheet keeps its own counting.
+ */
+export async function countClubBookings(clients: CoachClient[], made: DayRange, week: DayRange, withEveryone = false, inPersonIsSps = false): Promise<Record<string, AllBookings>> {
   const out: Record<string, AllBookings> = {};
   for (const c of clients) out[c.id] = EMPTY;
   const withGhl = clients.filter(c => c.hasGhlToken);
@@ -80,6 +85,7 @@ export async function countClubBookings(clients: CoachClient[], made: DayRange, 
     query<{ location_id: string; appointments_synced_at: Date | null }>(
       `SELECT location_id, appointments_synced_at FROM ghl_cache_state WHERE location_id = ANY($1)`, [locations]),
   ]);
+  const visit = (name: string) => inPersonIsSps && isInPersonCalendar(name);
   const alloy = new Set(clients.filter(c => /^\s*alloy\b/i.test(c.name)).map(c => c.id));
 
   let next = 0;
@@ -88,8 +94,8 @@ export async function countClubBookings(clients: CoachClient[], made: DayRange, 
       const cfg = cfgs[next++];
       const mine = cals.filter(k => k.location_id === cfg.ghl_location_id);
       const saved = new Set((cfg.booking_calendar_ids || []).filter(Boolean));
-      const picked = mine.filter(k => (saved.size ? saved.has(k.calendar_id) : looksLikeBookingCalendar(k.name)));
-      const spsCals = mine.filter(k => isSpsCalendar(k.name) && !picked.includes(k));
+      const picked = mine.filter(k => (saved.size ? saved.has(k.calendar_id) : looksLikeBookingCalendar(k.name) && !visit(k.name)));
+      const spsCals = mine.filter(k => (isSpsCalendar(k.name) || visit(k.name)) && !picked.includes(k));
       const synced = states.find(s => s.location_id === cfg.ghl_location_id)?.appointments_synced_at ?? null;
       const row: AllBookings = { ...EMPTY, connected: true, calendars: picked.map(k => k.name), confirmed: saved.size > 0, syncedAt: synced ? new Date(synced).toISOString() : null };
       out[cfg.id] = row;

@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const wanted = new Set<string>(Array.isArray(body.clientIds) ? body.clientIds.map(String) : []);
   try {
     const { dashboards, period } = await fulfillmentBase(ctx, { by: body.by, key: body.p });
-    const clubs = await countClubBookings(dashboards.filter(c => wanted.has(c.id)).slice(0, 200), period, calendarDays(period), true);
+    const clubs = await countClubBookings(dashboards.filter(c => wanted.has(c.id)).slice(0, 200), period, calendarDays(period), true, true);
     return NextResponse.json({ clubs }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     console.error('[gmn fulfillment] bookings failed', err instanceof Error ? err.message : err);

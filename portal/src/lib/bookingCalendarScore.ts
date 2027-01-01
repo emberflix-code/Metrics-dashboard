@@ -40,6 +40,12 @@ export const SCOPE_LABEL: Record<ScopeStatus, string> = {
 
 const TITLE_BOOKING = /intro|call with|consult|starting point|\bsps\b|free (session|class|workout|trial)|trial|tour|assessment|discovery|first (session|visit|class)|appointment booked/i;
 const NAME_STAFF = /do not (use|touch)|\[do not|staff|shift|meeting|internal|coach(ing)?\b|availability|block|team|payroll|admin|integration|class schedule|personal training session|pt session/i;
+/**
+ * An "In-Person" calendar next to a call calendar is the visit after the call:
+ * SPS, not an intro call (Bradley, 2027-01-02, F45 St. Michael Albertville).
+ * A club that confirms it as its booking calendar still counts it as bookings.
+ */
+export const isInPersonCalendar = (name: string) => /\bin[-\s]?person\b/i.test(name);
 const STALE_DAYS = 60;
 const MIN_PEOPLE = 5;
 const MIN_LEAD_SHARE = 0.4;
@@ -203,6 +209,7 @@ export function scoreCalendars(locationId: string, days: number, cals: CalendarR
 
     if (c.missing || c.is_active === false) s.reason = c.missing ? 'Deleted in GHL' : 'Inactive in GHL';
     else if (!ev.length) s.reason = `No appointments in the last ${days} days`;
+    else if (isInPersonCalendar(c.name)) s.reason = 'In-person visits: counted as SPS, not as bookings';
     else if (s.staffReasons.length) s.reason = `Looks internal: ${s.staffReasons.join('; ')}`;
     else if (s.stale) s.reason = `No appointments in the last ${STALE_DAYS} days`;
     else if (s.people < MIN_PEOPLE) s.reason = `Only ${s.people} ${s.people === 1 ? 'person' : 'people'} booked`;
@@ -215,8 +222,8 @@ export function scoreCalendars(locationId: string, days: number, cals: CalendarR
   let confidence: 'high' | 'low' = 'low';
   let note = '';
   if (picks.length === 1) {
-    // Internal / deleted / inactive calendars aren't real alternatives.
-    const runnerUp = calendars.find(c => !c.suggested && c.leadPeople > 0 && !c.staffReasons.length && !c.missingInGhl && c.active !== false);
+    // Internal / in-person / deleted / inactive calendars aren't real alternatives.
+    const runnerUp = calendars.find(c => !c.suggested && c.leadPeople > 0 && !isInPersonCalendar(c.name) && !c.staffReasons.length && !c.missingInGhl && c.active !== false);
     confidence = !runnerUp || runnerUp.leadPeople < picks[0].leadPeople * 0.5 ? 'high' : 'low';
     note = confidence === 'high' ? 'One clear booking calendar.' : `Check ${runnerUp!.name}: it also has ${runnerUp!.leadPeople} ad leads.`;
   } else if (picks.length === 2 && picks.some(p => /intro|call|consult/i.test(p.name)) && picks.some(p => /session|sps|starting point|trial|assessment/i.test(p.name))) {

@@ -10,6 +10,7 @@
 // Reads ONLY the GHL cache (lib/ghlCache.ts, refreshed nightly): no GHL calls.
 import { query } from './db';
 import { loadPaidFlags } from './paidBooking';
+import { isInPersonCalendar } from './bookingCalendarScore';
 import { pgTimezone } from './pgTimezone';
 import { parseLeadsTags, parseExcludedLeadsTags, parseExcludedContactIds } from './ghl';
 
@@ -91,7 +92,7 @@ export async function getCalendarBookings(
       ORDER BY a.start_time, a.event_id`, [loc, since, until, pgTimezone(timezone)]);
 
   const calendarIds = new Set(client.bookingCalendarIds.filter(Boolean));
-  const spsEvents = events.filter(e => isSps(e.cal, e.title || ''));
+  const spsEvents = events.filter(e => isSps(e.cal, e.title || '') || (isInPersonCalendar(e.cal) && !calendarIds.has(e.calendar_id)));
   const callEvents = events.filter(e => calendarIds.has(e.calendar_id) && !isSps(e.cal, e.title || ''));
   if (!spsEvents.length && !callEvents.length) {
     return { synced: true, bookings: calendarIds.size ? { paid: 0, total: 0, rows: [] } : EMPTY, sps: EMPTY };

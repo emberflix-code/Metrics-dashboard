@@ -61,16 +61,19 @@ function Trend({ t, title }: { t: string; title: string }) {
   return <span title={title} className={`ml-1.5 text-[11px] ${cls}`}>{t === 'UP' ? '↑ up' : t === 'DOWN' ? '↓ down' : 'same'}</span>;
 }
 
-function BookingCell({ row, club, of, loading }: { row: ClientRow; club?: AllBookings; of: 'bookings' | 'sps'; loading: boolean }) {
+function BookingCell({ row, club, of, loading, spsNote = false }: { row: ClientRow; club?: AllBookings; of: 'bookings' | 'sps'; loading: boolean; spsNote?: boolean }) {
   if (!row.clientId) return <span className="text-slate-500 text-xs">no dashboard</span>;
   if (!club) return <span className="text-slate-600">{loading ? '…' : '—'}</span>;
   if (!club.connected) return <span className="text-slate-500 text-xs">no GHL</span>;
   const v = club[of], all = club.everyone?.[of];
   if (!v) {
     if (of === 'bookings' && club.error) return <span className="text-slate-500 text-xs" title={club.error}>{club.syncedAt ? 'no calendar' : 'not synced yet'}</span>;
-    return <span className="text-slate-600" title={of === 'sps' ? 'No Starting Point Session calendar in GHL' : undefined}>—</span>;
+    return <span className="text-slate-600" title={of === 'sps' ? 'No Starting Point Session or In-Person calendar in GHL' : undefined}>—</span>;
   }
-  const notes = [all && all.week !== v.week && `${all.week} in all`, of === 'bookings' && !club.confirmed && 'calendar not confirmed'].filter((n): n is string => !!n);
+  // The Non-Alloy table has no SPS column: a club with an In-Person calendar shows its SPS under the bookings.
+  const sps = spsNote ? club.sps : null, spsAll = club.everyone?.sps;
+  const notes = [all && all.week !== v.week && `${all.week} in all`, of === 'bookings' && !club.confirmed && 'calendar not confirmed',
+    sps && `SPS: ${sps.week}${spsAll && spsAll.week !== sps.week ? ` (${spsAll.week} in all)` : ''}`].filter((n): n is string => !!n);
   return (
     <span title={of === 'bookings' ? club.calendars.join(', ') : undefined}>
       <span className="text-white font-semibold">{v.week}</span>
@@ -247,8 +250,8 @@ function ClientTable({ rows, section, period, books, loading, onInsights }: { ro
                 <td className={`${td} text-right tabular-nums text-slate-300`}>{r.pending ? '…' : r.leads === null ? '—' : count(r.leads)}</td>
                 {withDay && <td className={`${td} text-right tabular-nums text-slate-300 whitespace-nowrap`}>{r.lastDay ? <>{money(r.lastDay.spend)}{r.lastDay.leads !== null && <span className="block text-[11px] text-slate-500">{plural(r.lastDay.leads, 'lead')}</span>}</> : '—'}</td>}
                 {hours && <td className={`${td} text-right tabular-nums text-slate-300`} title={club?.hours?.weekend ? `Plus ${club.hours.weekend} on the weekend` : undefined}>{r.block !== 'clubs' ? dash : club?.hours ? club.hours.monFri : club || !loading || !r.clientId ? '—' : '…'}</td>}
-                {booking && <td className={`${td} text-right tabular-nums`}>{google ? dash : <BookingCell row={r} club={club} of="bookings" loading={loading} />}</td>}
-                {sps && <td className={`${td} text-right tabular-nums`}>{r.block !== 'alloy' ? dash : <BookingCell row={r} club={club} of="sps" loading={loading} />}</td>}
+                {booking && <td className={`${td} text-right tabular-nums`}>{google ? dash : <BookingCell row={r} club={club} of="bookings" loading={loading} spsNote={!sps} />}</td>}
+                {sps && <td className={`${td} text-right tabular-nums`}>{r.block === 'google' || (r.block === 'clubs' && !club?.sps) ? dash : <BookingCell row={r} club={club} of="sps" loading={loading} />}</td>}
                 {booking && <><td className={`${td} text-right tabular-nums`}>{google ? dash : <RateCell row={r} club={club} />}</td>
                   <td className={`${td} text-right`}>{r.clientId && !google && r.spend > 0 && <button type="button" onClick={() => onInsights(r)} aria-label={`Insights for ${r.name}`} className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 hover:text-white">Insights</button>}</td></>}
               </tr>
