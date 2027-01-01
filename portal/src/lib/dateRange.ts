@@ -1,12 +1,6 @@
-// Resolves an Agency Overview / marketer preset or custom date range to a
-// concrete [since, until] pair, mirroring Meta Business Manager's picker.
-// Always excludes today/future, except for the "today" preset itself (which
-// the rest of the app otherwise avoids — the overview surfaces it anyway
-// since BM's own picker offers it, matching admin expectations more than
-// the stricter client-dashboard convention).
-//
-// Moved here from app/(admin)/admin/overview/dateRange.ts so the marketer
-// module can share it; that path re-exports this file.
+// Resolves a marketer-module preset or custom date range to a concrete
+// [since, until] pair, mirroring Meta Business Manager's picker. Always
+// excludes today/future, except for the "today" preset itself.
 
 // "This Week" and its Friday/Sunday boundaries use one shared timezone for
 // the whole page (not each client's own Meta account timezone) — most of
@@ -67,68 +61,19 @@ export interface ResolvedRange {
 }
 
 // "This Week" = most recent Friday through yesterday (a rolling window that
-// grows through the week), in THIS_WEEK_TIMEZONE. Its comparison range is
-// always the FULL prior Friday-Thursday (7 days), regardless of how far
-// into the current week "This Week" has progressed — comparing partial
-// weeks of different lengths would be misleading, so the comparison is
-// always a complete week.
-export interface ThisWeekRanges {
-  thisWeek: { since: string; until: string };
-  comparison: { since: string; until: string };
-  // Sunday-Saturday of the CURRENT calendar week (may include future days —
-  // intentional, this powers the separate "This Week Bookings" figure,
-  // distinct from the Fri-yesterday range used for Leads/Spend/CPL).
-  bookingsWeek: { since: string; until: string };
-  // The SAME rolling "This Week" window shifted back one day (e.g. This Week
-  // Fri-Tue -> this is Fri-Mon) — a day-over-day check on the in-progress
-  // week's CPL trend. Null when This Week is only a single day (right after
-  // the Friday boundary resets) — there's no earlier day within the same
-  // week to compare against yet.
-  dayOverDay: { since: string; until: string } | null;
-}
-
-export function resolveThisWeekRanges(): ThisWeekRanges {
+// grows through the week), in THIS_WEEK_TIMEZONE.
+function thisWeek(): { since: string; until: string } {
   const yesterday = addDaysToISODate(todayInTimezone(THIS_WEEK_TIMEZONE), -1);
-
-  // Walk back from yesterday to the most recent Friday (dayOfWeek === 5).
-  let mostRecentFriday = yesterday;
-  while (dayOfWeek(mostRecentFriday) !== 5) {
-    mostRecentFriday = addDaysToISODate(mostRecentFriday, -1);
-  }
-
-  const comparisonUntil = addDaysToISODate(mostRecentFriday, -1); // Thursday before this Friday
-  const comparisonSince = addDaysToISODate(comparisonUntil, -6);  // Friday, 7 days total
-
-  // Sunday of the current calendar week: walk back from "today" (not
-  // yesterday) since the bookings week intentionally includes today/future.
-  const todayIso = todayInTimezone(THIS_WEEK_TIMEZONE);
-  let sunday = todayIso;
-  while (dayOfWeek(sunday) !== 0) {
-    sunday = addDaysToISODate(sunday, -1);
-  }
-  const saturday = addDaysToISODate(sunday, 6);
-
-  const dayBeforeYesterday = addDaysToISODate(yesterday, -1);
-  const dayOverDay = dayBeforeYesterday >= mostRecentFriday
-    ? { since: mostRecentFriday, until: dayBeforeYesterday }
-    : null;
-
-  return {
-    thisWeek: { since: mostRecentFriday, until: yesterday },
-    comparison: { since: comparisonSince, until: comparisonUntil },
-    bookingsWeek: { since: sunday, until: saturday },
-    dayOverDay,
-  };
+  let friday = yesterday;
+  while (dayOfWeek(friday) !== 5) friday = addDaysToISODate(friday, -1);
+  return { since: friday, until: yesterday };
 }
 
 export function resolveDateRange(
   searchParams: { preset?: string; since?: string; until?: string },
   defaultPreset: string = 'this_week'
 ): ResolvedRange {
-  // Default view is This Week on the Agency Overview — matches the default
-  // grouping (Marketing Type) as the daily check-in shape most admins land
-  // on. The marketer module passes its own default ('30'). Still fully
-  // overridable via ?preset=.
+  // Callers can pass their own default; ?preset= overrides it.
   const preset = searchParams.preset || defaultPreset;
 
   if (preset === 'custom' && searchParams.since && searchParams.until) {
@@ -136,8 +81,7 @@ export function resolveDateRange(
   }
 
   if (preset === 'this_week') {
-    const { thisWeek } = resolveThisWeekRanges();
-    return { preset, since: thisWeek.since, until: thisWeek.until };
+    return { preset, ...thisWeek() };
   }
 
   if (preset === 'today') {

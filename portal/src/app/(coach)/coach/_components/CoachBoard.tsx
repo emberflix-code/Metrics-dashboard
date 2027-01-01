@@ -222,7 +222,7 @@ export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coa
     const [sortKey, dir] = sort ? sort.split(':') : ['', 'asc'];
     const mul = dir === 'desc' ? -1 : 1;
     const cmp = (a: BoardClient, b: BoardClient) => {
-      // No sort picked: the marketing sheet's row order (sort_order), like Agency Overview.
+      // No sort picked: the marketing sheet's row order (sort_order, editable on the client page).
       if (!sortKey) return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
       if (sortKey === 'name') return mul * a.name.localeCompare(b.name);
       const col = COLUMN_BY_KEY.get(sortKey);

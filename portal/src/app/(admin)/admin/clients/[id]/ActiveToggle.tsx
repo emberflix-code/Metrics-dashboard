@@ -5,11 +5,9 @@ import { useState } from 'react';
 interface Props {
   clientId: string;
   current: boolean;
-  /** Compact mode omits the label/description — for use inline in a table cell. */
-  compact?: boolean;
 }
 
-export default function ActiveToggle({ clientId, current, compact = false }: Props) {
+export default function ActiveToggle({ clientId, current }: Props) {
   const [enabled, setEnabled] = useState(current);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
@@ -44,21 +42,12 @@ export default function ActiveToggle({ clientId, current, compact = false }: Pro
     </button>
   );
 
-  if (compact) {
-    return (
-      <div className="flex items-center gap-2">
-        {switchButton}
-        {status === 'error' && <span className="text-xs text-red-400">Error</span>}
-      </div>
-    );
-  }
-
   return (
     <div className="flex items-center justify-between">
       <div>
         <p className="text-sm text-white font-medium">Active Client</p>
         <p className="text-xs text-slate-400 mt-0.5">
-          When off, this client is hidden from the Agency Overview list. Their dashboard and login still work.
+          When off, this client is hidden from the coach board and the other team pages. Their dashboard and login still work.
         </p>
       </div>
       <div className="flex items-center gap-3 ml-6 shrink-0">

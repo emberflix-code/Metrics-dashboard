@@ -19,6 +19,7 @@ import ActiveToggle from './ActiveToggle';
 import IsRollupToggle from './IsRollupToggle';
 import CoachSelect from './CoachSelect';
 import BudgetInput from './BudgetInput';
+import BoardOrderInput from './BoardOrderInput';
 import ClientDetailsForm from './ClientDetailsForm';
 import MondaySync from './MondaySync';
 import HideCreativeTaggingToggle from './HideCreativeTaggingToggle';
@@ -94,6 +95,7 @@ interface ClientDetail {
   location_address: string;
   coach_name: string;
   monthly_ad_budget: string | null;
+  sort_order: number;
   location_lat: number | null;
   location_lng: number | null;
   geocode_error: string | null;
@@ -164,7 +166,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
            c.enable_cross_account_creative_tagging, c.show_theme_breakdown, c.show_insights, c.show_gmn_report, c.hide_adset_ad_tabs,
            c.enable_page_image_fallback, c.show_meta_lead_names, c.show_marketing_changes,
            c.meta_kpi_sheet_id, c.meta_kpi_sheet_tab, c.show_meta_kpi_sheet,
-           c.is_rollup, c.location_address, c.coach_name, c.monthly_ad_budget::text AS monthly_ad_budget, c.location_lat, c.location_lng, c.geocode_error,
+           c.is_rollup, c.location_address, c.coach_name, c.monthly_ad_budget::text AS monthly_ad_budget, c.sort_order, c.location_lat, c.location_lng, c.geocode_error,
            c.marketing_type, c.offer, c.offer_details, to_char(c.launch_date, 'YYYY-MM-DD') AS launch_date, c.client_contact_name,
            c.owner_email, c.owner_phone, c.gym_email, c.gym_phone, c.sheet_retainer::text AS sheet_retainer,
            c.next_invoice_amount::text AS next_invoice_amount, to_char(c.next_invoice_date, 'YYYY-MM-DD') AS next_invoice_date,
@@ -189,6 +191,12 @@ export default async function ClientDetailPage({ params, searchParams }: { param
   for (const n of [...coachLogins.map(r => r.coach_name), ...coachNamesOnClients]) {
     if (!coachOptions.some(o => o.toLowerCase() === n.toLowerCase())) coachOptions.push(n);
   }
+
+  // Who this client sits between on the coach board (same grouping and order as CoachBoard.tsx).
+  const onBoard = !client.active ? [] : (await query<{ id: string; name: string; order: number }>(
+    `SELECT id, name, sort_order AS "order" FROM clients WHERE active AND is_rollup = $1 AND ($1 OR marketing_type = $2)`, [!!client.is_rollup, client.marketing_type ?? '']
+  )).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  const boardIndex = onBoard.findIndex(c => c.id === client.id);
 
   // Published GMN Marketing Report months (the table is created lazily in db.ts,
   // so tolerate it not existing yet on a fresh database).
@@ -397,7 +405,7 @@ export default async function ClientDetailPage({ params, searchParams }: { param
 
           <div className="space-y-6 min-w-0">
             {/* Overview */}
-            <Section locked={!canEdit} id="overview" title="Overview" desc="Status, coach, budget and location.">
+            <Section locked={!canEdit} id="overview" title="Overview" desc="Status, coach, budget, board order and location.">
               <div className="space-y-4 divide-y divide-slate-800">
                 <ActiveToggle clientId={client.id} current={client.active ?? true} />
                 <fieldset disabled={!canAccounts} className="pt-4 min-w-0"><IsRollupToggle clientId={client.id} current={client.is_rollup ?? false} /></fieldset>
@@ -407,6 +415,10 @@ export default async function ClientDetailPage({ params, searchParams }: { param
                     <BudgetInput clientId={client.id} current={client.monthly_ad_budget === null ? null : Number(client.monthly_ad_budget)} />
                   </div>
                 )}
+                <div className="pt-4">
+                  <BoardOrderInput clientId={client.id} current={client.sort_order}
+                    neighbours={boardIndex < 0 ? null : { before: onBoard[boardIndex - 1] ?? null, after: onBoard[boardIndex + 1] ?? null }} />
+                </div>
                 {!client.is_rollup && (
                   <div className="pt-4 text-xs text-slate-400">
                     <span className="text-slate-500 uppercase tracking-wider text-[10px] font-semibold">Location</span>{' '}

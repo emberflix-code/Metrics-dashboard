@@ -14,7 +14,7 @@ export const PERMISSIONS = [
   { key: 'clients.secrets', group: 'Client access', label: 'Login links & passwords', help: 'See/rotate client auto-login links and reset client passwords. Treat as password access.' },
   { key: 'clients.impersonate', group: 'Client access', label: 'Open dashboard as client', help: '“View dashboard” from the admin client page.' },
   { key: 'sync.run', group: 'Data', label: 'Run syncs', help: 'Start Meta / Google syncs and backfills for a client.' },
-  { key: 'overview.view', group: 'Admin pages', label: 'Agency Overview', help: 'Agency-wide numbers page (calls Meta and GHL live).' },
+  { key: 'overview.view', group: 'Admin pages', label: 'Leads check', help: 'Compares each club’s GHL leads with its leads sheet (reads GHL live).' },
   { key: 'monitoring.view', group: 'Admin pages', label: 'Monitoring', help: 'Config and sync health page.' },
   { key: 'messages.view', group: 'Admin pages', label: 'Messaging logs', help: 'Read the texts, calls and emails between every club and its leads and members. Private conversations: give it only to people who work leads.' },
   { key: 'settings.tokens', group: 'Admin pages', label: 'BM & page tokens', help: 'Add/change Business Manager connections and the Page token.' },
@@ -68,7 +68,6 @@ export function sanitizePermissions(v: unknown): Permission[] {
 /** Admin-area pages in nav order, with the permission each needs. */
 export const ADMIN_PAGES: { href: string; perm: Permission | Permission[] }[] = [
   { href: '/admin', perm: 'clients.view' },
-  { href: '/admin/overview', perm: 'overview.view' },
   { href: '/admin/client-check', perm: 'clients.view' },
   { href: '/admin/notifications', perm: 'clients.view' },
   { href: '/admin/leads-check', perm: 'overview.view' },

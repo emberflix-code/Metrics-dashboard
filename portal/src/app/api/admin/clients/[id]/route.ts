@@ -255,8 +255,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   if (body.sort_order !== undefined) {
     const n = Number(body.sort_order);
-    if (!Number.isFinite(n) || !Number.isInteger(n)) {
-      return NextResponse.json({ error: 'sort_order must be an integer' }, { status: 400 });
+    // 0 would be turned back into 999 at the next start (lib/db.ts).
+    if (!Number.isInteger(n) || n < 1 || n > 9999) {
+      return NextResponse.json({ error: 'sort_order must be a whole number from 1 to 9999' }, { status: 400 });
     }
     await query('UPDATE clients SET sort_order = $1 WHERE id = $2', [n, params.id]);
   }

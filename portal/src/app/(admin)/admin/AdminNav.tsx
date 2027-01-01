@@ -33,7 +33,6 @@ const MAIN: NavItem[] = [
   { href: '/admin/notifications', label: 'Notifications', icon: 'bell', match: p => p.startsWith('/admin/notifications'), perm: 'clients.view' },
   { href: '/admin', label: 'Clients', icon: 'clients', match: p => p === '/admin' || p.startsWith('/admin/clients'), perm: 'clients.view' },
   { href: '/admin/client-check', label: 'Client check', icon: 'clientcheck', match: p => p.startsWith('/admin/client-check'), perm: 'clients.view' },
-  { href: '/admin/overview', label: 'Agency Overview', icon: 'overview', match: p => p.startsWith('/admin/overview'), perm: 'overview.view' },
   { href: '/admin/leads-check', label: 'Leads check', icon: 'leadscheck', match: p => p.startsWith('/admin/leads-check'), perm: 'overview.view' },
   { href: '/admin/booking-calendars', label: 'Booking calendars', icon: 'calendar', match: p => p.startsWith('/admin/booking-calendars'), perm: 'clients.edit' },
   { href: '/admin/marketing-logs', label: 'Marketing logs', icon: 'logs', match: (p, tab) => p.startsWith('/admin/marketing-logs') && tab !== 'qa', perm: 'marketer.view' },
