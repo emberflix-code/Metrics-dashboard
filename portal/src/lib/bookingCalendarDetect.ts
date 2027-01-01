@@ -14,6 +14,7 @@
 import { query } from './db';
 import { leadRule, classifyLead, scoreCalendars, type LeadInfo, scopeStatus, SCOPE_LABEL, type DetectionResult, type CalendarRow, type EventRow, type ScopeStatus } from './bookingCalendarScore';
 import { loadPaidFlags } from './paidBooking';
+import { pgTimezone } from './pgTimezone';
 export * from './bookingCalendarScore';
 
 /** For each contact: is it our ad lead (lib/paidBooking.ts; with no tag set, a tracked campaign)? */
@@ -82,7 +83,7 @@ export async function countCalendarBookings(
       WHERE location_id = $1 AND calendar_id = ANY($2) AND NOT deleted AND missing_in_ghl_at IS NULL
         AND contact_id <> '' AND status NOT IN ('cancelled', 'invalid')
         AND (start_time AT TIME ZONE $4)::date BETWEEN $3::date AND $5::date`,
-    [loc, ids, since, timezone, until]);
+    [loc, ids, since, pgTimezone(timezone), until]);
   const lead = await loadLeadFlags(loc, Array.from(new Set(rows.map(r => r.contact_id))), client.ghl_leads_tag);
   const months = new Map<string, { total: number; paid: number }>();
   for (const r of rows) {

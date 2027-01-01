@@ -10,6 +10,7 @@
 // Reads ONLY the GHL cache (lib/ghlCache.ts, refreshed nightly): no GHL calls.
 import { query } from './db';
 import { loadPaidFlags } from './paidBooking';
+import { pgTimezone } from './pgTimezone';
 import { parseLeadsTags, parseExcludedLeadsTags, parseExcludedContactIds } from './ghl';
 
 const STAFF_EMAIL = /@(teamalloy\.com|alloypersonaltraining\.com|highspeed\.media)$/i;
@@ -68,14 +69,6 @@ async function loadContacts(loc: string): Promise<ContactRec[]> {
     `SELECT contact_id, first_name, last_name, email, phone, tags FROM ghl_contacts WHERE location_id = $1`, [loc]);
 }
 
-// GHL still returns old zone names that production Postgres rejects.
-const PG_TZ: Record<string, string> = {
-  'US/Eastern': 'America/New_York', 'US/Central': 'America/Chicago', 'US/Mountain': 'America/Denver', 'US/Pacific': 'America/Los_Angeles',
-  'US/Arizona': 'America/Phoenix', 'US/Alaska': 'America/Anchorage', 'US/Hawaii': 'Pacific/Honolulu', 'US/Michigan': 'America/Detroit',
-  'US/East-Indiana': 'America/Indiana/Indianapolis', 'America/Indianapolis': 'America/Indiana/Indianapolis', 'America/Louisville': 'America/Kentucky/Louisville',
-  'Canada/Pacific': 'America/Vancouver', 'Canada/Mountain': 'America/Edmonton', 'Canada/Central': 'America/Winnipeg', 'Canada/Eastern': 'America/Toronto',
-};
-
 export async function getCalendarBookings(
   client: { locationId: string; leadsTag: string; bookingCalendarIds: string[] },
   since: string, until: string, timezone: string,
@@ -95,7 +88,7 @@ export async function getCalendarBookings(
       WHERE a.location_id = $1 AND NOT a.deleted
         AND a.start_time >= (date_trunc('month', $2::date)::timestamp AT TIME ZONE $4)
         AND a.start_time <  ((date_trunc('month', $3::date) + INTERVAL '1 month')::timestamp AT TIME ZONE $4)
-      ORDER BY a.start_time, a.event_id`, [loc, since, until, PG_TZ[timezone] ?? timezone]);
+      ORDER BY a.start_time, a.event_id`, [loc, since, until, pgTimezone(timezone)]);
 
   const calendarIds = new Set(client.bookingCalendarIds.filter(Boolean));
   const spsEvents = events.filter(e => isSps(e.cal, e.title || ''));
