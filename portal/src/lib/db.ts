@@ -1545,6 +1545,17 @@ pool.query(`CREATE TABLE IF NOT EXISTS revenue_calls (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`).catch(err => console.error('[db] revenue_calls', err instanceof Error ? err.message : err));
 
+// Migration 077: lead counts per club and period for the GMN Fulfillment dashboard
+// (lib/gmnFulfillment/savedLeads.ts), so the page doesn't wait for GHL.
+pool.query(`CREATE TABLE IF NOT EXISTS fulfillment_leads (
+  client_id  UUID NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  since      DATE NOT NULL,
+  until      DATE NOT NULL,
+  settings   TEXT NOT NULL,
+  counts     JSONB NOT NULL,
+  counted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (client_id, since, until)
+)`).catch(err => console.error('[db] fulfillment_leads', err instanceof Error ? err.message : err));
 // Migration 078: admin Notifications (lib/notices).
 pool.query(`CREATE TABLE IF NOT EXISTS client_notices (
   key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', client_id UUID, href TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '',

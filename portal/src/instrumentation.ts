@@ -27,6 +27,8 @@ export async function register() {
     startSeasonalityScheduler();
     const { startNoticeScheduler } = await import('./lib/notices/store');
     startNoticeScheduler();
+    const { startFulfillmentScheduler } = await import('./lib/gmnFulfillment/scheduler');
+    startFulfillmentScheduler();
     // Read the monday budgets once soon after boot, so the first coach-board load
     // already has the combined budgets (lib/coach/mondayBudgets.ts).
     setTimeout(() => { void import('./lib/coach/mondayBudgets').then(m => m.combinedMondayBudgets()).catch(() => {}); }, 30_000);

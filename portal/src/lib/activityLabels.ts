@@ -39,6 +39,7 @@ export function pageLabel(path: string, dashboardClient: string | null, clientNa
   if (p === '/oauth/authorize') return 'Connect Claude';
   if (p === '/coach') return 'Coach board';
   if (p === '/coach/fulfillment-sheet') return 'Fulfillment sheet';
+  if (p === '/coach/gmn-fulfillment') return 'GMN Fulfillment dashboard';
   if (p === '/coach/revenue') return 'Revenue';
   if (p.startsWith('/coach/')) return `Coach board · ${p.slice(7)}`;
   if (p === '/marketer') return 'Marketer';

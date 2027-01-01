@@ -5,9 +5,8 @@
 // that live in GHL or a sheet are counted after, a few clubs at a time.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cplLimits } from '@/lib/coach/cplBands';
-import { addDays } from '@/lib/coach/dateRange';
 import type { CallRow, ScorecardPayload, ScoreRow } from '@/lib/revenue/scorecard';
-import { dayLabel, FIRST_DAY, monthLabel, monthsBack, weeks, type By } from '@/lib/revenue/periods';
+import { choices, dayLabel, FIRST_DAY, type By } from '@/lib/revenue/periods';
 import s from './revenue.module.css';
 
 const money = (v: number | null, cents = 2) => (v === null ? '—' : `$${v.toLocaleString('en-US', { minimumFractionDigits: cents, maximumFractionDigits: cents })}`);
@@ -100,10 +99,7 @@ export default function ScorecardView({ tab, reload }: { tab: string; reload: nu
     setRows(all => all.map(r => (shadeOf(r) === 'error' ? { ...r, pending: true, error: '' } : r)));
     void count(failed, { by: period.by, p: period.key }, call.current);
   };
-  const options = period.by === 'week' ? weeks(newest).map(w => ({ key: w, label: `Week of ${dayLabel(w)}, ${w.slice(0, 4)}` })) : monthsBack(newest).map(m => ({ key: m, label: monthLabel(m) }));
-  const at = options.findIndex(o => o.key === period.key);
-  const older = period.by === 'day' ? (period.key > FIRST_DAY ? addDays(period.key, -1) : '') : options[at + 1]?.key ?? '';
-  const newer = period.by === 'day' ? (period.key < newest ? addDays(period.key, 1) : '') : options[at - 1]?.key ?? '';
+  const { options, older, newer } = choices(period, newest);
 
   return (
     <div className={`${s.body} ${loading ? s.busy : ''}`} aria-busy={loading}>

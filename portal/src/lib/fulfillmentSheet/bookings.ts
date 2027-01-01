@@ -16,7 +16,7 @@ import { dayInTimezone, getGhlLocationTimezone } from '@/lib/ghl';
 import { addDays, BOARD_TZ } from '@/lib/coach/dateRange';
 import { loadLeadFlags } from '@/lib/bookingCalendarDetect';
 import type { CoachClient } from '@/lib/coach/scope';
-import { calendarWeek, distinctPeople, isSpsCalendar, looksLikeBookingCalendar, spendDays, weeklyHours, type OpenHours } from './rules';
+import { calendarWeek, distinctPeople, isSpsCalendar, looksLikeBookingCalendar, spendDays, weeklyHours, type DayRange, type OpenHours } from './rules';
 
 export interface Count { made: number; week: number }
 export interface ClubBookings {
@@ -53,13 +53,19 @@ const EMPTY: ClubBookings = { connected: false, bookings: null, sps: null, hours
 const CONCURRENCY = 5;
 
 /** `figuresDay` = the day the monday numbers are from (rules.ts spendDays / calendarWeek). */
-export async function loadClubBookings(clients: CoachClient[], figuresDay: string): Promise<Record<string, ClubBookings>> {
-  const out: Record<string, ClubBookings> = {};
+export const loadClubBookings = (clients: CoachClient[], figuresDay: string): Promise<Record<string, ClubBookings>> => countClubBookings(clients, spendDays(figuresDay), calendarWeek(figuresDay));
+
+/** The same counts plus everyone's, ad lead or not. */
+export type AllBookings = ClubBookings & { everyone?: { bookings: Count | null; sps: Count | null } };
+
+/** Any days: `made` = booked on these, `week` = with an appointment on these. */
+export async function countClubBookings(clients: CoachClient[], made: DayRange, week: DayRange, withEveryone = false): Promise<Record<string, AllBookings>> {
+  const out: Record<string, AllBookings> = {};
   for (const c of clients) out[c.id] = EMPTY;
   const withGhl = clients.filter(c => c.hasGhlToken);
   if (!withGhl.length) return out;
-  const made = spendDays(figuresDay), week = calendarWeek(figuresDay);
-  const from = addDays(made.since < week.since ? made.since : week.since, -1);
+  // A day wider on both sides: the club's own days are worked out below.
+  const from = addDays(made.since < week.since ? made.since : week.since, -1), to = addDays(made.until > week.until ? made.until : week.until, 2);
 
   const cfgs = await query<{ id: string; ghl_token_enc: string; ghl_location_id: string; ghl_leads_tag: string | null; booking_calendar_ids: string[] | null }>(
     `SELECT id, ghl_token_enc, btrim(ghl_location_id) AS ghl_location_id, ghl_leads_tag, booking_calendar_ids FROM clients WHERE id = ANY($1)`, [withGhl.map(c => c.id)]);
@@ -70,7 +76,7 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
     query<{ location_id: string; calendar_id: string; contact_id: string; start_time: Date | null; date_added: Date | null }>(
       `SELECT location_id, calendar_id, contact_id, start_time, date_added FROM ghl_appointments
         WHERE location_id = ANY($1) AND NOT deleted AND missing_in_ghl_at IS NULL AND contact_id <> ''
-          AND (start_time >= $2::date OR date_added >= $2::date)`, [locations, from]),
+          AND ((start_time >= $2::date AND start_time < $3::date) OR (date_added >= $2::date AND date_added < $3::date))`, [locations, from, to]),
     query<{ location_id: string; appointments_synced_at: Date | null }>(
       `SELECT location_id, appointments_synced_at FROM ghl_cache_state WHERE location_id = ANY($1)`, [locations]),
   ]);
@@ -85,7 +91,7 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
       const picked = mine.filter(k => (saved.size ? saved.has(k.calendar_id) : looksLikeBookingCalendar(k.name)));
       const spsCals = mine.filter(k => isSpsCalendar(k.name) && !picked.includes(k));
       const synced = states.find(s => s.location_id === cfg.ghl_location_id)?.appointments_synced_at ?? null;
-      const row: ClubBookings = { ...EMPTY, connected: true, calendars: picked.map(k => k.name), confirmed: saved.size > 0, syncedAt: synced ? new Date(synced).toISOString() : null };
+      const row: AllBookings = { ...EMPTY, connected: true, calendars: picked.map(k => k.name), confirmed: saved.size > 0, syncedAt: synced ? new Date(synced).toISOString() : null };
       out[cfg.id] = row;
       if (!synced) { row.error = 'Appointments haven’t been copied from GHL yet'; continue; }
       // The counts come from our own copy, so a refused or unreadable token
@@ -97,11 +103,11 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
         const ids = new Set([...picked, ...spsCals].map(k => k.calendar_id));
         const people = Array.from(new Set(appts.filter(a => a.location_id === cfg.ghl_location_id && ids.has(a.calendar_id)).map(a => a.contact_id)));
         const leads = await loadLeadFlags(cfg.ghl_location_id, people, cfg.ghl_leads_tag || '');
-        const count = (list: typeof cals): Count => {
+        const count = (list: typeof cals, adLeadsOnly: boolean): Count => {
           const ids = new Set(list.map(k => k.calendar_id));
           const m: string[] = [], w: string[] = [];
           for (const a of appts) {
-            if (a.location_id !== cfg.ghl_location_id || !ids.has(a.calendar_id) || !leads.get(a.contact_id)?.lead) continue;
+            if (a.location_id !== cfg.ghl_location_id || !ids.has(a.calendar_id) || (adLeadsOnly && !leads.get(a.contact_id)?.lead)) continue;
             const day = (d: Date | null) => (d ? dayInTimezone(new Date(d).toISOString(), tz) : '');
             const added = day(a.date_added), start = day(a.start_time);
             if (added >= made.since && added <= made.until) m.push(a.contact_id);
@@ -109,8 +115,9 @@ export async function loadClubBookings(clients: CoachClient[], figuresDay: strin
           }
           return { made: distinctPeople(m), week: distinctPeople(w) };
         };
-        if (picked.length) row.bookings = count(picked); else row.error = 'No booking calendar found';
-        if (spsCals.length) row.sps = count(spsCals);
+        if (picked.length) row.bookings = count(picked, true); else row.error = 'No booking calendar found';
+        if (spsCals.length) row.sps = count(spsCals, true);
+        if (withEveryone) row.everyone = { bookings: picked.length ? count(picked, false) : null, sps: spsCals.length ? count(spsCals, false) : null };
         // The call sheet tracks open hours for the non-Alloy clubs only.
         if (picked.length && !alloy.has(cfg.id)) {
           row.hours = weeklyHours(await Promise.all(picked.map(k => openHours(token, cfg.ghl_location_id, k.calendar_id))));

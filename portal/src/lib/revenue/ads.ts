@@ -1,9 +1,10 @@
-// Each club's ad accounts for a coach's scorecard: spend, leads, cost per lead
-// color and red days. Server only. Spend comes from the nightly saved Meta and
+// Each club's ad accounts for a coach's scorecard and the GMN Fulfillment dashboard:
+// spend, leads, cost per lead color and red days. Server only. Spend comes from the nightly saved Meta and
 // Google numbers, read the way the coach board reads them (lib/coach/metrics.ts).
 // Leads are counted where the club's own dashboard counts them: Meta's results,
 // its leads sheet, or GHL. The last two are read live and take seconds, so those
-// clubs come back `pending` first and are asked for again a few at a time.
+// clubs come back `pending` first and are asked for again a few at a time, unless
+// the caller passes a store of counts saved earlier (lib/gmnFulfillment/savedLeads.ts).
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import type { CoachClient } from '@/lib/coach/scope';
@@ -30,7 +31,15 @@ export interface AdRow {
   tier: Tier | null;
   /** Days whose cost per lead since that week's Friday was red. */
   redDays: number | null;
+  /** Cost per lead without the period's last day; null for a one-day period. */
+  cplDayBefore: number | null;
+  /** The period's last day on its own; its leads are null while they're unknown. */
+  lastDay: { spend: number; leads: number | null };
+  /** The leads are read from GHL or a sheet, not from the saved ad numbers. */
+  live: boolean;
   pending: boolean;
+  /** The leads are a saved count that is due for another look. */
+  recount: boolean;
   error: string;
 }
 
@@ -76,7 +85,14 @@ export async function dailyAds(clients: CoachClient[], since: string, until: str
 }
 
 /** Leads per day, and the period's own total (GHL counts a person once per period). */
-interface Leads { byDay: Map<string, number>; total: number }
+export interface Leads { byDay: Map<string, number>; total: number }
+/** One club's leads read from GHL and / or its sheet. */
+export interface ClubLeads { ghl: { all: Leads; google: Leads; notGoogle: Leads } | null; sheet: Leads | null }
+/** Counts saved earlier for one period. `settings` says where they were counted; another value means they no longer apply. */
+export interface LeadStore {
+  get(clientId: string, settings: string): { leads: ClubLeads; fresh: boolean } | null;
+  put(clientId: string, settings: string, leads: ClubLeads): Promise<void>;
+}
 const sumDays = (byDay: Map<string, number>, p: Period) => Array.from(byDay).reduce((s, [d, n]) => (d >= p.since && d <= p.until ? s + n : s), 0);
 const fromDaily = (daily: Daily, p: Period): Leads => {
   const byDay = new Map(Array.from(daily, ([d, v]) => [d, v.leads]));
@@ -95,7 +111,7 @@ async function sheetLeads(c: ClubLeadConfig, p: Period): Promise<Leads> {
 }
 
 /** Same rule as the dashboard's GHL Leads card. `google` = the ones that came from Google Ads. */
-async function ghlLeads(c: ClubLeadConfig, p: Period): Promise<{ all: Leads; google: Leads; notGoogle: Leads }> {
+async function ghlLeads(c: ClubLeadConfig, p: Period): Promise<NonNullable<ClubLeads['ghl']>> {
   if (!c.ghl_token_enc || !c.loc) throw new Error('GHL isn’t connected for this club.');
   const token = decrypt(c.ghl_token_enc), from = fridayOf(p.since);
   // Form fills: from the first of last month for recent periods, so moving between them reuses one download.
@@ -116,27 +132,34 @@ async function ghlLeads(c: ClubLeadConfig, p: Period): Promise<{ all: Leads; goo
   return { all: split(() => true), google: split(g => g), notGoogle: split(g => !g) };
 }
 
-function toRow(c: CoachClient, platform: AdRow['platform'], daily: Daily, leads: Leads | null, p: Period, problem: { pending?: boolean; error?: string } = {}): AdRow {
+function toRow(c: CoachClient, platform: AdRow['platform'], daily: Daily, leads: Leads | null, p: Period, state: { live?: boolean; pending?: boolean; recount?: boolean; error?: string } = {}): AdRow {
   const spend = r2(Array.from(daily).reduce((s, [d, v]) => (d >= p.since && d <= p.until ? s + v.spend : s), 0));
-  const base = { id: `${c.id}:${platform}`, clientId: c.id, client: c.name, platform, spend, pending: !!problem.pending, error: problem.error || '' };
+  const base = { id: `${c.id}:${platform}`, clientId: c.id, client: c.name, platform, spend, lastDay: { spend: r2(daily.get(p.until)?.spend || 0), leads: leads ? Math.round(leads.byDay.get(p.until) || 0) : null }, live: !!state.live, pending: !!state.pending, recount: !!state.recount, error: state.error || '' };
   // No spend needs no lead count to get its color.
-  if (!leads) return { ...base, leads: null, cpl: null, tier: spend > 0 ? null : 'none', redDays: null };
+  if (!leads) return { ...base, leads: null, cpl: null, tier: spend > 0 ? null : 'none', redDays: null, cplDayBefore: null };
   const cplOf = (s: number, n: number) => (s > 0 ? costPerLead(s, n) ?? r2(s) : null);
+  /** Cost per lead over the days from `from` through `to`. */
+  const between = (from: string, to: string) => {
+    let s = 0, n = 0;
+    for (let d = from; d <= to; d = addDays(d, 1)) { s += daily.get(d)?.spend || 0; n += leads.byDay.get(d) || 0; }
+    return { spend: r2(s), cpl: cplOf(r2(s), n) };
+  };
   let redDays = 0;
   for (let day = p.since; day <= p.until; day = addDays(day, 1)) {
-    let s = 0, n = 0;
-    for (let d = fridayOf(day); d <= day; d = addDays(d, 1)) { s += daily.get(d)?.spend || 0; n += leads.byDay.get(d) || 0; }
-    if (tierOf(c.name, cplOf(r2(s), n), r2(s)) === 'red') redDays++;
+    const soFar = between(fridayOf(day), day);
+    if (tierOf(c.name, soFar.cpl, soFar.spend) === 'red') redDays++;
   }
   const cpl = cplOf(spend, leads.total);
-  return { ...base, leads: leads.total, cpl, tier: tierOf(c.name, cpl, spend), redDays };
+  return { ...base, leads: leads.total, cpl, tier: tierOf(c.name, cpl, spend), redDays, cplDayBefore: p.since < p.until ? between(p.since, addDays(p.until, -1)).cpl : null };
 }
 
 /**
  * One row per club and platform. Without `readLive`, clubs whose leads need GHL
  * or a sheet are `pending`; with it, they're counted (`clients` should be a few).
+ * With a `store`, saved counts are used first, and only missing or old ones are
+ * counted again (all of them with `force`).
  */
-export async function adRows(clients: CoachClient[], p: Period, readLive: boolean): Promise<AdRow[]> {
+export async function adRows(clients: CoachClient[], p: Period, readLive: boolean, store?: LeadStore, force = false): Promise<AdRow[]> {
   const clubs = clients.filter(c => !c.isRollup && (hasMeta(c) || isGoogleApi(c)));
   if (!clubs.length) return [];
   const [daily, configs] = await Promise.all([
@@ -152,27 +175,36 @@ export async function adRows(clients: CoachClient[], p: Period, readLive: boolea
     // A club with no spend gets its color without counting its leads.
     const needGhl = (metaFrom === 'ghl' && spent(days.meta)) || (googleFromGhl && spent(days.google));
     const needSheet = metaFrom === 'sheet' && spent(days.meta);
-    let ghl: Awaited<ReturnType<typeof ghlLeads>> | null = null, sheet: Leads | null = null, error = '';
-    if (readLive && cfg) {
+    const settings = cfg ? JSON.stringify([metaFrom, cfg.google_leads_source, ...(needGhl ? [cfg.loc, cfg.tag] : []), ...(needSheet ? [cfg.sheet_id, cfg.sheet_tab] : [])]) : '';
+    const saved = (needGhl || needSheet) && cfg ? store?.get(c.id, settings) ?? null : null;
+    const due = readLive && !!cfg && (needGhl || needSheet) && (force || !saved?.fresh);
+    const read: ClubLeads = { ghl: null, sheet: null };
+    let error = '';
+    if (due) {
       try {
-        if (needGhl) ghl = await ghlLeads(cfg, p);
-        if (needSheet) sheet = await sheetLeads(cfg, p);
+        if (needGhl) read.ghl = await ghlLeads(cfg, p);
+        if (needSheet) read.sheet = await sheetLeads(cfg, p);
+        await store?.put(c.id, settings, read);
       } catch (err) {
-        console.error('[revenue scorecard] leads failed', c.name, err instanceof Error ? err.message : err);
+        console.error('[ad rows] leads failed', c.name, err instanceof Error ? err.message : err);
         error = err instanceof Error ? err.message.slice(0, 160) : 'The leads couldn’t be read.';
       }
     }
-    const wait = { pending: !readLive, error };
+    // What was read just now, else the saved count.
+    const ghl = read.ghl ?? saved?.leads.ghl ?? null, sheet = read.sheet ?? saved?.leads.sheet ?? null;
+    const stateOf = (leads: Leads | null, from: 'ghl' | 'sheet') => ({
+      live: true, pending: !leads && !readLive, recount: !!leads && !!saved && !saved.fresh && !readLive, error: read[from] ? '' : error,
+    });
     const rows: AdRow[] = [];
     if (hasMeta(c)) {
       const live = needGhl || needSheet;
       // With Google Ads listed on its own row, leads that came from Google stay off the Meta row.
       const leads = metaFrom === 'ghl' ? (isGoogleApi(c) ? ghl?.notGoogle : ghl?.all) ?? null : metaFrom === 'sheet' ? sheet : fromDaily(days.meta, p);
-      rows.push(toRow(c, 'Meta', days.meta, leads, p, live && metaFrom !== 'meta' && !leads ? wait : {}));
+      rows.push(toRow(c, 'Meta', days.meta, leads, p, live && (metaFrom === 'ghl' || metaFrom === 'sheet') ? stateOf(leads, metaFrom) : {}));
     }
     if (withGoogle) {
       const leads = googleFromGhl ? ghl?.google ?? null : fromDaily(days.google, p);
-      rows.push(toRow(c, 'Google', days.google, leads, p, needGhl && !leads ? wait : {}));
+      rows.push(toRow(c, 'Google', days.google, leads, p, googleFromGhl && needGhl ? stateOf(leads, 'ghl') : {}));
     }
     return rows;
   }))).flat();

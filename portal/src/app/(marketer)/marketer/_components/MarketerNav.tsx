@@ -27,6 +27,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   ] },
 ];
 const COACH: Item = { href: '/coach', label: 'Coach board', d: 'M3 10h18M3 14h18M10 3v18M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z' };
+const FULFILLMENT: Item = { href: '/coach/gmn-fulfillment', label: 'GMN Fulfillment dashboard', d: 'M4 20V10m5 10V4m5 16v-7m5 7V8' };
 const SHEET: Item = { href: '/coach/fulfillment-sheet', label: 'Fulfillment sheet', d: 'M4 6h16M4 10h16M4 14h10M4 18h10m4-3v6m-3-3h6' };
 const ADMIN: Item = { href: '/admin', label: 'Admin', d: 'M10 19l-7-7m0 0l7-7m-7 7h18' };
 
@@ -36,7 +37,7 @@ const ADMIN: Item = { href: '/admin', label: 'Admin', d: 'M10 19l-7-7m0 0l7-7m-7
 const CARRIED_PARAMS = ['preset', 'since', 'until', 'live'];
 
 /** Left side panel of the marketer area (top bar + slide-out menu on small screens). */
-export default function MarketerNav({ email, showCoach = false, showSheet = false, showAdmin = false }: { email: string; showCoach?: boolean; showSheet?: boolean; showAdmin?: boolean }) {
+export default function MarketerNav({ email, showCoach = false, showSheet = false, showFulfillment = false, showAdmin = false }: { email: string; showCoach?: boolean; showSheet?: boolean; showFulfillment?: boolean; showAdmin?: boolean }) {
   const pathname = usePathname() || '';
   const searchParams = useSearchParams();
   const [open, setOpen] = useState(false);
@@ -72,7 +73,7 @@ export default function MarketerNav({ email, showCoach = false, showSheet = fals
       </a>
       <nav className="flex-1 px-3" aria-label="Marketer">
         {GROUPS.map(g => <div key={g.title} className="space-y-0.5">{heading(g.title)}{g.items.map(link)}</div>)}
-        {(showCoach || showSheet || showAdmin) && <div className="space-y-0.5">{heading('Other views')}{showCoach && link(COACH)}{showSheet && link(SHEET)}{showAdmin && link(ADMIN)}</div>}
+        {(showCoach || showSheet || showFulfillment || showAdmin) && <div className="space-y-0.5">{heading('Other views')}{showCoach && link(COACH)}{showSheet && link(SHEET)}{showFulfillment && link(FULFILLMENT)}{showAdmin && link(ADMIN)}</div>}
       </nav>
       <div className="border-t border-slate-800 px-3 py-3 space-y-1">
         <p className="truncate px-3 text-xs text-slate-500" title={email}>{email}</p>

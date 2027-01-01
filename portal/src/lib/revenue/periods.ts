@@ -55,6 +55,14 @@ export function monthsBack(newest: string): string[] {
   }
 }
 
+/** The picker's choices (none for a day, which has a calendar), and the periods next to this one ('' = none). */
+export function choices(p: Period, newest: string): { options: { key: string; label: string }[]; older: string; newer: string } {
+  if (p.by === 'day') return { options: [], older: p.key > FIRST_DAY ? addDays(p.key, -1) : '', newer: p.key < newest ? addDays(p.key, 1) : '' };
+  const options = p.by === 'week' ? weeks(newest).map(w => ({ key: w, label: `Week of ${dayLabel(w)}, ${w.slice(0, 4)}` })) : monthsBack(newest).map(m => ({ key: m, label: monthLabel(m) }));
+  const at = options.findIndex(o => o.key === p.key);
+  return { options, older: options[at + 1]?.key ?? '', newer: options[at - 1]?.key ?? '' };
+}
+
 /** The period asked for; the newest one of that kind when none (or one that isn't offered) is. */
 export function pickPeriod(by: unknown, key: unknown, newest: string): Period {
   const kind: By = by === 'day' || by === 'month' ? by : 'week';

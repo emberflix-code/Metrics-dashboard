@@ -16,8 +16,9 @@ export default async function MarketerLayout({ children }: { children: React.Rea
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
 
   const showCoach = !!staff && hasAny(staff.perms, 'coach.view');
-  // The Fulfillment sheet lives on the coach board: same permission, plus its Feature access setting.
-  const showSheet = showCoach && await canSee('fulfillment_sheet', { email: session.user.email, impersonatorEmail: session.user.impersonatedBy?.email, isAdmin: true });
+  // These two live on the coach board: same permission, plus their Feature access settings.
+  const viewer = { email: session.user.email, impersonatorEmail: session.user.impersonatedBy?.email, isAdmin: true };
+  const showSheet = showCoach && await canSee('fulfillment_sheet', viewer), showFulfillment = showCoach && await canSee('gmn_fulfillment', viewer);
 
   return (
     <div className="min-h-screen bg-slate-950">
@@ -26,7 +27,7 @@ export default async function MarketerLayout({ children }: { children: React.Rea
           returnTo={session.user.impersonatedBy.returnTo} backLabel={session.user.impersonatedBy.returnTo === '/admin/settings' ? 'Back to settings' : 'Back to Users & Access'} />
       )}
       <div className="lg:flex">
-        <MarketerNav email={session.user.email ?? ''} showCoach={showCoach} showSheet={showSheet} showAdmin={isAdmin} />
+        <MarketerNav email={session.user.email ?? ''} showCoach={showCoach} showSheet={showSheet} showFulfillment={showFulfillment} showAdmin={isAdmin} />
         <main className="flex-1 min-w-0"><div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-6">{children}</div></main>
       </div>
     </div>

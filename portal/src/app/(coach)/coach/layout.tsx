@@ -18,7 +18,7 @@ export default async function CoachLayout({ children }: { children: React.ReactN
   const staff = (await getStaff())?.staff;
   const isAdmin = !!staff && ADMIN_PAGES.some(p => hasAny(staff.perms, p.perm));
   const showMarketer = !!staff && staff.role === 'marketer' && hasAny(staff.perms, 'marketer.view');
-  const showSheet = features.fulfillment_sheet;
+  const showSheet = features.fulfillment_sheet, showFulfillment = features.gmn_fulfillment;
   const showRevenue = !!(await revenueScope(staff));
 
   return (
@@ -37,7 +37,7 @@ export default async function CoachLayout({ children }: { children: React.ReactN
             </div>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {(showSheet || showRevenue) && (
+            {(showSheet || showFulfillment || showRevenue) && (
               <a href="/coach" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
                 Board
               </a>
@@ -45,6 +45,11 @@ export default async function CoachLayout({ children }: { children: React.ReactN
             {showSheet && (
               <a href="/coach/fulfillment-sheet" className="text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 border border-blue-500 px-4 py-2 rounded-lg transition-colors">
                 Fulfillment sheet
+              </a>
+            )}
+            {showFulfillment && (
+              <a href="/coach/gmn-fulfillment" className="text-sm text-slate-300 hover:text-white border border-slate-700 hover:border-slate-600 px-3 py-2 rounded-lg transition-colors">
+                GMN Fulfillment
               </a>
             )}
             {showRevenue && (
