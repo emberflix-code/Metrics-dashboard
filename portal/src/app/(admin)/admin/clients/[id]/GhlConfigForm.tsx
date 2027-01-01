@@ -26,7 +26,7 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
   const [clearingConfirmed, setClearingConfirmed] = useState(false);
 
   // First pill, for the help text's example (the stored value is `a|b|c`).
-  const exampleTag = leadsTag.split('|').map(t => t.trim()).filter(Boolean)[0] || 'new ad lead';
+  const exampleTag = leadsTag.split('|').map(t => t.trim()).filter(t => t && !/^[!+]/.test(t))[0] || 'new ad lead';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -119,6 +119,9 @@ export default function GhlConfigForm({ clientId, hasToken, currentLocationId, c
         </p>
         <p className="mt-1 text-xs text-slate-500">
           If this location has used more than one tag over time (e.g. <span className="font-mono">new ad lead</span> and <span className="font-mono">new ad lead v2</span>), add each one as its own pill.
+        </p>
+        <p className="mt-1 text-xs text-slate-500">
+          Add <span className="font-mono">+automation</span> only if this location&rsquo;s ad page sends leads through a GHL automation instead of GHL&rsquo;s Ad Form. Tagged people the automation added then count as ad leads, even though GHL has no ad click for them.
         </p>
         <p className="mt-1 text-xs text-slate-500">
           Bookings follow the same setting: with a tag set, a booking is any contact carrying both this tag and &ldquo;booked appointment&rdquo;, counted once in the month it was created. Left blank, bookings need an attributed campaign.

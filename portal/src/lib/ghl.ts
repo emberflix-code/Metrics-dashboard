@@ -139,6 +139,15 @@ export function isAdClick(a: Partial<GhlAttribution> | null | undefined): boolea
   return !!(a.fbclid || a.fbc || a.adId) || isGoogleAttribution(a) || /^paid /i.test(a.sessionSource || '') || /[?&]fbclid=/.test(a.url || '');
 }
 
+/**
+ * A GHL automation created this contact (first touch "CRM Workflows"): a custom ad
+ * page that posts to a GHL webhook instead of using GHL's Ad Form, so no ad click or
+ * campaign reaches the contact. Counts only for clubs with "+automation" in the Leads Tag.
+ */
+export function isAutomationMade(first: Partial<GhlAttribution> | null | undefined): boolean {
+  return (first?.sessionSource || '').trim().toLowerCase() === 'crm workflows';
+}
+
 interface SearchResponse {
   contacts?: GhlContact[];
   total?: number;
@@ -441,6 +450,7 @@ export interface GhlLeadRow {
   fromGoogle?: boolean;
   // false = tagged, but neither touch came through an ad (rule 6)
   adClick?: boolean;
+  automationMade?: boolean; // isAutomationMade: rule 7
   // Google campaign id from the attribution landing URL (googleCampaignIdFromUrl), '' if none
   googleCampaignId?: string;
   // contact no longer exists in GHL (the club deleted it) — from the nightly
@@ -540,6 +550,7 @@ export async function fetchGhlLeads(opts: { token: string; locationId?: string; 
         fromGoogle: isGoogleAttribution(c.attributionSource) || isGoogleAttribution(c.lastAttributionSource),
         googleCampaignId: contactGoogleCampaignId(c),
         adClick: isAdClick(c.attributionSource) || isAdClick(c.lastAttributionSource),
+        automationMade: isAutomationMade(c.attributionSource),
       });
     }
 
@@ -950,6 +961,9 @@ export function isQualifyingLead(row: GhlLeadRow, leadsTag: string): boolean {
 //   6. (user + Bradley, 2026-12-30) a contact created in range from our campaign who
 //      BOOKED without ever sending the ad form counts, tag or not (bookedContacts);
 //      a tagged contact with no campaign, no ad form and no ad click doesn't.
+//   7. (user decision 2027-01-02, Alloy South Las Vegas) ...unless the club's Leads
+//      Tag has "+automation" and a GHL automation created the contact: its ad page
+//      sends leads through a webhook, which loses the ad click (isAutomationMade).
 // The same person on two GHL contacts counts once: same full name and the same
 // (or one-typo-apart) email or phone — see sameContactPerson.
 export interface GhlLeadEntry {
@@ -987,6 +1001,7 @@ export function collectGhlLeads(opts: {
   const untaggedById = new Map((opts.untaggedContacts || []).map(r => [r.contactId, r] as const));
   const excludedTags = parseExcludedLeadsTags(leadsTag);
   const excludedContacts = parseExcludedContactIds(leadsTag);
+  const countAutomation = countsAutomationLeads(leadsTag);
   // rule 5: campaigns are named, none is ours, and the sync covers that day
   const notOurs = (day: string, camps: string[]) =>
     !!isOurCampaign && !!opts.ourCampaignsThrough && day <= opts.ourCampaignsThrough && camps.length > 0 && !camps.some(c => isOurCampaign(c));
@@ -1048,7 +1063,8 @@ export function collectGhlLeads(opts: {
     const day = dayInTimezone(r.date, timezone);
     if (day < since || day > until) continue;
     if (!r.fromGoogle && notOurs(day, r.attributionCampaigns || [])) continue;
-    if (r.adClick === false && opts.ourCampaignsThrough && !adFormContacts.has(r.contactId)) continue;
+    if (r.adClick === false && opts.ourCampaignsThrough && !adFormContacts.has(r.contactId)
+      && !(countAutomation && r.automationMade)) continue;
     countedContacts.add(r.contactId);
     out.push({ contactId: r.contactId, contact: r, name: r.name, email: r.email, day, via: 'tag', googleCampaignId: r.googleCampaignId || '' });
   }
@@ -1139,9 +1155,16 @@ function firstNameTypo(a: string, b: string): boolean {
 // months "new ad lead" and others "new ad lead v2", and Taylor Made uses
 // "new ad lead - first session free" alongside "new ad lead"; a single exact
 // tag silently dropped whole months of their leads and bookings.
-// Entries starting with "!" are exclusions (parseExcludedLeadsTags), not tags to count.
+// Entries starting with "!" are exclusions (parseExcludedLeadsTags) and "+automation"
+// is a switch (countsAutomationLeads), not tags to count.
 export function parseLeadsTags(leadsTag: string): string[] {
-  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t && !t.startsWith('!'));
+  return leadsTag.split('|').map(t => t.trim().toLowerCase()).filter(t => t && !t.startsWith('!') && t !== AUTOMATION_ENTRY);
+}
+
+const AUTOMATION_ENTRY = '+automation';
+/** "+automation" in the Leads Tag field: tagged contacts a GHL automation created count as ad leads (rule 7). */
+export function countsAutomationLeads(leadsTag: string): boolean {
+  return leadsTag.split('|').some(t => t.trim().toLowerCase() === AUTOMATION_ENTRY);
 }
 
 /** "!tag" entries of the Leads Tag field: contacts carrying any of these never count as leads or bookings. */

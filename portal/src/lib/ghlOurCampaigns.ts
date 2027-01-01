@@ -13,7 +13,7 @@
 import { query } from '@/lib/db';
 import { matchesCampaignFilter } from '@/lib/meta';
 import {
-  fetchUntaggedAdFormContacts, googleCampaignIdFromUrl, isAdClick, isGoogleAttribution, parseLeadsTags, touchCampaigns,
+  fetchUntaggedAdFormContacts, googleCampaignIdFromUrl, isAdClick, isAutomationMade, isGoogleAttribution, parseLeadsTags, touchCampaigns,
   type collectGhlLeads, type GhlFormSubmissionRow, type GhlLeadRow,
 } from '@/lib/ghl';
 
@@ -119,6 +119,7 @@ async function loadDeletedLeadContacts(clientId: string, leads: GhlLeadRow[], su
         attributionCampaigns: touchCampaigns(r.attribution, r.last_attribution),
         fromGoogle: isGoogleAttribution(r.attribution) || isGoogleAttribution(r.last_attribution),
         adClick: isAdClick(r.attribution) || isAdClick(r.last_attribution),
+        automationMade: isAutomationMade(r.attribution),
         googleCampaignId: googleCampaignIdFromUrl(r.attribution?.url) || googleCampaignIdFromUrl(r.last_attribution?.url),
         deleted: true,
       };

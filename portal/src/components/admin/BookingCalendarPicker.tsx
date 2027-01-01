@@ -31,7 +31,7 @@ const Chip = ({ tag, n, tone }: { tag: string; n: number; tone: 'good' | 'muted'
 /** Plain-language breakdown of a calendar's "X% of N people are our ad leads". */
 function LeadDetails({ c, d }: { c: CalendarScore; d: DetectionResult }) {
   const b = c.breakdown;
-  const tags = (d.leadsTag || '').split('|').map(t => t.trim()).filter(Boolean);
+  const tags = (d.leadsTag || '').split('|').map(t => t.trim()).filter(t => t && !t.startsWith('+'));
   return (
     <div className="grid gap-3 text-xs text-slate-400 md:grid-cols-2">
       <div className="space-y-1.5">

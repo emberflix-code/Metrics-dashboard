@@ -9,10 +9,12 @@
 //     accounts: not paid;
 //   - they have the Leads Tag, but no campaign, no ad form and no ad click: not paid;
 //   - the Leads Tag with an ad form, an ad click or Google Ads behind it: paid (many
-//     Facebook clicks lose their campaign details on the way).
+//     Facebook clicks lose their campaign details on the way);
+//   - clubs with "+automation" in the Leads Tag (custom ad page that posts to a GHL
+//     webhook): the tag on a contact GHL's automation created is paid too (2027-01-02).
 // Organic, website and QR people are never paid. Reads only our nightly GHL copy.
 import { query } from './db';
-import { isGoogleAttribution, isAdClick, parseExcludedContactIds, parseExcludedLeadsTags, parseLeadsTags, touchCampaigns } from './ghl';
+import { countsAutomationLeads, isGoogleAttribution, isAdClick, isAutomationMade, parseExcludedContactIds, parseExcludedLeadsTags, parseLeadsTags, touchCampaigns } from './ghl';
 import { ourCampaigns } from './ghlOurCampaigns';
 
 type Touch = Parameters<typeof isAdClick>[0];
@@ -22,6 +24,8 @@ export interface PaidFacts {
   forms: { ad: boolean; campaign: string }[];
   /** Contact is newer than our copy of the club's form submissions, so "no form" is known. */
   formsKnown: boolean;
+  /** A GHL automation created the contact, at a club that counts those ("+automation"). */
+  automationLead?: boolean;
 }
 
 export function isPaidLead(f: PaidFacts, isOurs: (campaign: string) => boolean): boolean {
@@ -34,7 +38,7 @@ export function isPaidLead(f: PaidFacts, isOurs: (campaign: string) => boolean):
   // Contact older than our copy of the forms: the tag stands unless the latest visit
   // or a form we do have names someone else's campaign.
   if (camps.length) return lostDetails || (!f.formsKnown && !touchCampaigns(f.last).length && !f.forms.some(x => x.campaign));
-  return lostDetails || isAdClick(f.first) || !f.formsKnown;
+  return lostDetails || isAdClick(f.first) || !f.formsKnown || !!f.automationLead;
 }
 
 /**
@@ -82,6 +86,7 @@ export async function loadPaidFlags(locationId: string, leadsTag: string, who: {
   for (const s of subs) { push(byContact, s.contact_id, s); if (s.gone) push(byGoneEmail, s.email, s); }
 
   const exclude = parseExcludedLeadsTags(leadsTag), excludedIds = parseExcludedContactIds(leadsTag);
+  const countAutomation = countsAutomationLeads(leadsTag);
   return new Map(people.map(p => {
     const tags = (p.tags || []).map(t => t.toLowerCase().trim());
     const excluded = excludedIds.has(p.contact_id) || tags.some(t => exclude.includes(t));
@@ -90,6 +95,7 @@ export async function loadPaidFlags(locationId: string, leadsTag: string, who: {
       first: p.attribution, last: p.last_attribution,
       forms: [...(byContact.get(p.contact_id) || []), ...(byGoneEmail.get(p.email) || [])],
       formsKnown: !!p.date_added && +new Date(p.date_added) > formsFrom,
+      automationLead: countAutomation && isAutomationMade(p.attribution),
     }, isOurs)] as const;
   }));
 }
