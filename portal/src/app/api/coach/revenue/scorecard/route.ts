@@ -12,7 +12,7 @@ import { getStaff } from '@/lib/staffAuth';
 export const dynamic = 'force-dynamic';
 
 // A coach's scorecard. Same access list as the revenue numbers (lib/revenue/access.ts).
-//   GET  ?tab=<coach>&by=day|week|month&p=<day, Friday or YYYY-MM>   the whole scorecard
+//   GET  ?tab=<coach>&by=day|week|month&p=<day, Friday or YYYY-MM>&refresh=1 (re-read the sheet)   the whole scorecard
 //   POST { tab, by, p, ids }   those clubs' rows, with leads counted live (GHL or sheet)
 //   PUT  { tab, id, field: reached|talked, on }   a check-off on the call list
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
@@ -21,11 +21,11 @@ const MAX_IDS = 4;
 const refuse = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 /** Runs `work` for the coach tab asked for, when this viewer has it. */
-async function forCoach(tab: unknown, work: (t: Tracker, coach: string) => Promise<NextResponse>): Promise<NextResponse> {
+async function forCoach(tab: unknown, work: (t: Tracker, coach: string) => Promise<NextResponse>, refresh = false): Promise<NextResponse> {
   const scope = await revenueScope((await getStaff())?.staff);
   if (!scope) return refuse('Not found', 404);
   try {
-    const t = await loadTracker();
+    const t = await loadTracker(refresh);
     const coach = scorecardCoach(t, scope, typeof tab === 'string' ? tab : null);
     return coach ? await work(t, coach) : refuse('Not found', 404);
   } catch (err) {
@@ -37,7 +37,7 @@ async function forCoach(tab: unknown, work: (t: Tracker, coach: string) => Promi
 export async function GET(req: NextRequest) {
   if (!(await getCoachSession())) return coachUnauthorized();
   const q = req.nextUrl.searchParams;
-  return forCoach(q.get('tab'), async (t, coach) => NextResponse.json(await loadScorecard(t, coach, { by: q.get('by'), key: q.get('p') }), NO_STORE));
+  return forCoach(q.get('tab'), async (t, coach) => NextResponse.json(await loadScorecard(t, coach, { by: q.get('by'), key: q.get('p') }), NO_STORE), q.get('refresh') === '1');
 }
 
 export async function POST(req: NextRequest) {

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cplLimits } from '@/lib/coach/cplBands';
 import type { CallRow, ScorecardPayload, ScoreRow } from '@/lib/revenue/scorecard';
 import { choices, dayLabel, FIRST_DAY, type By } from '@/lib/revenue/periods';
-import s from './revenue.module.css';
+import s from '../revenue/revenue.module.css';
 
 const money = (v: number | null, cents = 2) => (v === null ? '—' : `$${v.toLocaleString('en-US', { minimumFractionDigits: cents, maximumFractionDigits: cents })}`);
 const shortDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -25,13 +25,31 @@ const PAID_TONE: Record<ScoreRow['paid'], string | undefined> = { Paid: s.good, 
 
 const params = () => new URLSearchParams(window.location.search);
 
-export default function ScorecardView({ tab, reload }: { tab: string; reload: number }) {
+export default function CoachScorecards({ tabs, start }: { tabs: { key: string; label: string }[]; start: string }) {
+  const [tab, setTab] = useState(start);
+  const [reload, setReload] = useState(0);
+  return (
+    <div className={s.page}>
+      <div className={s.inner}>
+        <div className={s.bar}>
+          <div className={s.tabs} role="tablist" aria-label="Coach">
+            {tabs.map(t => <button key={t.key} type="button" role="tab" aria-selected={t.key === tab} className={s.tab} onClick={() => setTab(t.key)}>{t.label}</button>)}
+          </div>
+          <div className={s.tools}><button type="button" className={s.btn} onClick={() => setReload(n => n + 1)}>Refresh</button></div>
+        </div>
+        <Scorecard key={tab} tab={tab} reload={reload} />
+      </div>
+    </div>
+  );
+}
+
+function Scorecard({ tab, reload }: { tab: string; reload: number }) {
   const [data, setData] = useState<ScorecardPayload | null>(null);
   const [rows, setRows] = useState<ScoreRow[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [only, setOnly] = useState<Shade | ''>('');
-  const call = useRef(0);
+  const call = useRef(0), seen = useRef(reload);
 
   /** Counts leads for these clubs and puts their finished rows in place. */
   const count = useCallback(async (ids: string[], ask: { by: By; p: string }, mine: number) => {
@@ -53,15 +71,16 @@ export default function ScorecardView({ tab, reload }: { tab: string; reload: nu
     }));
   }, [tab]);
 
-  // The period lives in the address next to the tab, so a view can be bookmarked.
-  const load = useCallback(async (change: { by?: By; p?: string } = {}) => {
+  // The coach and period live in the address, so a view can be bookmarked.
+  const load = useCallback(async (change: { by?: By; p?: string } = {}, refresh = false) => {
     const q = params();
+    q.set('tab', tab);
     Object.entries(change).forEach(([k, v]) => (v ? q.set(k, v) : q.delete(k)));
     window.history.replaceState(null, '', `${window.location.pathname}?${q}`);
     const mine = ++call.current;
     setLoading(true);
     try {
-      const r = await fetch(`/api/coach/revenue/scorecard?${new URLSearchParams({ tab, by: q.get('by') || '', p: q.get('p') || '' })}`, { cache: 'no-store' });
+      const r = await fetch(`/api/coach/revenue/scorecard?${new URLSearchParams({ tab, by: q.get('by') || '', p: q.get('p') || '', ...(refresh && { refresh: '1' }) })}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (mine !== call.current) return;
       if (!r.ok) throw new Error(j.error || 'The scorecard didn’t load.');
@@ -74,7 +93,8 @@ export default function ScorecardView({ tab, reload }: { tab: string; reload: nu
   }, [tab, count]);
   useEffect(() => {
     const latest = call;
-    void load();
+    void load({}, reload !== seen.current);
+    seen.current = reload;
     return () => { latest.current++; }; // answers that arrive after this are ignored
   }, [load, reload]);
 

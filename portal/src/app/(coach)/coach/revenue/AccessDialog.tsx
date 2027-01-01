@@ -43,7 +43,7 @@ export default function AccessDialog({ onClose }: { onClose: () => void }) {
         <div className={s.head} style={{ marginBottom: 0 }}>
           <div>
             <h2 id="rev-access-title" className={s.h2}>Who can see Revenue</h2>
-            <p className={s.muted}>Changes save right away. Clients never see this page.</p>
+            <p className={s.muted}>This list also opens the Coach’s Weekly Scorecard. Changes save right away. Clients never see either page.</p>
           </div>
           <button type="button" className={s.btn} onClick={() => ref.current?.close()}>Close</button>
         </div>

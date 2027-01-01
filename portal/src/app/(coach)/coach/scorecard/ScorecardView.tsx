@@ -102,10 +102,7 @@ export default function ScorecardView({ clubs: initialClubs, isAdmin, coachNames
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="mr-auto">
-          <a href="/coach" className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-medium text-emerald-200 bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/35 hover:border-emerald-400/60 hover:text-white transition-colors">
-            <span aria-hidden="true">←</span> Back to coach board
-          </a>
-          <h1 className="text-xl font-semibold text-white mt-3">Weekly scorecard</h1>
+          <h1 className="text-xl font-semibold text-white">Client’s Weekly Scorecard</h1>
           <p className="text-xs text-slate-400 mt-0.5">{shared !== null ? `${weekPatternLabel(shared)} weeks.` : 'Each club’s own week (set in its scorecard → Week & send settings).'} Preview only: nothing is sent to owners yet.</p>
         </div>
         <label className="text-xs text-slate-400">Week

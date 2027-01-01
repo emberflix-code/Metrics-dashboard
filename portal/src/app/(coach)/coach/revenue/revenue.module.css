@@ -1,4 +1,4 @@
-/* Look of the Revenue page, in the portal's own colors: slate panels on the
+/* Look of the Revenue and Coach's Weekly Scorecard pages, in the portal's own colors: slate panels on the
    dark shell, blue for what's picked, emerald and red for good and bad. The two
    chart colors are checked for color-blind viewers on the panel color. */
 .page {
@@ -8,7 +8,7 @@
   --pop: 0 8px 24px rgb(0 0 0 / .5);
   color-scheme: dark; color: var(--fg); font-size: 14px; line-height: 1.5; padding-bottom: 2.5rem;
 }
-.inner { max-width: 1320px; margin-inline: auto; display: flex; flex-direction: column; gap: 24px; }
+.inner { display: flex; flex-direction: column; gap: 24px; }
 .body { display: flex; flex-direction: column; gap: 24px; transition: opacity .15s; }
 .busy { opacity: .55; }
 .page :is(button, select, summary, a, svg, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -36,7 +36,7 @@
 .btn:disabled { opacity: .6; }
 .sub, .muted { color: var(--muted); font-size: 12px; }
 .sub { margin-top: 10px; }
-.take { margin-top: 6px; max-width: 76ch; font-size: 15px; }
+.take { margin-top: 6px; max-width: 120ch; font-size: 15px; }
 .take b, .strip b { font-weight: 500; font-variant-numeric: tabular-nums; }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
@@ -105,10 +105,6 @@
 .who { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 
 /* Weekly scorecard. The four colors are the coach board's; each one is always named too. */
-.sub2 { display: inline-flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: fit-content; }
-.sub2 button { font-size: 13px; color: var(--muted); padding: 5px 14px; border-radius: 7px; transition: color .15s, background-color .15s; }
-.sub2 button:hover { color: var(--fg); }
-.sub2 button[aria-selected='true'] { background: var(--pick); color: #fff; font-weight: 500; }
 .date { font-size: 13px; color: var(--fg); background: var(--panel); border: 1px solid var(--edge); border-radius: 8px; padding: 4px 10px; }
 .amber { color: var(--warn); }
 .block { display: block; }

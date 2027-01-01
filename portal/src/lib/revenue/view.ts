@@ -38,6 +38,9 @@ const monthName = (idx: number) => `${MONTHS[idx % 12]} ${Math.floor(idx / 12)}`
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const tabKey = (coach: string) => coach.toLowerCase().replace(/[^a-z]+/g, '-');
 
+/** The coaches whose scorecards a viewer gets: every coach, or a coach their own. */
+export const scorecardTabs = (scope: RevenueScope) => (scope.kind === 'company' ? COACH_TABS.map(c => ({ key: tabKey(c), label: c })) : [{ key: tabKey(scope.coach), label: scope.coach }]);
+
 /** The tabs a viewer gets, the one asked for (or their first), and its coach in the tracker's spelling (null = company). */
 function pickTab({ months, book }: Tracker, scope: RevenueScope, asked?: string | null) {
   const tabs = scope.kind === 'company'

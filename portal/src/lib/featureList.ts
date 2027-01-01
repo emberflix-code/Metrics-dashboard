@@ -50,13 +50,13 @@ export const FEATURES = {
     requires: null,
   },
   scorecard: {
-    label: 'Weekly scorecard',
-    description: 'Chart icon beside each club on the coach board, the scorecard modal, the Weekly scorecard page and its header button.',
+    label: 'Client’s Weekly Scorecard',
+    description: 'Chart icon beside each club on the coach board, the scorecard modal, and the Client’s Weekly Scorecard page.',
     requires: null,
   },
   scorecard_notes: {
     label: 'Scorecard notes',
-    description: 'Coaches write a note per club per week; it shows at the top of the owner email. Needs Weekly scorecard.',
+    description: 'Coaches write a note per club per week; it shows at the top of the owner email. Needs Client’s Weekly Scorecard.',
     requires: 'scorecard',
   },
   forecast: {

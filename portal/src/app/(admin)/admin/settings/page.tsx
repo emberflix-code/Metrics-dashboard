@@ -42,8 +42,8 @@ export default async function SettingsPage() {
           </p>
           <FeatureAccessManager />
           <p className="mt-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
-            <b className="block text-sm font-semibold text-white">Revenue</b>
-            You pick who sees company revenue person by person, on the page itself. <a href="/coach/revenue?access=1" className="text-blue-300 hover:text-blue-200">Choose who can see it</a>
+            <b className="block text-sm font-semibold text-white">Revenue and Coach’s Weekly Scorecard</b>
+            One list for both pages. You pick people one by one, on the Revenue page itself. <a href="/coach/revenue?access=1" className="text-blue-300 hover:text-blue-200">Choose who can see it</a>
           </p>
         </div>
         )}

@@ -5,7 +5,6 @@ import type { MonthNumbers } from '@/lib/revenue/calc';
 import type { RevenuePayload } from '@/lib/revenue/view';
 import AccessDialog from './AccessDialog';
 import MonthChart, { RETAINERS, UPFRONT } from './MonthChart';
-import ScorecardView from './ScorecardView';
 import s from './revenue.module.css';
 
 const num = (v: number | null) => (v === null ? '—' : v.toLocaleString('en-US'));
@@ -54,9 +53,6 @@ export default function RevenueView({ canManage, openAccess }: { canManage: bool
   const [loading, setLoading] = useState(true);
   const [showLeft, setShowLeft] = useState(false);
   const [access, setAccess] = useState(openAccess);
-  // A coach tab's second page: the weekly scorecard.
-  const [score, setScore] = useState(false);
-  const [reload, setReload] = useState(0);
   const call = useRef(0);
 
   // The tab and months live in the address, so a view can be bookmarked or sent.
@@ -80,13 +76,7 @@ export default function RevenueView({ canManage, openAccess }: { canManage: bool
       if (mine === call.current) setLoading(false);
     }
   }, []);
-  useEffect(() => { setScore(params().get('view') === 'scorecard'); void load(); }, [load]);
-  const show = (on: boolean) => {
-    const q = params();
-    if (on) q.set('view', 'scorecard'); else q.delete('view');
-    window.history.replaceState(null, '', `${window.location.pathname}?${q}`);
-    setScore(on);
-  };
+  useEffect(() => { void load(); }, [load]);
 
   return (
     <div className={s.page}>
@@ -95,25 +85,17 @@ export default function RevenueView({ canManage, openAccess }: { canManage: bool
           <div className={s.tabs} role="tablist" aria-label="Dashboard view">
             {(data?.tabs ?? []).map(t => (
               <button key={t.key} type="button" role="tab" aria-selected={t.key === data?.tab} className={s.tab} onClick={() => void load({ tab: t.key })}>
-                {t.key === 'company' ? t.label : `${t.label} scorecard`}
+                {t.label}
               </button>
             ))}
             {!data && <span className={s.tab}>&nbsp;</span>}
           </div>
           <div className={s.tools}>
             {canManage && <button type="button" className={s.btn} onClick={() => setAccess(true)}>Who can see this</button>}
-            <button type="button" className={s.btn} disabled={loading} onClick={() => { void load({}, true); setReload(n => n + 1); }}>{loading ? 'Loading…' : 'Refresh'}</button>
+            <button type="button" className={s.btn} disabled={loading} onClick={() => void load({}, true)}>{loading ? 'Loading…' : 'Refresh'}</button>
           </div>
         </div>
-        {data?.coach && (
-          <div className={s.sub2} role="tablist" aria-label={`${data.coach}’s pages`}>
-            <button type="button" role="tab" aria-selected={!score} onClick={() => show(false)}>Revenue</button>
-            <button type="button" role="tab" aria-selected={score} onClick={() => show(true)}>Weekly scorecard</button>
-          </div>
-        )}
-        {data?.coach && score
-          ? <ScorecardView key={data.tab} tab={data.tab} reload={reload} />
-          : data
+        {data
           ? <Numbers key={data.tab} data={data} error={error} loading={loading} load={load} showLeft={showLeft} setShowLeft={setShowLeft} />
           : error
             ? <p className={s.error}>{error} <button type="button" className={s.link} onClick={() => void load()}>Try again</button></p>
@@ -164,7 +146,7 @@ function Numbers({ data, error, loading, load, showLeft, setShowLeft }: {
   return (
     <div className={`${s.body} ${loading ? s.busy : ''}`} aria-busy={loading}>
       <header>
-        <h1 className={s.title}>{data.tabs.length > 1 ? 'GMN company dashboard' : `${coach}’s scorecard`}</h1>
+        <h1 className={s.title}>{data.tabs.length > 1 ? 'GMN company dashboard' : `${coach}’s revenue`}</h1>
         <div className={s.picker}>
           {(['from', 'to'] as const).map(which => (
             <label key={which}>{which === 'from' ? 'From' : 'To'}
