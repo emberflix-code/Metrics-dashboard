@@ -1528,6 +1528,23 @@ pool.query(`CREATE TABLE IF NOT EXISTS coach_feature_flags (
   ]) await pool.query(sql).catch(err => console.error('[db] mcp oauth tables', err instanceof Error ? err.message : err));
 })();
 
+// Migration 076: who sees the Revenue page (lib/revenue/access.ts), and the
+// check-offs on its call lists (lib/revenue/calls.ts).
+pool.query(`CREATE TABLE IF NOT EXISTS revenue_access (
+  user_id    UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  access     TEXT NOT NULL CHECK (access IN ('company', 'own')),
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(err => console.error('[db] revenue_access', err instanceof Error ? err.message : err));
+pool.query(`CREATE TABLE IF NOT EXISTS revenue_calls (
+  id         TEXT PRIMARY KEY,
+  client     TEXT NOT NULL,
+  reached_at TIMESTAMPTZ,
+  talked_at  TIMESTAMPTZ,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`).catch(err => console.error('[db] revenue_calls', err instanceof Error ? err.message : err));
+
 export async function query<T = Record<string, unknown>>(
   sql: string,
   params?: unknown[]

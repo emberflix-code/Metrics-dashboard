@@ -47,6 +47,7 @@ const MAIN: NavItem[] = [
 const OTHER: NavItem[] = [
   { href: '/coach', label: 'Coach board', icon: 'coach', match: () => false, perm: 'coach.view' },
   { href: '/coach/fulfillment-sheet', label: 'Fulfillment sheet', icon: 'coach', match: () => false, perm: 'coach.view' },
+  { href: '/coach/revenue', label: 'Revenue', icon: 'overview', match: () => false, perm: 'coach.view' },
   { href: '/marketer', label: 'Marketer', icon: 'marketer', match: () => false, perm: 'marketer.view' },
 ];
 
@@ -58,9 +59,9 @@ function Icon({ d }: { d: string }) {
   );
 }
 
-export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showClientCheck, showBuild, showTechLogs, showMessageLogs, techAlerts }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; showMessageLogs: boolean; techAlerts: number }) {
+export default function AdminNav({ email, versionLabel, metaMissing, perms, showSheet, showRevenue, showClientCheck, showBuild, showTechLogs, showMessageLogs, techAlerts }: { email: string; versionLabel: string; metaMissing: boolean; perms: string[]; showSheet: boolean; showRevenue: boolean; showClientCheck: boolean; showBuild: boolean; showTechLogs: boolean; showMessageLogs: boolean; techAlerts: number }) {
   const main = MAIN.filter(i => hasAny(perms, i.perm) && (showClientCheck || i.href !== '/admin/client-check') && (showTechLogs || i.href !== '/admin/tech-logs') && (showMessageLogs || i.href !== '/admin/message-logs'));
-  const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet'));
+  const other = OTHER.filter(i => hasAny(perms, i.perm) && (showSheet || i.href !== '/coach/fulfillment-sheet') && (showRevenue || i.href !== '/coach/revenue'));
   const home = homeFor(perms) ?? '/admin';
   const pathname = usePathname() || '/admin';
   const tab = useSearchParams().get('tab');

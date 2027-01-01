@@ -41,6 +41,10 @@ export default async function SettingsPage() {
             Choose who sees each new feature, on the <a href="/coach" className="text-blue-300 hover:text-blue-200">coach board</a> and staff pages. Start with “Only superadmins” to try it, then open it to admins or everyone. People still need the page’s own permission. Only superadmins see this section.
           </p>
           <FeatureAccessManager />
+          <p className="mt-3 rounded-xl border border-slate-800 bg-slate-900/50 p-4 text-xs text-slate-400">
+            <b className="block text-sm font-semibold text-white">Revenue</b>
+            You pick who sees company revenue person by person, on the page itself. <a href="/coach/revenue?access=1" className="text-blue-300 hover:text-blue-200">Choose who can see it</a>
+          </p>
         </div>
         )}
 
