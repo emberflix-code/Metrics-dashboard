@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaffApi } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
+import { requireStaffApi, can } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { decrypt } from '@/lib/crypto';
 import { checkGhlConnection } from '@/lib/ghlConnection';
@@ -12,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const staff = await requireStaffApi('clients.edit');
   if (staff instanceof NextResponse) return staff;
-  if (!await canSee('build_dashboard', { email: staff.email, isAdmin: true })) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!can(staff, 'build_dashboard')) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const body = await req.json().catch(() => null);
   const loc = ghlLocationId(String(body?.locationId || ''));
   if (!loc) return NextResponse.json({ error: 'That isn’t a GHL Location ID. Paste the ID, or the link of any page inside the club’s GHL account.' }, { status: 400 });

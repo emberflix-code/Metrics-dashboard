@@ -1,4 +1,5 @@
 import { requireMarketerSession } from '@/lib/marketerAuth';
+import { can, getStaff } from '@/lib/staffAuth';
 import { loadMarketerScope } from '@/lib/marketerScope';
 import { resolveDateRange } from '@/lib/dateRange';
 import { buildTargetingReport, DEFAULT_RING_KM, RING_OPTIONS_KM } from '@/lib/marketer/targeting';
@@ -115,6 +116,7 @@ export default async function TargetingPage({ searchParams }: { searchParams: Se
         unmapped={report.unmapped}
         broadCount={report.broad.length}
         adsetsWithoutTargeting={report.unmapped.adsetsWithoutTargeting}
+        canRun={can((await getStaff())?.staff, 'sync.run')}
       />
     </div>
   );

@@ -3,12 +3,11 @@ import { type CoachClient, loadCoachClients, listCoachNames, loadReactivationClu
 import { loadBoardPrefs } from '@/lib/coach/prefs';
 import { isGoogleOnlyClient } from '@/lib/meta';
 import { deliveryAddress, getEmailSettings } from '@/lib/mailer';
-import { getStaff, can } from '@/lib/staffAuth';
+import { can, getStaff } from '@/lib/staffAuth';
 import { sheetSuggestions } from '@/lib/coach/emailSuggestions';
 import { clientsWithNoteOn } from '@/lib/scorecard/notes';
 import { getSchedules } from '@/lib/scorecard/schedule';
 import { FRIDAY, lastFullWeek } from '@/lib/scorecard/weeks';
-import { coachFeaturesFor } from '@/lib/features';
 import CoachBoard, { type BoardClient } from './_components/CoachBoard';
 
 export const dynamic = 'force-dynamic';
@@ -31,7 +30,7 @@ export default async function CoachPage() {
   ]);
 
   const canEmail = !ctx.isAdmin || can(me?.staff, 'clients.secrets');
-  const features = await coachFeaturesFor(ctx.session, ctx.isAdmin);
+  const features = { scorecard: can(ctx.staff, 'scorecard'), scorecard_notes: can(ctx.staff, 'scorecard_notes'), forecast: can(ctx.staff, 'forecast') };
   // Each club's scorecard week (its own setting, else its coach's default, else Friday → Thursday),
   // and the dot on the Scorecard icon: clubs with a coach note for their last finished week.
   const clubs = clients.filter(c => !c.isRollup);

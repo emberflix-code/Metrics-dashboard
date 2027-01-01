@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { requireStaffApi, can, refuseSuperadminEmail } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import { query } from '@/lib/db';
 import { getMondayToken, MondayError } from '@/lib/monday';
 import { loadBuildData } from '@/lib/dashboardBuild';
@@ -18,7 +17,7 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 export async function GET() {
   const staff = await requireStaffApi(['clients.create', 'clients.edit']);
   if (staff instanceof NextResponse) return staff;
-  if (!await canSee('build_dashboard', { email: staff.email, isAdmin: true })) return bad('Not found', 404);
+  if (!can(staff, 'build_dashboard')) return bad('Not found', 404);
   try {
     const token = await getMondayToken();
     if (!token) return bad('The monday.com token isn’t set yet. Add it in Settings → monday.com.', 409);
@@ -34,7 +33,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const staff = await requireStaffApi('clients.create');
   if (staff instanceof NextResponse) return staff;
-  if (!await canSee('build_dashboard', { email: staff.email, isAdmin: true })) return bad('Not found', 404);
+  if (!can(staff, 'build_dashboard')) return bad('Not found', 404);
   const body = await req.json().catch(() => null) as Record<string, unknown> | null;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return bad('Invalid request');
 

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { MonthNumbers } from '@/lib/revenue/calc';
 import type { RevenuePayload } from '@/lib/revenue/view';
-import AccessDialog from './AccessDialog';
 import MonthChart, { RETAINERS, UPFRONT } from './MonthChart';
 import s from './revenue.module.css';
 
@@ -47,18 +46,16 @@ function Panel({ title, note, children, side, className = '' }: { title: string;
 
 const params = () => new URLSearchParams(window.location.search);
 
-export default function RevenueView({ canManage, openAccess }: { canManage: boolean; openAccess: boolean }) {
+export default function RevenueView({ canManage }: { canManage: boolean }) {
   const [data, setData] = useState<RevenuePayload | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [showLeft, setShowLeft] = useState(false);
-  const [access, setAccess] = useState(openAccess);
   const call = useRef(0);
 
   // The tab and months live in the address, so a view can be bookmarked or sent.
   const load = useCallback(async (change: Record<string, string> = {}, refresh = false) => {
     const q = params();
-    q.delete('access');
     Object.entries(change).forEach(([k, v]) => q.set(k, v));
     window.history.replaceState(null, '', `${window.location.pathname}${q.size ? `?${q}` : ''}`);
     if (refresh) q.set('refresh', '1');
@@ -91,7 +88,7 @@ export default function RevenueView({ canManage, openAccess }: { canManage: bool
             {!data && <span className={s.tab}>&nbsp;</span>}
           </div>
           <div className={s.tools}>
-            {canManage && <button type="button" className={s.btn} onClick={() => setAccess(true)}>Who can see this</button>}
+            {canManage && <a className={s.btn} href="/admin/users?tab=pages">Who can see this</a>}
             <button type="button" className={s.btn} disabled={loading} onClick={() => void load({}, true)}>{loading ? 'Loading…' : 'Refresh'}</button>
           </div>
         </div>
@@ -101,7 +98,6 @@ export default function RevenueView({ canManage, openAccess }: { canManage: bool
             ? <p className={s.error}>{error} <button type="button" className={s.link} onClick={() => void load()}>Try again</button></p>
             : <Skeleton />}
       </div>
-      {access && <AccessDialog onClose={() => setAccess(false)} />}
     </div>
   );
 }

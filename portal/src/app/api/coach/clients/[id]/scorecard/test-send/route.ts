@@ -5,7 +5,7 @@ import { periodFromBody } from '@/lib/scorecard/weeks';
 import { computeScorecard } from '@/lib/scorecard/compute';
 import { highlights, scorecardEmailHtml, scorecardSubject } from '@/lib/scorecard/email';
 import { getNote } from '@/lib/scorecard/notes';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { scorecardTestSender } from '@/lib/scorecard/testSend';
 import { scorecardLinks } from '@/lib/scorecard/links';
 import { query } from '@/lib/db';
@@ -27,8 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!ctx) return coachUnauthorized();
   const sender = scorecardTestSender(ctx.session);
   if (!sender) return NextResponse.json({ error: 'Only superadmins can send test scorecards' }, { status: 403 });
-  const features = await coachFeaturesFor(ctx.session, ctx.isAdmin);
-  if (!features.scorecard) return NextResponse.json({ error: 'The weekly scorecard is turned off' }, { status: 403 });
+  if (!can(ctx.staff, 'scorecard')) return NextResponse.json({ error: 'You don’t have access to the weekly scorecard' }, { status: 403 });
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
   const week = periodFromBody(body);
@@ -60,7 +59,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
 
   let subject: string, html: string, text: string;
   try {
-    const [scorecard, note] = await Promise.all([computeScorecard(client, week), features.scorecard_notes ? getNote(client.id, week.since) : null]);
+    const [scorecard, note] = await Promise.all([computeScorecard(client, week), can(ctx.staff, 'scorecard_notes') ? getNote(client.id, week.since) : null]);
     const full = scorecardEmailHtml(scorecard, {
       ...scorecardLinks(req.nextUrl.origin),
       note: note?.note, skipped: note?.skipped, doing: note?.doing,

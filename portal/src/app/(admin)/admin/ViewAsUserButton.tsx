@@ -2,15 +2,15 @@
 
 import { useState } from 'react';
 
-// "View as this user": opens the portal as a marketer or coach login (audited;
+// "View as this user": opens the portal as another staff login (audited;
 // amber banner with a Back button). See /api/admin/impersonate/user.
-export default function ViewAsUserButton({ userId, email, from, className }: { userId: string; email: string; from: '/admin/users' | '/admin/settings'; className?: string }) {
+export default function ViewAsUserButton({ userId, email, className }: { userId: string; email: string; className?: string }) {
   const [busy, setBusy] = useState(false);
   async function go() {
     if (!window.confirm(`View the portal as ${email}? You'll see exactly what they see, and anything you change is done as them (it's logged). Use the banner's Back button to return.`)) return;
     setBusy(true);
     try {
-      const res = await fetch('/api/admin/impersonate/user', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, from }) });
+      const res = await fetch('/api/admin/impersonate/user', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { window.alert(d.error || 'Couldn’t start.'); setBusy(false); return; }
       window.location.href = d.redirect;

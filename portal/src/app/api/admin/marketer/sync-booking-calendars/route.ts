@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getMarketerSession, marketerUnauthorized } from '@/lib/marketerAuth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { syncBookingCalendars } from '@/lib/bookingCalendars';
 
 // Re-reads the marketing team's booking-calendar sheet and maps each row to
 // a client (lib/bookingCalendars.ts). `?dry=1` reports matches without
 // writing. Also runs daily from the sync scheduler.
 export async function POST(req: NextRequest) {
-  const session = await getMarketerSession();
-  if (!session) return marketerUnauthorized();
+  const staff = await requireStaffApi('sync.run');
+  if (staff instanceof NextResponse) return staff;
   const dry = req.nextUrl.searchParams.get('dry') === '1';
   try {
     const report = await syncBookingCalendars({ dry });

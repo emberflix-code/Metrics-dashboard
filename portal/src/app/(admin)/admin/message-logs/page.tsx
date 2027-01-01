@@ -1,13 +1,10 @@
-import { notFound } from 'next/navigation';
 import { requireStaffPage, can } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import MessageLogsView from './MessageLogsView';
 
 export const dynamic = 'force-dynamic';
 
 export default async function MessageLogsPage() {
   const staff = await requireStaffPage('messages.view');
-  if (!await canSee('message_logs', { email: staff.email, isAdmin: true })) notFound();
   return (
     <div className="p-4 sm:p-6">
       <div className="max-w-[1500px] mx-auto">

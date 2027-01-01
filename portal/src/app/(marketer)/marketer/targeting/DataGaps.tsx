@@ -15,10 +15,12 @@ const ACTIONS: Record<Action, { label: string; url: string; body: Record<string,
 
 // Everything the report could NOT place, with the buttons that fix it.
 // Results are shown raw (JSON) — these are operator actions, not client UI.
-export default function DataGaps({ unmapped, broadCount, adsetsWithoutTargeting }: {
+export default function DataGaps({ unmapped, broadCount, adsetsWithoutTargeting, canRun }: {
   unmapped: TargetingReport['unmapped'];
   broadCount: number;
   adsetsWithoutTargeting: number;
+  /** "Run syncs": the buttons that refill data. */
+  canRun: boolean;
 }) {
   const router = useRouter();
   const [running, setRunning] = useState<Action | null>(null);
@@ -57,7 +59,7 @@ export default function DataGaps({ unmapped, broadCount, adsetsWithoutTargeting 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {(Object.keys(ACTIONS) as Action[]).map(a => (
+          {canRun && (Object.keys(ACTIONS) as Action[]).map(a => (
             <button
               key={a}
               type="button"
@@ -124,7 +126,7 @@ export default function DataGaps({ unmapped, broadCount, adsetsWithoutTargeting 
             <div className="flex justify-between gap-2"><dt className="text-slate-400">Ad sets with no targeting fetched</dt><dd className="text-white">{adsetsWithoutTargeting}</dd></div>
             <div className="flex justify-between gap-2"><dt className="text-slate-400">Region / country only (“Broad” tab)</dt><dd className="text-white">{broadCount}</dd></div>
           </dl>
-          {adsetsWithoutTargeting > 0 && <p className="mt-2 text-xs text-slate-500">Run “Backfill targeting” to fetch the missing specs.</p>}
+          {canRun && adsetsWithoutTargeting > 0 && <p className="mt-2 text-xs text-slate-500">Run “Backfill targeting” to fetch the missing specs.</p>}
         </div>
       </div>
     </div>

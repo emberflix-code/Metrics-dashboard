@@ -2,17 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, logAccess } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { encrypt } from '@/lib/crypto';
-import { canSee } from '@/lib/features';
 import { MondayError, verifyMondayToken } from '@/lib/monday';
 
 // Agency monday.com API token (061_monday_token.sql), used read-only by the
 // Fulfillment sheet page. The token itself is never sent back to the browser.
-// Superadmins only until the Fulfillment sheet is turned on for the team.
-async function gate() {
-  const staff = await requireStaffApi('settings.tokens');
-  if (staff instanceof NextResponse) return staff;
-  return await canSee('fulfillment_sheet', { email: staff.email, isAdmin: true }) ? staff : NextResponse.json({ error: 'Not found' }, { status: 404 });
-}
+const gate = () => requireStaffApi('settings.tokens');
 
 export async function GET() {
   const staff = await gate();

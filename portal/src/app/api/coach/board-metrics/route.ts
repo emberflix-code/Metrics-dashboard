@@ -3,7 +3,7 @@ import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { loadCoachClients } from '@/lib/coach/scope';
 import { computeBoardMetrics, computeMonthPacing, cachedThrough, type MetricRow } from '@/lib/coach/metrics';
 import { CHEAP_METRIC_KEYS, MONTH_METRIC_KEYS, FORECAST_METRIC_KEYS } from '@/lib/coach/columns';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { forecastsFor } from '@/lib/seasonality/forecast';
 import { resolveRequestRange, boardYesterday } from '@/lib/coach/dateRange';
 
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   const rangeKeys = keys.filter((k: string) => !MONTH_METRIC_KEYS.includes(k) && !FORECAST_METRIC_KEYS.includes(k));
   const monthKeys = keys.filter((k: string) => MONTH_METRIC_KEYS.includes(k));
   // Next-month forecast: behind the 'forecast' feature; same for any range.
-  const wantForecast = keys.some((k: string) => FORECAST_METRIC_KEYS.includes(k)) && (await coachFeaturesFor(ctx.session, ctx.isAdmin)).forecast;
+  const wantForecast = keys.some((k: string) => FORECAST_METRIC_KEYS.includes(k)) && can(ctx.staff, 'forecast');
   const [rangeRows, monthRows, through, forecasts] = await Promise.all([
     rangeKeys.length ? computeBoardMetrics(clients, rangeKeys, since, until) : Promise.resolve({} as Record<string, MetricRow>),
     monthKeys.length ? computeMonthPacing(clients, monthKeys, boardYesterday()) : Promise.resolve({} as Record<string, MetricRow>),

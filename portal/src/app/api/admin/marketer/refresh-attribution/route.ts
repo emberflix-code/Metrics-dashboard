@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getMarketerSession, marketerUnauthorized } from '@/lib/marketerAuth';
+import { requireStaffApi } from '@/lib/staffAuth';
 import { refreshCampaignAttribution } from '@/lib/marketerScope';
 
 // Recomputes marketer_campaign_client (campaign -> client attribution) for
@@ -7,8 +7,8 @@ import { refreshCampaignAttribution } from '@/lib/marketerScope';
 // every entity sync and on client scope edits — but useful right after
 // deploying the marketer module or after bulk client edits.
 export async function POST(req: NextRequest) {
-  const session = await getMarketerSession();
-  if (!session) return marketerUnauthorized();
+  const staff = await requireStaffApi('sync.run');
+  if (staff instanceof NextResponse) return staff;
   const body = await req.json().catch(() => ({}));
   const accountId = body?.accountId ? String(body.accountId).replace(/^act_/i, '') : undefined;
   try {

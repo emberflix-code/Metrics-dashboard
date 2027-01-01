@@ -1,13 +1,10 @@
-import { notFound } from 'next/navigation';
 import { requireStaffPage, can } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import TechLogsView from './TechLogsView';
 
 export const dynamic = 'force-dynamic';
 
 export default async function TechLogsPage({ searchParams }: { searchParams: { tab?: string } }) {
-  const staff = await requireStaffPage('monitoring.view');
-  if (!await canSee('tech_logs', { email: staff.email, isAdmin: true })) notFound();
+  const staff = await requireStaffPage('tech_logs');
   return (
     <div className="p-4 sm:p-6">
       <div className="max-w-[1500px] mx-auto">

@@ -1,20 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireStaffApi, can } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import { buildModel } from '@/lib/seasonality/forecast';
 import { readStats, refreshStatus, runRefresh, lastRun, seasonalityClubs, clubGroup, type RefreshScope } from '@/lib/seasonality/store';
 
 export const dynamic = 'force-dynamic';
 
-// Internal only (Feature access → Seasonality, superadmins by default). Clients never reach it.
-async function staffOr404(perm: 'clients.view' | 'sync.run') {
-  const staff = await requireStaffApi(perm);
-  if (staff instanceof NextResponse) return staff;
-  return await canSee('seasonality', { email: staff.email, isAdmin: true }) ? staff : NextResponse.json({ error: 'Not found' }, { status: 404 });
-}
-
+// Internal only (Users & Access → Seasonality). Clients never reach it.
 export async function GET(req: NextRequest) {
-  const staff = await staffOr404('clients.view');
+  const staff = await requireStaffApi('seasonality');
   if (staff instanceof NextResponse) return staff;
   const clientId = new URL(req.url).searchParams.get('client') || '';
   if (clientId && !/^[0-9a-f-]{36}$/i.test(clientId)) return NextResponse.json({ error: 'Bad club' }, { status: 400 });
@@ -34,8 +27,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const staff = await staffOr404('sync.run');
+  const staff = await requireStaffApi('seasonality');
   if (staff instanceof NextResponse) return staff;
+  if (!can(staff, 'sync.run')) return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
   const body = await req.json().catch(() => null) as { scope?: string; clientId?: string } | null;
   const scope = body?.scope === 'all' ? 'all' : body?.scope === 'recent' ? 'recent' : null;
   if (!scope) return NextResponse.json({ error: 'Pick all months or last + this month' }, { status: 400 });

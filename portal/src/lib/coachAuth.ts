@@ -5,11 +5,12 @@
 import type { Session } from 'next-auth';
 import { redirect } from 'next/navigation';
 import { NextResponse } from 'next/server';
-import { getStaff, can } from './staffAuth';
+import { getStaff, can, type Staff } from './staffAuth';
 import { homeFor } from './permissions';
 
 export interface CoachContext {
   session: Session;
+  staff: Staff;
   isAdmin: boolean;
   /** users.coach_name for coaches ('' = no clients); always '' for admins. */
   coachName: string;
@@ -23,7 +24,7 @@ export async function getCoachSession(): Promise<CoachContext | null> {
   const ctx = await getStaff();
   if (!ctx || !can(ctx.staff, 'coach.view')) return null;
   const isCoach = ctx.staff.role === 'coach';
-  return { session: ctx.session, isAdmin: !isCoach, coachName: isCoach ? ctx.staff.coachName : '' };
+  return { session: ctx.session, staff: ctx.staff, isAdmin: !isCoach, coachName: isCoach ? ctx.staff.coachName : '' };
 }
 
 /** For server pages: redirects to /login when the session isn't admin/coach. */

@@ -1,6 +1,5 @@
 import { notFound } from 'next/navigation';
-import { requireStaffPage } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
+import { requireStaffPage, can } from '@/lib/staffAuth';
 import { query } from '@/lib/db';
 import { scopeStatus } from '@/lib/bookingCalendarScore';
 import ConnectGhl from './ConnectGhl';
@@ -9,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function ConnectGhlPage({ params, searchParams }: { params: { id: string }; searchParams: { new?: string } }) {
   const staff = await requireStaffPage('clients.edit');
-  if (!await canSee('build_dashboard', { email: staff.email, isAdmin: true })) notFound();
+  if (!can(staff, 'build_dashboard')) notFound();
   const [c] = await query<{ id: string; name: string; is_rollup: boolean; has_token: boolean; location: string; tag: string; leads_source: string }>(
     `SELECT id, name, is_rollup, COALESCE(ghl_token_enc, '') <> '' AS has_token, COALESCE(ghl_location_id, '') AS location, COALESCE(ghl_leads_tag, '') AS tag, leads_source FROM clients WHERE id::text = $1`, [params.id]);
   if (!c || c.is_rollup) notFound();

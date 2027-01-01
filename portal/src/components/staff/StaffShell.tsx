@@ -11,15 +11,14 @@ export default async function StaffShell({ children }: { children: React.ReactNo
   const ctx = await getStaff();
   if (!ctx) redirect('/login');
   const { staff, session } = ctx, by = session.user.impersonatedBy;
-  const menu = await loadStaffMenu(staff, by?.email ?? null);
+  const menu = await loadStaffMenu(staff);
   const jar = cookies();
   const version = process.env.NEXT_PUBLIC_VERSION, sha = process.env.NEXT_PUBLIC_BUILD_SHA || 'dev';
   return (
     <>
       {by && (
         <div className="sticky top-0 z-50 bg-slate-950">
-          <ImpersonationBanner adminEmail={by.email} clientName={`${staff.email} (${staff.role === 'admin' ? 'staff' : staff.role})`} returnTo={by.returnTo}
-            backLabel={by.returnTo === '/admin/settings' ? 'Back to settings' : 'Back to Users & Access'} />
+          <ImpersonationBanner adminEmail={by.email} clientName={`${staff.email} (${staff.role === 'admin' ? 'staff' : staff.role})`} returnTo={by.returnTo} backLabel="Back to Users & Access" />
         </div>
       )}
       <div className="min-h-screen bg-slate-950 lg:flex">

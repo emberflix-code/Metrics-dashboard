@@ -1,80 +1,135 @@
-// Staff permission catalog — shared by the server checks (lib/staffAuth.ts)
-// and the Users & Access page. Plain module so client components can import it.
+// What a staff login can open, one tick per page or extra: shared by the server
+// checks (lib/staffAuth.ts), the menu (lib/staffNav.ts) and Users & Access.
+// Plain module so client components can import it.
 //
-// Every staff login (role admin / coach / marketer) has a set of these.
-// users.permissions NULL means "the role's defaults" (ROLE_DEFAULTS), so
-// existing logins behave exactly as before until someone edits them.
-// Client logins never have permissions; their scope is client_users.
+// Every staff login stores its full list in users.permissions. A role
+// (users.access_role) is a starting set of ticks; the list is what counts.
+// Owners (SUPERADMIN_EMAILS) always have everything. A new page starts with
+// owners only: add it here, and tick it for people or put it in a role.
+// Client logins never have any of this; their scope is client_users.
+
+interface Entry {
+  key: string;
+  group: string;
+  /** A page of its own in the menu; the rest are extras inside a page. */
+  page: boolean;
+  label: string;
+  help: string;
+  /** Ticked along with this one: it doesn't work without it. */
+  needs?: string;
+  /** Coach logins can have it too; they only see their own clients there. */
+  coach?: true;
+  /** Only an owner can give or take it. */
+  ownerGives?: true;
+}
 
 export const PERMISSIONS = [
-  { key: 'clients.view', group: 'Clients', label: 'View clients', help: 'Client list and each client’s settings page (read-only without Edit).' },
-  { key: 'clients.edit', group: 'Clients', label: 'Edit client settings', help: 'Campaign filter, sheets, GHL, Google Ads, CPA/LTV, dashboard features, coach, budget, active/rollup.' },
-  { key: 'clients.accounts', group: 'Clients', label: 'Assign ad accounts', help: 'Change which Meta ad accounts a client sees.' },
-  { key: 'clients.create', group: 'Clients', label: 'Create clients', help: 'Add new client dashboards and their logins.' },
-  { key: 'clients.secrets', group: 'Client access', label: 'Login links & passwords', help: 'See/rotate client auto-login links and reset client passwords. Treat as password access.' },
-  { key: 'clients.impersonate', group: 'Client access', label: 'Open dashboard as client', help: '“View dashboard” from the admin client page.' },
-  { key: 'sync.run', group: 'Data', label: 'Run syncs', help: 'Start Meta / Google syncs and backfills for a client.' },
-  { key: 'overview.view', group: 'Admin pages', label: 'Leads check', help: 'Compares each club’s GHL leads with its leads sheet (reads GHL live).' },
-  { key: 'monitoring.view', group: 'Admin pages', label: 'Monitoring', help: 'Config and sync health page.' },
-  { key: 'messages.view', group: 'Admin pages', label: 'Messaging logs', help: 'Read the texts, calls and emails between every club and its leads and members. Private conversations: give it only to people who work leads.' },
-  { key: 'settings.tokens', group: 'Admin pages', label: 'BM & page tokens', help: 'Add/change Business Manager connections and the Page token.' },
-  { key: 'coach.view', group: 'Other areas', label: 'Coach board', help: 'Coach logins see their own clients; anyone else sees every client.' },
-  { key: 'marketer.view', group: 'Other areas', label: 'Marketer module', help: '/marketer pages and their data.' },
-  { key: 'marketing_log.publish', group: 'Other areas', label: 'Approve changes for clients', help: 'In the marketing log, approve which Meta changes a client may see (with the wording they see) or keep them internal. Nothing reaches a client without this.' },
-  { key: 'creative_tags.edit', group: 'Other areas', label: 'Tag creatives', help: 'Set theme / UGC tags on creatives (from a dashboard opened as the client, or the marketer module).' },
-  { key: 'users.manage', group: 'Users', label: 'Manage users & access', help: 'This page, plus coach and marketer logins in Settings. Can grant any permission, including to themselves.' },
-] as const;
+  { key: 'clients.view', group: 'Clients', page: true, label: 'Clients', help: 'The client list and each client’s settings, to look at.' },
+  { key: 'clients.edit', group: 'Clients', page: false, needs: 'clients.view', label: 'Change client settings', help: 'Campaign filter, sheets, GHL, Google Ads, coach, budget, active or off. Also opens Booking calendars.' },
+  { key: 'clients.accounts', group: 'Clients', page: false, needs: 'clients.view', label: 'Assign ad accounts', help: 'Pick which Meta ad accounts a client sees.' },
+  { key: 'clients.create', group: 'Clients', page: false, needs: 'clients.view', label: 'Add clients', help: 'Make new client dashboards and their logins.' },
+  { key: 'build_dashboard', group: 'Clients', page: false, needs: 'clients.view', label: 'Build from monday.com', help: 'The Build dashboard page, and Connect GHL. Also needs “Add clients” or “Change client settings”.' },
+  { key: 'clients.secrets', group: 'Clients', page: false, needs: 'clients.view', label: 'Client login links and passwords', help: 'See and replace client login links, and reset client passwords. Works like having their password.' },
+  { key: 'clients.impersonate', group: 'Clients', page: false, label: 'Open a client’s dashboard', help: 'The “View dashboard” buttons.' },
+  { key: 'sync.run', group: 'Clients', page: false, label: 'Run syncs', help: 'Start Meta and Google data refills for a client or the marketing pages. Also opens Blurry previews.' },
+  { key: 'client_check', group: 'Clients', page: true, needs: 'clients.view', label: 'Client check', help: 'Active clients on monday.com next to the dashboards here.' },
+  { key: 'notifications', group: 'Clients', page: true, needs: 'clients.view', label: 'Notifications', help: 'The bell: clients with no dashboard, ads no dashboard shows, numbers on monday.com that don’t match.' },
+  { key: 'coach.view', group: 'Performance', page: true, coach: true, label: 'Coach board', help: 'Every client’s numbers. Coaches only see their own clients.' },
+  { key: 'forecast', group: 'Performance', page: false, needs: 'coach.view', coach: true, label: 'Lead forecast', help: 'The forecast columns and panel on the Coach board.' },
+  { key: 'fulfillment_sheet', group: 'Performance', page: true, needs: 'coach.view', coach: true, label: 'Fulfillment sheet', help: 'Clubs by cost per lead, from monday.com.' },
+  { key: 'gmn_fulfillment', group: 'Performance', page: true, needs: 'coach.view', coach: true, label: 'GMN Fulfillment', help: 'Spend, leads and cost per lead counted from our own data.' },
+  { key: 'scorecard', group: 'Performance', page: true, needs: 'coach.view', coach: true, label: 'Client’s Weekly Scorecard', help: 'Each club’s week, and the chart icon on the Coach board.' },
+  { key: 'scorecard_notes', group: 'Performance', page: false, needs: 'scorecard', coach: true, label: 'Write scorecard notes', help: 'A note per club per week, shown at the top of the owner email.' },
+  { key: 'revenue', group: 'Performance', page: true, needs: 'coach.view', coach: true, ownerGives: true, label: 'Revenue and Coach’s Weekly Scorecard', help: 'Company revenue, churn and lifetime value. Coaches only see their own clients.' },
+  { key: 'marketer.view', group: 'Marketing', page: true, label: 'Marketing pages', help: 'Marketing logs, QA checks, Marketing overview, Alerts, Assets, Fatigue, Offers and Targeting.' },
+  { key: 'marketing_log.publish', group: 'Marketing', page: false, needs: 'marketer.view', label: 'Approve changes for clients', help: 'Choose which Meta changes a client may see. Nothing reaches a client without this.' },
+  { key: 'creative_tags.edit', group: 'Marketing', page: false, label: 'Tag creatives', help: 'Set theme and UGC tags on creatives.' },
+  { key: 'overview.view', group: 'Checks', page: true, label: 'Leads check', help: 'Each club’s GHL leads next to its leads sheet.' },
+  { key: 'tech_logs', group: 'Checks', page: true, label: 'Tech logs', help: 'What changed in each club’s GHL account, and alerts when leads stop.' },
+  { key: 'messages.view', group: 'Checks', page: true, label: 'Messaging logs', help: 'Texts, calls and emails between clubs and their leads. Private conversations: only for people who work leads.' },
+  { key: 'monitoring.view', group: 'Checks', page: true, label: 'Monitoring', help: 'Setup and sync health.' },
+  { key: 'seasonality', group: 'Checks', page: true, label: 'Seasonality', help: 'Each club’s numbers per month, which the forecast is built from.' },
+  { key: 'settings.tokens', group: 'Settings', page: true, label: 'Settings', help: 'Meta Business Managers, the Page token and the monday.com token.' },
+  { key: 'users.manage', group: 'Settings', page: true, ownerGives: true, label: 'Users & Access and Activity', help: 'This page, staff logins, the outgoing email, and what everyone opened.' },
+] as const satisfies readonly Entry[];
 
 export type Permission = typeof PERMISSIONS[number]['key'];
 export const ALL_PERMISSIONS: Permission[] = PERMISSIONS.map(p => p.key);
-const KNOWN = new Set<string>(ALL_PERMISSIONS);
+export const ENTRY = new Map<string, Entry>(PERMISSIONS.map(p => [p.key, p]));
+export const GROUPS = Array.from(new Set(PERMISSIONS.map(p => p.group)));
 
+/** The login type, kept in the session: coaches are limited to their own clients, the other two aren't. */
 export type StaffRole = 'admin' | 'coach' | 'marketer';
 export const STAFF_ROLES: StaffRole[] = ['admin', 'coach', 'marketer'];
 
-export const ROLE_DEFAULTS: Record<StaffRole, Permission[]> = {
-  admin: ALL_PERMISSIONS,
-  coach: ['coach.view'],
-  // Marketers have always been able to tag creatives from the asset library.
-  // Coach board (every client) and its "Open dashboard" since 2026-12-29.
-  marketer: ['marketer.view', 'creative_tags.edit', 'coach.view', 'clients.impersonate'],
-};
+export const isAllowed = (type: StaffRole, key: string): boolean => type !== 'coach' || !!ENTRY.get(key)?.coach;
 
-/**
- * What each login type can hold at most. Coach logins are scoped to their own
- * clients only on the coach board; every admin route is agency-wide, so a
- * coach can never hold those permissions (make a Staff login instead).
- */
-export const ROLE_ALLOWED: Record<StaffRole, Permission[]> = {
-  admin: ALL_PERMISSIONS,
-  coach: ['coach.view'],
-  marketer: ALL_PERMISSIONS,
-};
+const BOARD: Permission[] = ['coach.view', 'forecast', 'fulfillment_sheet', 'gmn_fulfillment', 'scorecard'];
 
-/** Effective permissions: the stored list (clamped to the role), or the role's defaults when none is stored. */
-export function effectivePermissions(role: string, stored: string[] | null | undefined): Permission[] {
-  const allowed = ROLE_ALLOWED[role as StaffRole] ?? [];
-  if (stored == null) return ROLE_DEFAULTS[role as StaffRole] ?? [];
-  return stored.filter((p): p is Permission => KNOWN.has(p) && allowed.includes(p as Permission));
+/** What a role starts with. Each person's own ticks can differ from it. */
+export const ROLES = {
+  manager: {
+    label: 'Manager', type: 'admin', help: 'Every performance page with company revenue, the clients, the marketing pages and Leads check.',
+    perms: ['clients.view', 'clients.impersonate', ...BOARD, 'scorecard_notes', 'revenue', 'marketer.view', 'overview.view'],
+  },
+  operations: {
+    label: 'Operations', type: 'admin', help: 'The clients to look at, performance and marketing pages, and the checks.',
+    perms: ['clients.view', ...BOARD, 'scorecard_notes', 'marketer.view', 'overview.view', 'tech_logs', 'monitoring.view'],
+  },
+  coach: {
+    label: 'Coach', type: 'coach', help: 'The performance pages, for their own clients only.',
+    perms: [...BOARD, 'revenue'],
+  },
+  marketer: {
+    label: 'Marketer', type: 'marketer', help: 'The marketing pages and the performance pages, and opening client dashboards.',
+    perms: ['clients.impersonate', ...BOARD, 'scorecard_notes', 'marketer.view', 'creative_tags.edit'],
+  },
+  leads: {
+    label: 'Leads', type: 'admin', help: 'Leads check, the marketing pages and the performance pages.',
+    perms: [...BOARD, 'scorecard_notes', 'marketer.view', 'overview.view'],
+  },
+} as const satisfies Record<string, { label: string; type: StaffRole; help: string; perms: readonly Permission[] }>;
+export type AccessRole = keyof typeof ROLES;
+export const ACCESS_ROLES = Object.keys(ROLES) as AccessRole[];
+export const isAccessRole = (v: unknown): v is AccessRole => typeof v === 'string' && Object.hasOwn(ROLES, v);
+
+/** Known keys a login type may have, in catalog order. */
+export function effectivePermissions(type: string, stored: readonly string[] | null | undefined): Permission[] {
+  const have = new Set(stored ?? []);
+  return STAFF_ROLES.includes(type as StaffRole) ? ALL_PERMISSIONS.filter(p => have.has(p) && isAllowed(type as StaffRole, p)) : [];
 }
 
-/** Known keys only, de-duplicated, catalog order. */
-export function sanitizePermissions(v: unknown): Permission[] {
-  if (!Array.isArray(v)) return [];
-  const s = new Set(v.filter(x => typeof x === 'string'));
-  return ALL_PERMISSIONS.filter(p => s.has(p));
+/** A list someone picked, cleaned for saving: known, allowed for the login type, and nothing without what it needs. */
+export function cleanPermissions(type: StaffRole, v: unknown): Permission[] {
+  const have = new Set<string>(effectivePermissions(type, Array.isArray(v) ? v.filter(x => typeof x === 'string') : []));
+  const works = (key: string): boolean => have.has(key) && (!ENTRY.get(key)?.needs || works(ENTRY.get(key)!.needs!));
+  return ALL_PERMISSIONS.filter(works);
 }
+
+/** Ticking one also ticks what it needs; unticking one also unticks what needs it. */
+export function togglePermission(type: StaffRole, now: readonly Permission[], key: Permission): Permission[] {
+  if (now.includes(key)) return cleanPermissions(type, now.filter(p => p !== key));
+  const next: string[] = [...now];
+  for (let k: string | undefined = key; k; k = ENTRY.get(k)?.needs) next.push(k);
+  return cleanPermissions(type, next);
+}
+
+/** What changes between two lists. */
+export const permissionDiff = (before: readonly string[], after: readonly string[]) => ({
+  added: after.filter(p => !before.includes(p)), removed: before.filter(p => !after.includes(p)),
+});
 
 /** Admin-area pages in nav order, with the permission each needs. */
 export const ADMIN_PAGES: { href: string; perm: Permission | Permission[] }[] = [
   { href: '/admin', perm: 'clients.view' },
-  { href: '/admin/client-check', perm: 'clients.view' },
-  { href: '/admin/notifications', perm: 'clients.view' },
+  { href: '/admin/client-check', perm: 'client_check' },
+  { href: '/admin/notifications', perm: 'notifications' },
   { href: '/admin/leads-check', perm: 'overview.view' },
   { href: '/admin/booking-calendars', perm: 'clients.edit' },
   { href: '/admin/monitoring', perm: 'monitoring.view' },
-  { href: '/admin/tech-logs', perm: 'monitoring.view' },
+  { href: '/admin/tech-logs', perm: 'tech_logs' },
   { href: '/admin/message-logs', perm: 'messages.view' },
+  { href: '/admin/seasonality', perm: 'seasonality' },
   { href: '/admin/previews', perm: 'sync.run' },
   { href: '/admin/settings', perm: ['settings.tokens', 'users.manage'] },
   { href: '/admin/users', perm: 'users.manage' },

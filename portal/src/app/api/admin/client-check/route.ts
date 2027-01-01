@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { requireStaffApi } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import { getMondayToken, MondayError } from '@/lib/monday';
 import { runClientCheck } from '@/lib/clientCheck';
 
@@ -8,9 +7,8 @@ export const dynamic = 'force-dynamic';
 
 // monday.com's active clients vs the dashboards here, checked live. Read-only.
 export async function GET() {
-  const staff = await requireStaffApi('clients.view');
+  const staff = await requireStaffApi('client_check');
   if (staff instanceof NextResponse) return staff;
-  if (!await canSee('client_check', { email: staff.email, isAdmin: true })) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   try {
     const token = await getMondayToken();
     if (!token) return NextResponse.json({ error: 'The monday.com token isn’t set yet. Add it in Settings → monday.com.' }, { status: 409 });

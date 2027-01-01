@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { getMondayToken, MondayError } from '@/lib/monday';
 import { loadFulfillmentSheet } from '@/lib/fulfillmentSheet/board';
 
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
-  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).fulfillment_sheet) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!can(ctx.staff, 'fulfillment_sheet')) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   try {
     const token = await getMondayToken();
     if (!token) return NextResponse.json({ error: 'The monday.com token isn’t set yet. Add it in Admin → Settings → monday.com.', needsToken: true }, { status: 409 });

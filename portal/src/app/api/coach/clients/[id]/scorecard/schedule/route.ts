@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized, type CoachContext } from '@/lib/coachAuth';
 import { assertCoachOwnsClient, loadCoachClients } from '@/lib/coach/scope';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { coachKey, getSchedule, saveSchedule } from '@/lib/scorecard/schedule';
 import { parseOverride } from '@/lib/scorecard/scheduleShared';
 
@@ -12,8 +12,7 @@ import { parseOverride } from '@/lib/scorecard/scheduleShared';
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 
 async function load(ctx: CoachContext, id: string) {
-  const features = await coachFeaturesFor(ctx.session, ctx.isAdmin);
-  if (!features.scorecard) return { error: NextResponse.json({ error: 'The weekly scorecard is turned off' }, { status: 403 }) };
+  if (!can(ctx.staff, 'scorecard')) return { error: NextResponse.json({ error: 'You don’t have access to the weekly scorecard' }, { status: 403 }) };
   if (!(await assertCoachOwnsClient(ctx, id))) return { error: NextResponse.json({ error: 'Client not found' }, { status: 404 }) };
   const club = (await loadCoachClients(ctx)).find(c => c.id === id);
   if (!club || club.isRollup) return { error: NextResponse.json({ error: 'Client not found' }, { status: 404 }) };

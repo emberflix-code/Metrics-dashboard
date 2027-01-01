@@ -1,5 +1,4 @@
 import { requireStaffPage, can } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import { redirect } from 'next/navigation';
 import { query } from '@/lib/db';
 import CampaignFilterForm from './CampaignFilterForm';
@@ -149,7 +148,7 @@ interface BmConnectionRow {
 export default async function ClientDetailPage({ params, searchParams }: { params: { id: string }; searchParams: { sync?: string } }) {
   const staff = await requireStaffPage('clients.view');
   const canEdit = can(staff, 'clients.edit');
-  const showBuild = await canSee('build_dashboard', { email: staff.email, isAdmin: true });
+  const showBuild = can(staff, 'build_dashboard');
   const canAccounts = can(staff, 'clients.accounts');
   const canSecrets = can(staff, 'clients.secrets');
   const canImpersonate = can(staff, 'clients.impersonate');

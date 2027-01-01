@@ -1,13 +1,10 @@
-import { notFound } from 'next/navigation';
 import { requireStaffPage } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
 import SeasonalityView from './SeasonalityView';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SeasonalityPage() {
-  const staff = await requireStaffPage('clients.view');
-  if (!await canSee('seasonality', { email: staff.email, isAdmin: true })) notFound();
+  await requireStaffPage('seasonality');
   return (
     <div className="p-4 sm:p-6">
       <div className="max-w-[1400px] mx-auto">

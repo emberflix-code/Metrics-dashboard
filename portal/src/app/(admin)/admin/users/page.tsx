@@ -1,20 +1,13 @@
 import { requireStaffPage, isSuperadmin } from '@/lib/staffAuth';
 import { listStaff, recentAccessAudit } from '@/lib/staffAdmin';
-import UsersManager from './UsersManager';
+import { listCoachNames } from '@/lib/coach/scope';
+import UsersManager, { type Tab } from './UsersManager';
 
 export const dynamic = 'force-dynamic';
 
-export default async function UsersPage() {
+export default async function UsersPage({ searchParams }: { searchParams: { tab?: string } }) {
   const me = await requireStaffPage('users.manage');
-  const [users, audit] = await Promise.all([listStaff(), recentAccessAudit()]);
-  // Who this login may "View as": marketers and coaches; admins too for superadmins (never another superadmin).
-  const superMe = isSuperadmin(me.email);
-  const viewAsIds = users.filter(u => u.id !== me.id && !u.disabled && (u.role !== 'admin' || (superMe && !isSuperadmin(u.email)))).map(u => u.id);
-  return (
-    <div className="p-4 sm:p-6">
-      <div className="max-w-5xl mx-auto">
-        <UsersManager initialUsers={users} initialAudit={audit} meId={me.id} viewAsIds={viewAsIds} />
-      </div>
-    </div>
-  );
+  const [users, audit, coachNames] = await Promise.all([listStaff(), recentAccessAudit(), listCoachNames()]);
+  const tab: Tab = searchParams.tab === 'pages' || searchParams.tab === 'history' ? searchParams.tab : 'people';
+  return <UsersManager initialUsers={users} initialAudit={audit} coachNames={coachNames} startTab={tab} me={{ id: me.id, owner: isSuperadmin(me.email), perms: me.perms }} />;
 }

@@ -652,6 +652,8 @@ pool.query(`CREATE TABLE IF NOT EXISTS login_attempts (
 // the role's defaults (admin: everything); disabled_at set = the login can't
 // sign in and every staff check refuses it. access_audit logs who changed what.
 pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT[]`).catch(() => {});
+// Migration 079: the role a login's list started from; NULL = not moved to one list yet (lib/accessUpgrade.ts).
+pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS access_role TEXT`).catch(() => {});
 pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ`).catch(() => {});
 
 // Session revocation (lib/sessionGuard.ts): every session carries the login's
@@ -1260,7 +1262,7 @@ pool.query(`CREATE TABLE IF NOT EXISTS reactivation_clubs (
   ADD COLUMN IF NOT EXISTS gym_phone TEXT NOT NULL DEFAULT ''`)).catch(() => {});
 
 // Migration 061: agency monday.com API token (Admin → Settings), read-only use by the Fulfillment sheet page,
-// and the pages kept to superadmins until turned on for the team (now lib/features.ts reads it as a fallback until Feature access is set).
+// and the old per-page switches (no longer read: access is one list per login, lib/permissions.ts).
 pool.query(`CREATE TABLE IF NOT EXISTS agency_monday_token (
   id           INTEGER PRIMARY KEY CHECK (id = 1),
   token_enc    TEXT,

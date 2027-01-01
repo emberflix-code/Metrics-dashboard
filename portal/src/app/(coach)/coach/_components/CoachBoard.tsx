@@ -14,7 +14,6 @@ import InsightsModal from './InsightsModal';
 import ScorecardModal from './ScorecardModal';
 import ForecastPanel from './ForecastPanel';
 import type { Weekday } from '@/lib/scorecard/weeks';
-import type { Feature } from '@/lib/featureList';
 import ClientEmailModal from './ClientEmailModal';
 import ClientEmailLine, { type ClientEmail } from './ClientEmailLine';
 import ReactivationSection from './ReactivationSection';
@@ -139,8 +138,8 @@ function configText(c: BoardClient, key: string): string {
 
 export default function CoachBoard({ clients, reactivations, prefs, isAdmin, coachNames, features }: {
   clients: BoardClient[]; reactivations: ReactivationClub[]; prefs: CoachBoardPrefs; isAdmin: boolean; coachNames: string[];
-  /** Feature access (Admin → Settings), already resolved for this login. */
-  features: Record<Feature, boolean>;
+  /** The extras this login has (Users & Access). */
+  features: Record<'scorecard' | 'scorecard_notes' | 'forecast', boolean>;
 }) {
   // Forecast columns only with the 'forecast' feature (a saved choice is kept for when it's on).
   const [columns, setColumns] = useState<string[]>(() => features.forecast ? prefs.columns : prefs.columns.filter(k => !FORECAST_METRIC_KEYS.includes(k)));

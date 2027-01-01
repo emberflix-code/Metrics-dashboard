@@ -11,9 +11,9 @@ import { McpInputError, adPerformance, budgetPacing, clubScorecard, creativePerf
 
 const instructions = (v: McpViewer) => `Read-only numbers from the Gym Members Now client dashboard (gyms running Meta and Google ads).
 - Today is ${boardToday()} in US Eastern time, which every date here uses. Numbers stop at yesterday; "last 7 days" ends yesterday.
-- Today or live numbers: ${v.features.scorecard ? 'use club_scorecard with include_today, one club at a time' : 'spend, leads and bookings for today are not available to this login'}. marketing_changes always includes today. Nothing else has today.
+- Today or live numbers: ${can(v.staff, 'scorecard') ? 'use club_scorecard with include_today, one club at a time' : 'spend, leads and bookings for today are not available to this login'}. marketing_changes always includes today. Nothing else has today.
 - For ads, creatives, images or videos, use creative_performance. No browser or Ads Manager is needed.
-- "Meta leads" are what Meta reports. A client whose dashboard_counts_leads_from is GHL or a leads sheet shows a different lead count on its own dashboard${v.features.scorecard ? ': use club_scorecard for the number that client sees' : ''}.
+- "Meta leads" are what Meta reports. A client whose dashboard_counts_leads_from is GHL or a leads sheet shows a different lead count on its own dashboard${can(v.staff, 'scorecard') ? ': use club_scorecard for the number that client sees' : ''}.
 - Cost per lead colors. Alloy clubs: green under $40, yellow $40 to $49.99, red $50 and up. Every other club: green under $13, yellow $13 to $19.99, red $20 and up.
 - A rollup is several clubs added together. Never add a rollup to its clubs.
 - Mention data_warning, problems, incomplete and "shown" being less than "matched" whenever they appear.
@@ -111,7 +111,7 @@ export function buildMcpServer(v: McpViewer): McpServer {
       return answer('creative_performance', async () => { const r = await creativePerformance(v, a); pictures.push(...r.pictures); return r.data; }, pictures);
     });
 
-    if (v.features.scorecard) server.registerTool('club_scorecard', {
+    if (can(v.staff, 'scorecard')) server.registerTool('club_scorecard', {
       description: 'One club in detail: spend, leads as its own dashboard counts them, cost per lead, bookings, sales, budget pacing and best ad, compared with the period before. Default: its last finished week. The only lookup that can include today, live. Can take up to a minute.',
       inputSchema: z.object({
         client: z.string().min(1).max(200).describe('Client name or id'),

@@ -9,7 +9,8 @@ import { NextResponse } from 'next/server';
 import { authOptions } from './auth';
 import { query } from './db';
 import { recordApiFlag } from './apiFlags';
-import { effectivePermissions, hasAny, homeFor, STAFF_ROLES, type Permission, type StaffRole } from './permissions';
+import { upgradeAccess } from './accessUpgrade';
+import { ALL_PERMISSIONS, effectivePermissions, ENTRY, hasAny, homeFor, permissionDiff, STAFF_ROLES, type Permission, type StaffRole } from './permissions';
 
 export interface Staff {
   id: string;
@@ -19,24 +20,27 @@ export interface Staff {
   perms: Permission[];
 }
 
-interface StaffRow { id: string; email: string; role: string; coach_name: string | null; permissions: string[] | null; disabled_at: string | null }
+interface StaffRow { id: string; email: string; role: string; coach_name: string | null; permissions: string[] | null; access_role: string | null; disabled_at: string | null }
 
 /** The staff login behind a user id, or null (unknown, client login, or disabled). */
 export async function loadStaff(userId: string | undefined | null): Promise<Staff | null> {
   if (!userId || !/^[0-9a-f-]{36}$/i.test(userId)) return null;
-  let row: StaffRow | undefined;
-  try {
-    [row] = await query<StaffRow>(`SELECT id, email, role, coach_name, permissions, disabled_at FROM users WHERE id = $1`, [userId]);
-  } catch (err) {
-    // First boot after deploy: db.ts may not have added the columns yet.
+  const read = async () => (await query<StaffRow>(`SELECT id, email, role, coach_name, permissions, access_role, disabled_at FROM users WHERE id = $1`, [userId]))[0];
+  let row = await read().catch(err => {
+    // First boot after deploy: db.ts may not have added the column yet.
     if ((err as { code?: string }).code !== '42703') throw err;
-    [row] = await query<StaffRow>(`SELECT id, email, role, coach_name, NULL::text[] AS permissions, NULL AS disabled_at FROM users WHERE id = $1`, [userId]);
+    return null;
+  });
+  // Not moved to one list per person yet: do that first, so nobody loses a page in between.
+  if (row === null || (row && !row.access_role && row.role !== 'client')) {
+    await upgradeAccess();
+    row = await read();
   }
   if (!row || row.disabled_at || !STAFF_ROLES.includes(row.role as StaffRole)) return null;
   return {
     id: row.id, email: row.email, role: row.role as StaffRole,
     coachName: (row.coach_name || '').trim(),
-    perms: effectivePermissions(row.role, row.permissions),
+    perms: isSuperadmin(row.email) ? ALL_PERMISSIONS : effectivePermissions(row.role, row.permissions),
   };
 }
 
@@ -51,8 +55,8 @@ export async function getStaff(): Promise<{ session: Session; staff: Staff } | n
 }
 
 /**
- * Superadmins (Railway env SUPERADMIN_EMAILS, comma-separated) can also "view
- * as" admin logins. Kept out of the database on purpose: "Manage users" can
+ * Owners (Railway env SUPERADMIN_EMAILS, comma-separated) always have every
+ * page, and can also "view as" admin logins. Kept out of the database on purpose: "Manage users" can
  * grant any permission, so a permission here could be self-granted.
  */
 export function isSuperadmin(email: string | null | undefined): boolean {
@@ -69,6 +73,29 @@ export function refuseSuperadminEmail(actor: Staff, email: string): NextResponse
   if (!isSuperadmin(email) || isSuperadmin(actor.email)) return null;
   console.warn('[SECURITY] login create refused (superadmin email)', JSON.stringify({ actor: actor.email }));
   return NextResponse.json({ error: 'This email is reserved. Ask a superadmin to create this login.' }, { status: 403 });
+}
+
+/**
+ * Someone with Users & Access who isn't an owner can only give or take what
+ * they have themselves, and never what only an owner gives.
+ */
+export function refuseGrant(actor: Staff, before: readonly Permission[], after: readonly Permission[]): NextResponse | null {
+  if (isSuperadmin(actor.email)) return null;
+  const { added, removed } = permissionDiff(before, after);
+  const not = [...added, ...removed].filter(p => ENTRY.get(p)?.ownerGives || !hasAny(actor.perms, p as Permission));
+  return not.length ? NextResponse.json({ error: `Only an owner can change: ${not.map(p => ENTRY.get(p)?.label ?? p).join(', ')}.` }, { status: 403 }) : null;
+}
+
+/**
+ * Signing in as someone (password, login link, where their email goes) gives
+ * everything they have: an owner's login is theirs alone, and nobody else
+ * touches a login that has more than their own.
+ */
+export function refuseLogin(actor: Staff, target: { id: string; email: string; role: string; permissions: string[] | null }): NextResponse | null {
+  if (target.id === actor.id || (isSuperadmin(actor.email) && !isSuperadmin(target.email))) return null;
+  if (isSuperadmin(target.email)) return NextResponse.json({ error: 'Only that owner can change their own login.' }, { status: 403 });
+  const more = effectivePermissions(target.role, target.permissions).filter(p => !actor.perms.includes(p));
+  return more.length ? NextResponse.json({ error: `They have access you don’t (${more.map(p => ENTRY.get(p)?.label ?? p).join(', ')}), so only an owner can change their login.` }, { status: 403 }) : null;
 }
 
 export function can(staff: Staff | null | undefined, need: Permission | Permission[]): boolean {

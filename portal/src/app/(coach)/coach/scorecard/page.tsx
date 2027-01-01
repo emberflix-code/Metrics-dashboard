@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { requireCoachSession } from '@/lib/coachAuth';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { loadCoachClients, listCoachNames } from '@/lib/coach/scope';
 import { getSchedules } from '@/lib/scorecard/schedule';
 import { FRIDAY } from '@/lib/scorecard/weeks';
@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 // club's preview straight away, with the list filtered to it.
 export default async function ScorecardPage({ searchParams }: { searchParams: { club?: string } }) {
   const ctx = await requireCoachSession();
-  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).scorecard) redirect('/coach');
+  if (!can(ctx.staff, 'scorecard')) redirect('/coach');
   const [clients, coachNames] = await Promise.all([loadCoachClients(ctx), ctx.isAdmin ? listCoachNames() : Promise.resolve([])]);
   const own = clients.filter(c => !c.isRollup);
   const schedules = await getSchedules(own.map(c => ({ id: c.id, coachName: c.coachName }))).catch(() => null);

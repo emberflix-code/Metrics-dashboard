@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: NextRequest) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
-  const scope = await revenueScope((await getStaff())?.staff);
+  const scope = revenueScope((await getStaff())?.staff);
   if (!scope) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const q = req.nextUrl.searchParams;
   try {

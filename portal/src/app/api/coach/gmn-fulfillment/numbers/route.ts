@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { fulfillmentBase } from '@/lib/gmnFulfillment/board';
 import { loadNumbers } from '@/lib/gmnFulfillment/numbers';
 
@@ -15,7 +15,7 @@ const MAX_CLUBS = 5;
 export async function POST(req: NextRequest) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
-  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).gmn_fulfillment) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!can(ctx.staff, 'gmn_fulfillment')) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
   const wanted = new Set<string>(Array.isArray(body.clientIds) ? body.clientIds.map(String) : []);
   try {

@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 // One problem's status, owner or note; or (with sync.run) the settings.
 export async function POST(req: NextRequest) {
   const b = await req.json().catch(() => null) as Record<string, unknown> | null;
-  const staff = await techLogsStaff(b?.settings ? 'sync.run' : 'monitoring.view');
+  const staff = await techLogsStaff(b?.settings ? 'sync.run' : undefined);
   if (staff instanceof NextResponse) return staff;
   if (!b) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
   try {

@@ -3,12 +3,11 @@
 //     connects Claude with their own dashboard login, or
 //   - the pilot key: MCP_TEST_KEY (32+ characters), acting as the staff login
 //     MCP_TEST_EMAIL. Off when either is missing.
-// The login's role, permissions, disabled flag and feature access are re-read
+// The login's role, permissions, and disabled flag are re-read
 // on every request, so Claude never sees more than that person sees in the app.
 import { createHash, timingSafeEqual } from 'crypto';
 import { query } from '@/lib/db';
 import { can, loadStaff, type Staff } from '@/lib/staffAuth';
-import { featuresFor, type Features } from '@/lib/features';
 import type { ClientScope } from '@/lib/coach/scope';
 import { accessTokenUser } from './oauth';
 
@@ -18,7 +17,6 @@ export interface McpViewer {
   staff: Staff;
   /** Same client scoping as the coach board: coaches see their own clubs, other staff see all. */
   scope: ClientScope;
-  features: Features;
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
@@ -40,7 +38,6 @@ export async function viewerFor(userId: string | null): Promise<McpViewer | null
   return {
     staff,
     scope: { isAdmin: !isCoach, coachName: isCoach ? staff.coachName : '' },
-    features: await featuresFor({ email: staff.email, isAdmin: !isCoach }),
   };
 }
 

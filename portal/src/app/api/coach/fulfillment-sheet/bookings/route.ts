@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 import { loadCoachClients } from '@/lib/coach/scope';
 import { addDays, boardToday } from '@/lib/coach/dateRange';
 import { loadClubBookings } from '@/lib/fulfillmentSheet/bookings';
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(req: NextRequest) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
-  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).fulfillment_sheet) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!can(ctx.staff, 'fulfillment_sheet')) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const body = await req.json().catch(() => ({}));
   const day = typeof body.figuresDay === 'string' ? body.figuresDay : '';
   const today = boardToday();

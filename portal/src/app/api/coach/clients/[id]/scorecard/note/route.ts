@@ -3,7 +3,7 @@ import { getCoachSession, coachUnauthorized } from '@/lib/coachAuth';
 import { assertCoachOwnsClient } from '@/lib/coach/scope';
 import { periodFromBody } from '@/lib/scorecard/weeks';
 import { cleanNote, cleanDoing, cleanSkipped, NOTE_MAX, DOING_MAX, saveNote } from '@/lib/scorecard/notes';
-import { coachFeaturesFor } from '@/lib/features';
+import { can } from '@/lib/staffAuth';
 
 // Save the coach's note, the suggested lines they left out and their "What
 // we're doing" line for one club and one scorecard period (keyed by its first
@@ -13,7 +13,7 @@ import { coachFeaturesFor } from '@/lib/features';
 export async function PUT(req: NextRequest, { params }: { params: { id: string } }) {
   const ctx = await getCoachSession();
   if (!ctx) return coachUnauthorized();
-  if (!(await coachFeaturesFor(ctx.session, ctx.isAdmin)).scorecard_notes) return NextResponse.json({ error: 'Scorecard notes are turned off' }, { status: 403 });
+  if (!can(ctx.staff, 'scorecard_notes')) return NextResponse.json({ error: 'You don’t have access to scorecard notes' }, { status: 403 });
   if (!(await assertCoachOwnsClient(ctx, params.id))) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
   const body = await req.json().catch(() => null);
   const week = periodFromBody(body);

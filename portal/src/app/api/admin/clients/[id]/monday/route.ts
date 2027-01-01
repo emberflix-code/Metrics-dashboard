@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireStaffApi } from '@/lib/staffAuth';
-import { canSee } from '@/lib/features';
+import { requireStaffApi, can } from '@/lib/staffAuth';
 import { getMondayToken, MondayError } from '@/lib/monday';
 import { loadClientSync } from '@/lib/dashboardBuild';
 
@@ -11,7 +10,7 @@ const bad = (error: string, status: number) => NextResponse.json({ error }, { st
 export async function GET(_req: Request, { params }: { params: { id: string } }) {
   const staff = await requireStaffApi('clients.edit');
   if (staff instanceof NextResponse) return staff;
-  if (!await canSee('build_dashboard', { email: staff.email, isAdmin: true })) return bad('Not found', 404);
+  if (!can(staff, 'build_dashboard')) return bad('Not found', 404);
   try {
     const token = await getMondayToken();
     if (!token) return bad('The monday.com token isn’t set yet. Add it in Settings → monday.com.', 409);

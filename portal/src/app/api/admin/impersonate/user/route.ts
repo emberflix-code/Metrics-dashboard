@@ -1,4 +1,4 @@
-import { MARKETER_HOME } from '@/lib/permissions';
+import { homeFor } from '@/lib/permissions';
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
@@ -6,7 +6,7 @@ import { authOptions } from '@/lib/auth';
 import { requireStaffApi, loadStaff, logAccess, isSuperadmin } from '@/lib/staffAuth';
 import { setSessionCookie, startUserImpersonationAudit } from '@/lib/impersonation';
 
-// "View as user": an admin with Manage users opens the portal as a marketer or
+// "View as user": someone with Users & Access opens the portal as a marketer or
 // coach login, to see exactly what they see. Same mechanics as "view as
 // client" (lib/impersonation.ts): a fresh session for the target carrying an
 // impersonatedBy marker, an audit row, and Back via /api/admin/impersonate/stop.
@@ -16,7 +16,6 @@ import { setSessionCookie, startUserImpersonationAudit } from '@/lib/impersonati
 // has, so viewing as someone can never grant extra access. While viewing,
 // user management is refused (requireStaffApi).
 const TARGET_ROLES = ['marketer', 'coach'];
-const RETURNS = ['/admin/users', '/admin/settings'];
 
 export async function POST(req: NextRequest) {
   const staff = await requireStaffApi('users.manage');
@@ -35,14 +34,16 @@ export async function POST(req: NextRequest) {
   if (extra.length) return NextResponse.json({ error: `They have access you don’t (${extra.join(', ')}).` }, { status: 403 });
   if (!process.env.NEXTAUTH_SECRET) return NextResponse.json({ error: 'Server misconfigured' }, { status: 500 });
 
-  const returnTo = RETURNS.includes(String(body.from)) ? String(body.from) : '/admin/users';
+  const home = homeFor(target.perms);
+  if (!home) return NextResponse.json({ error: 'They can’t open any page yet, so there’s nothing to view.' }, { status: 400 });
+  const returnTo = '/admin/users';
   const auditId = await startUserImpersonationAudit({
     actorId: staff.id, actorEmail: staff.email, targetId: target.id, targetEmail: target.email, targetRole: target.role,
     ip: req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for'), userAgent: req.headers.get('user-agent'),
   });
   await logAccess(staff, target, 'impersonate', { role: target.role });
 
-  const res = NextResponse.json({ ok: true, redirect: target.role === 'coach' ? '/coach' : target.role === 'admin' ? '/admin' : MARKETER_HOME });
+  const res = NextResponse.json({ ok: true, redirect: home });
   // 8h, like "view as client": a fresh admin sign-in is needed before the day ends.
   await setSessionCookie(res, {
     id: target.id, email: target.email, role: target.role, clientId: null,

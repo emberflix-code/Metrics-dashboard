@@ -57,7 +57,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Reco
   }
 
   const reads = [
-    ...(can(viewer.staff, 'coach.view') ? ['Clients, ad spend, leads and cost per lead', 'Monthly budgets and pacing', ...(viewer.features.scorecard ? ['Club scorecards'] : [])] : []),
+    ...(can(viewer.staff, 'coach.view') ? ['Clients, ad spend, leads and cost per lead', 'Monthly budgets and pacing', ...(can(viewer.staff, 'scorecard') ? ['Club scorecards'] : [])] : []),
     ...(can(viewer.staff, 'marketer.view') ? ['The marketing change log'] : []),
   ];
   return (

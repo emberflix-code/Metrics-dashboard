@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { query } from '@/lib/db';
-import { requireStaffApi, logAccess, isSuperadmin } from '@/lib/staffAuth';
+import { requireStaffApi, logAccess, refuseLogin } from '@/lib/staffAuth';
 import { MailError } from '@/lib/mailer';
 import { credentialsMessage, sendCredentials, type MailUser } from '@/lib/passwordEmail';
 
-// "Send credentials" for marketing specialists and coaches (Settings): an
+// "Send login details" for a staff login (Users & Access): an
 // auto-login link and/or a set-password link, emailed to the login's inbox
 // (contact email first) or returned as text to paste into Slack. Needs
-// "Manage users" — the same as generating the link or setting the password.
+// Users & Access, the same as generating the link or setting the password.
 const ROLES = ['marketer', 'coach', 'admin'];
 
 export async function POST(req: NextRequest) {
@@ -21,11 +21,12 @@ export async function POST(req: NextRequest) {
   const deliver = body.deliver === 'copy' ? 'copy' : 'email';
   if (!autoLogin && !setPassword) return NextResponse.json({ error: 'Pick at least one link to send.' }, { status: 400 });
   const [user] = /^[0-9a-f-]{36}$/i.test(id)
-    ? await query<MailUser & { role: string; auto_login_token: string | null }>(
-        `SELECT id, email, role, contact_email, disabled_at, auto_login_token FROM users WHERE id = $1 AND role = ANY($2)`, [id, ROLES])
+    ? await query<MailUser & { role: string; permissions: string[] | null; auto_login_token: string | null }>(
+        `SELECT id, email, role, permissions, contact_email, disabled_at, auto_login_token FROM users WHERE id = $1 AND role = ANY($2)`, [id, ROLES])
     : [];
   if (!user) return NextResponse.json({ error: 'Login not found' }, { status: 404 });
-  if (isSuperadmin(user.email) && user.id !== staff.id) return NextResponse.json({ error: 'Only that superadmin can send their own login details.' }, { status: 403 });
+  const refused = refuseLogin(staff, user);
+  if (refused) return refused;
 
   try {
     // Reuse the existing link (Rotate is a separate, deliberate action); make one if there is none.

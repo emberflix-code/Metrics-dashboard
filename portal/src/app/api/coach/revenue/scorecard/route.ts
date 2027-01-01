@@ -22,7 +22,7 @@ const refuse = (error: string, status: number) => NextResponse.json({ error }, {
 
 /** Runs `work` for the coach tab asked for, when this viewer has it. */
 async function forCoach(tab: unknown, work: (t: Tracker, coach: string) => Promise<NextResponse>, refresh = false): Promise<NextResponse> {
-  const scope = await revenueScope((await getStaff())?.staff);
+  const scope = revenueScope((await getStaff())?.staff);
   if (!scope) return refuse('Not found', 404);
   try {
     const t = await loadTracker(refresh);

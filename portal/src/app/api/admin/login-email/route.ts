@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { requireStaffApi, can, logAccess, isSuperadmin, type Staff } from '@/lib/staffAuth';
+import { requireStaffApi, can, logAccess, refuseLogin, type Staff } from '@/lib/staffAuth';
 import { MailError } from '@/lib/mailer';
 import { saveLoginEmails } from '@/lib/loginEmails';
 import { sendPasswordLink, type MailUser } from '@/lib/passwordEmail';
@@ -12,13 +12,14 @@ async function target(req: NextRequest): Promise<{ staff: Staff; user: MailUser;
   const body = await req.json().catch(() => ({})) ?? {};
   const id = String(body.user_id ?? '');
   const [user] = /^[0-9a-f-]{36}$/i.test(id)
-    ? await query<MailUser & { role: string }>(`SELECT id, email, role, contact_email, cc_emails, disabled_at FROM users WHERE id = $1`, [id]) : [];
+    ? await query<MailUser & { role: string; permissions: string[] | null }>(`SELECT id, email, role, permissions, contact_email, cc_emails, disabled_at FROM users WHERE id = $1`, [id]) : [];
   if (!user) return NextResponse.json({ error: 'Login not found' }, { status: 404 });
-  // A superadmin's mail routing and reset links are theirs alone (else: change contact email → send reset → takeover).
-  if (isSuperadmin(user.email) && user.id !== staff.id) return NextResponse.json({ error: 'Only that superadmin can change their own login.' }, { status: 403 });
   if (!can(staff, user.role === 'client' ? 'clients.secrets' : 'users.manage')) {
     return NextResponse.json({ error: 'You don’t have permission to do that.' }, { status: 403 });
   }
+  // Where a login's email goes decides who gets its reset link (else: change contact email → send reset → takeover).
+  const refused = user.role === 'client' ? null : refuseLogin(staff, user);
+  if (refused) return refused;
   return { staff, user, body };
 }
 
